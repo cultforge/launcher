@@ -1,5 +1,5 @@
 //! Download and manage per-major Java runtimes for CultForge builds.
-//! Temurin JREs live under `%APPDATA%/CultForge/runtimes/java-{major}/`.
+//! Temurin JREs live under `{cultforge_data_root}/runtimes/java-{major}/`.
 
 use crate::downloads::plan::DownloadProgressEvent;
 use crate::launch::{parse_java_major, java_version_string, resolve_java, JavaInfo};
@@ -36,10 +36,7 @@ struct RuntimeMeta {
 }
 
 fn cultforge_root() -> PathBuf {
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        return PathBuf::from(appdata).join("CultForge");
-    }
-    PathBuf::from("CultForge")
+    crate::paths::cultforge_data_root()
 }
 
 pub fn runtimes_root() -> PathBuf {

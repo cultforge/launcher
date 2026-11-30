@@ -23,21 +23,7 @@ fn broker_binary_names() -> &'static [&'static str] {
 }
 
 fn cultforge_home() -> PathBuf {
-    if let Ok(home) = std::env::var("CULTFORGE_HOME") {
-        let p = PathBuf::from(home.trim());
-        if !p.as_os_str().is_empty() {
-            return p;
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            return dir.to_path_buf();
-        }
-    }
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        return PathBuf::from(appdata).join("CultForge");
-    }
-    PathBuf::from("CultForge")
+    crate::paths::cultforge_data_root()
 }
 
 fn prepare_broker_binary(path: &Path) -> Result<(), String> {
@@ -66,30 +52,16 @@ fn prepare_broker_binary(path: &Path) -> Result<(), String> {
 
 fn look_for_broker() -> Option<PathBuf> {
     let names = broker_binary_names();
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            for name in names {
-                candidates.push(dir.join(name));
-                candidates.push(dir.join("resources").join(name));
-            }
-        }
-    }
     let home = cultforge_home();
-    for name in names {
-        candidates.push(home.join(name));
-    }
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let extras = [
+        home.join(names[0]),
+        manifest.join("resources").join(names[0]),
+        manifest.join("..").join(names[0]),
+    ];
     for name in names {
-        candidates.push(manifest.join("resources").join(name));
-        candidates.push(manifest.join("..").join(name));
-    }
-    for candidate in candidates {
-        if candidate.is_file() {
-            if let Ok(canonical) = candidate.canonicalize() {
-                return Some(canonical);
-            }
-            return Some(candidate);
+        if let Some(found) = crate::paths::find_companion_named(name, &extras) {
+            return Some(found);
         }
     }
     None

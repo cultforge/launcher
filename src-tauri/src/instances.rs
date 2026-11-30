@@ -1,4 +1,4 @@
-//! Per-build CultForge instances under `%APPDATA%/CultForge/instances/{buildId}/`.
+//! Per-build CultForge instances under `{cultforge_data_root}/instances/{buildId}/`.
 
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
@@ -81,24 +81,15 @@ pub struct ExportPackArgs {
 }
 
 pub fn default_instances_root() -> PathBuf {
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        return PathBuf::from(appdata).join("CultForge").join("instances");
-    }
-    PathBuf::from("CultForge").join("instances")
+    crate::paths::cultforge_data_root().join("instances")
 }
 
 fn default_exports_root() -> PathBuf {
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        return PathBuf::from(appdata).join("CultForge").join("exports");
-    }
-    PathBuf::from("CultForge").join("exports")
+    crate::paths::cultforge_data_root().join("exports")
 }
 
 fn default_cultforge_root() -> PathBuf {
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        return PathBuf::from(appdata).join("CultForge");
-    }
-    PathBuf::from("CultForge")
+    crate::paths::cultforge_data_root()
 }
 
 /// Sanitize a Minecraft version / build id into a single safe folder name.

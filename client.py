@@ -35,7 +35,7 @@ from ctfgsdk.schema import (
     UserHandleUpdateRequest,
 )
 
-APP_VERSION = "2.4.4"
+APP_VERSION = "2.4.5"
 ws_connections: set[WebSocket] = set()
 
 LOG_LEVELS = {"DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL", "EXCEPTION"}
@@ -80,9 +80,45 @@ ADMIN_CATALOG_TTL = 300.0
 _guild_media_local_cache: dict[str, tuple[bytes, str]] = {}
 
 
+def _cultforge_data_dir() -> str:
+    """Writable CultForge data root (cross-platform).
+
+    Priority: CULTFORGE_HOME → platform default → cwd/CultForge.
+    """
+    env = (os.environ.get("CULTFORGE_HOME") or "").strip()
+    if env:
+        os.makedirs(env, exist_ok=True)
+        return env
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
+        if base:
+            folder = os.path.join(base, "CultForge")
+            os.makedirs(folder, exist_ok=True)
+            return folder
+    elif sys.platform == "darwin":
+        folder = os.path.join(
+            os.path.expanduser("~"),
+            "Library",
+            "Application Support",
+            "CultForge",
+        )
+        os.makedirs(folder, exist_ok=True)
+        return folder
+    else:
+        xdg = (os.environ.get("XDG_DATA_HOME") or "").strip()
+        if xdg:
+            folder = os.path.join(xdg, "CultForge")
+        else:
+            folder = os.path.join(os.path.expanduser("~"), ".local", "share", "CultForge")
+        os.makedirs(folder, exist_ok=True)
+        return folder
+    folder = os.path.join(os.getcwd(), "CultForge")
+    os.makedirs(folder, exist_ok=True)
+    return folder
+
+
 def _guild_media_cache_dir() -> str:
-    base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA") or os.getcwd()
-    folder = os.path.join(base, "CultForge", "guild-media-cache")
+    folder = os.path.join(_cultforge_data_dir(), "guild-media-cache")
     os.makedirs(folder, exist_ok=True)
     return folder
 
@@ -165,8 +201,7 @@ _avatar_local_cache: dict[str, tuple[bytes, str]] = {}
 
 
 def _avatar_cache_dir() -> str:
-    base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA") or os.getcwd()
-    folder = os.path.join(base, "CultForge", "avatar-cache")
+    folder = os.path.join(_cultforge_data_dir(), "avatar-cache")
     os.makedirs(folder, exist_ok=True)
     return folder
 
@@ -306,10 +341,7 @@ psutil.cpu_percent(interval=None)
 
 def _session_token_path() -> str:
     """Legacy plaintext path â€” only used for one-time migration."""
-    base = os.environ.get("APPDATA") or os.environ.get("LOCALAPPDATA") or os.getcwd()
-    folder = os.path.join(base, "CultForge")
-    os.makedirs(folder, exist_ok=True)
-    return os.path.join(folder, "sidecar-session.json")
+    return os.path.join(_cultforge_data_dir(), "sidecar-session.json")
 
 
 def _wake_presence_bridge() -> None:
@@ -532,10 +564,7 @@ def current_session_key() -> str:
 
 
 def _launcher_prefs_path() -> str:
-    base = os.environ.get("APPDATA") or os.environ.get("LOCALAPPDATA") or os.getcwd()
-    folder = os.path.join(base, "CultForge")
-    os.makedirs(folder, exist_ok=True)
-    return os.path.join(folder, "launcher_prefs.json")
+    return os.path.join(_cultforge_data_dir(), "launcher_prefs.json")
 
 
 def _read_launcher_prefs() -> dict[str, Any]:
@@ -1642,18 +1671,21 @@ async def health(request: Request):
 
 
 def _disk_root() -> str:
-    """Prefer CULTFORGE_DOWNLOADS_PATH, else APPDATA, else process drive."""
-    for key in ("CULTFORGE_DOWNLOADS_PATH", "APPDATA"):
+    """Prefer CULTFORGE_DOWNLOADS_PATH, else CultForge data dir, else cwd/drive."""
+    for key in ("CULTFORGE_DOWNLOADS_PATH",):
         value = os.environ.get(key, "").strip()
         if value:
             drive = os.path.splitdrive(os.path.abspath(value))[0]
             if drive:
                 return drive + os.sep
-            return value
-    drive = os.path.splitdrive(os.getcwd())[0]
+            return os.path.abspath(value)
+    data = _cultforge_data_dir()
+    drive = os.path.splitdrive(os.path.abspath(data))[0]
     if drive:
         return drive + os.sep
-    return os.getcwd()
+    # Unix: report the filesystem root of the data directory.
+    abspath = os.path.abspath(data)
+    return os.path.abspath(os.sep) if abspath.startswith(os.sep) else abspath
 
 
 _nvidia_cache: tuple[float, tuple[float | None, float | None, float | None]] | None = None

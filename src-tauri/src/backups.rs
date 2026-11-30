@@ -1,4 +1,4 @@
-//! Local zip backups under `%APPDATA%/CultForge/backups/{buildId}/`.
+//! Local zip backups under `{cultforge_data_root}/backups/{buildId}/`.
 
 use serde::Serialize;
 use std::fs::{self, File};
@@ -28,10 +28,7 @@ pub struct BackupInfo {
 }
 
 fn cultforge_root() -> PathBuf {
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        return PathBuf::from(appdata).join("CultForge");
-    }
-    PathBuf::from("CultForge")
+    crate::paths::cultforge_data_root()
 }
 
 fn backups_root(build_id: &str) -> Result<PathBuf, String> {

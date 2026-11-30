@@ -208,6 +208,28 @@ fn candidate_java_bins() -> Vec<PathBuf> {
             }
         }
     }
+    // macOS system / Adoptium layout: …/Contents/Home/bin/java
+    #[cfg(target_os = "macos")]
+    {
+        let jvm_roots = [
+            PathBuf::from("/Library/Java/JavaVirtualMachines"),
+            std::env::var("HOME")
+                .ok()
+                .map(|h| PathBuf::from(h).join("Library/Java/JavaVirtualMachines"))
+                .unwrap_or_default(),
+        ];
+        for root in jvm_roots {
+            if root.as_os_str().is_empty() || !root.is_dir() {
+                continue;
+            }
+            if let Ok(entries) = fs::read_dir(root) {
+                for entry in entries.flatten() {
+                    let home = entry.path().join("Contents").join("Home");
+                    out.push(home.join("bin").join("java"));
+                }
+            }
+        }
+    }
     out
 }
 

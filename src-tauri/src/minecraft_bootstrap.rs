@@ -22,18 +22,9 @@ const LAUNCHER_PROFILES_STUB: &str = r#"{
 
 /// Resolve the shared Minecraft root.
 ///
-/// Priority: `CULTFORGE_MINECRAFT_ROOT` env → `%APPDATA%/.minecraft` → `./.minecraft`.
+/// Priority: `CULTFORGE_MINECRAFT_ROOT` → platform default → `./.minecraft`.
 pub fn resolve_minecraft_root() -> PathBuf {
-    if let Ok(custom) = std::env::var("CULTFORGE_MINECRAFT_ROOT") {
-        let trimmed = custom.trim();
-        if !trimmed.is_empty() {
-            return PathBuf::from(trimmed);
-        }
-    }
-    if let Ok(appdata) = std::env::var("APPDATA") {
-        return PathBuf::from(appdata).join(".minecraft");
-    }
-    PathBuf::from(".minecraft")
+    crate::paths::minecraft_data_root()
 }
 
 fn iso_now() -> String {

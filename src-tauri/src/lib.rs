@@ -28,6 +28,7 @@ mod win_proc;
 mod servers_dat;
 mod os_toast;
 mod cpu_pin;
+mod paths;
 
 static PORT: Lazy<Mutex<u16>> = Lazy::new(|| {
     let listener = TcpListener::bind("127.0.0.1:0").expect("Failed to bind to free port");
@@ -83,70 +84,24 @@ const CLIENT_PY_NAME: &str = "client.py";
 fn look_for_sidecar_named(name: &str) -> Option<PathBuf> {
     if let Ok(p) = std::env::var("CULTFORGE_CLIENT_PY") {
         let path = PathBuf::from(p);
-        if path.exists() {
+        if path.is_file() {
             return Some(path);
         }
     }
 
-    // Installed / running binary layout first (never prefer compile-time workspace paths).
-    if let Ok(exe) = std::env::current_exe() {
-        let mut dir = exe.parent().map(|p| p.to_path_buf());
-        for _ in 0..4 {
-            if let Some(ref d) = dir {
-                for candidate in [
-                    d.join(name),
-                    d.join("resources").join(name),
-                ] {
-                    if candidate.exists() {
-                        if let Ok(canonical) = candidate.canonicalize() {
-                            return Some(canonical);
-                        }
-                        return Some(candidate);
-                    }
-                }
-                dir = d.parent().map(|p| p.to_path_buf());
-            }
-        }
-    }
-
-    // Dev / freeze paths (CARGO_MANIFEST_DIR only exists meaningfully on build machines).
-    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join(name);
-    if let Ok(canonical) = workspace.canonicalize() {
-        return Some(canonical);
-    }
-    if workspace.exists() {
-        return Some(workspace);
-    }
-
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let mut extras = vec![
+        manifest.join("..").join(name),
+        manifest.join("resources").join(name),
+    ];
     let check_dist = name == SIDECAR_EXE_NAME
         || name == SIDECAR_EXE_LEGACY
         || name == CLIENT_PY_NAME
         || name == "client";
     if check_dist {
-        let dist = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("dist-sidecar")
-            .join(name);
-        if let Ok(canonical) = dist.canonicalize() {
-            return Some(canonical);
-        }
-        if dist.exists() {
-            return Some(dist);
-        }
-        let res = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("resources")
-            .join(name);
-        if let Ok(canonical) = res.canonicalize() {
-            return Some(canonical);
-        }
-        if res.exists() {
-            return Some(res);
-        }
+        extras.push(manifest.join("..").join("dist-sidecar").join(name));
     }
-
-    None
+    paths::find_companion_named(name, &extras)
 }
 
 fn prepare_sidecar_binary(path: &std::path::Path) -> Result<(), String> {
@@ -216,7 +171,12 @@ fn resolve_sidecar() -> Result<(PathBuf, bool), String> {
 }
 
 fn find_python() -> Option<&'static str> {
-    for candidate in ["py", "python", "python3"] {
+    // Prefer python3 on unix; `py` is the Windows launcher.
+    #[cfg(windows)]
+    let candidates: &[&str] = &["py", "python", "python3"];
+    #[cfg(not(windows))]
+    let candidates: &[&str] = &["python3", "python"];
+    for candidate in candidates {
         let ok = Command::new(candidate)
             .arg("--version")
             .stdout(Stdio::null())
@@ -246,10 +206,9 @@ fn spawn_client(port: u16) -> Result<(), String> {
         if is_frozen { "frozen exe" } else { "python script" }
     );
 
-    let workdir = sidecar
-        .parent()
-        .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("."));
+    // Never use .app Contents/Resources as cwd/log dir (read-only under /Applications).
+    let workdir = paths::cultforge_data_root();
+    paths::ensure_dir(&workdir);
 
     let log_path = client_log_path(&workdir);
     let log_file = OpenOptions::new()
@@ -262,6 +221,7 @@ fn spawn_client(port: u16) -> Result<(), String> {
         .map_err(|e| format!("Failed to clone sidecar log handle: {e}"))?;
 
     let loopback_secret = LOOPBACK_SECRET.lock().unwrap().clone();
+    let data_home = workdir.to_string_lossy().to_string();
 
     let child = if is_frozen {
         eprintln!(
@@ -273,6 +233,7 @@ fn spawn_client(port: u16) -> Result<(), String> {
         let mut cmd = Command::new(&sidecar);
         cmd.arg(port.to_string())
             .env("CULTFORGE_LOOPBACK_SECRET", loopback_secret)
+            .env("CULTFORGE_HOME", &data_home)
             .current_dir(&workdir)
             .stdout(Stdio::from(log_file))
             .stderr(Stdio::from(log_err));
@@ -293,6 +254,7 @@ fn spawn_client(port: u16) -> Result<(), String> {
         cmd.arg(&sidecar)
             .arg(port.to_string())
             .env("CULTFORGE_LOOPBACK_SECRET", loopback_secret)
+            .env("CULTFORGE_HOME", &data_home)
             .current_dir(&workdir)
             .stdout(Stdio::from(log_file))
             .stderr(Stdio::from(log_err));

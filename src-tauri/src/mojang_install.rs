@@ -1,6 +1,6 @@
 //! Pull a vanilla Minecraft version from Mojang and create a CultForge instance.
 //! Shared files go under `.minecraft` (versions / libraries / assets).
-//! The playable instance lives in `%APPDATA%/CultForge/instances/{versionId}/`.
+//! The playable instance lives in `{cultforge_data_root}/instances/{versionId}/`.
 
 use crate::downloads::plan::{DownloadProgressEvent, ProgressThrottle};
 use crate::launch::{current_arch, current_os, rules_allow};

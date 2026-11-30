@@ -89,31 +89,18 @@ fn scanner_exe_path() -> PathBuf {
         return PathBuf::from(p);
     }
     let names = scanner_binary_names();
-    // Installed layout: next to CultForge binary or resources/
-    if let Ok(exe) = std::env::current_exe() {
-        let mut dir = exe.parent().map(|p| p.to_path_buf());
-        for _ in 0..4 {
-            if let Some(ref d) = dir {
-                let mut candidates = Vec::new();
-                for name in names {
-                    candidates.push(d.join(name));
-                    candidates.push(d.join("resources").join(name));
-                }
-                if let Some(found) = first_existing(candidates) {
-                    return found;
-                }
-                dir = d.parent().map(|p| p.to_path_buf());
-            }
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let extras = [
+        manifest.join("..").join(names[0]),
+        manifest.join("resources").join(names[0]),
+    ];
+    for name in names {
+        if let Some(found) = crate::paths::find_companion_named(name, &extras) {
+            return found;
         }
     }
-    // Dev workspace + src-tauri/resources (Phase 1 fetch)
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let mut candidates = Vec::new();
-    for name in names {
-        candidates.push(manifest.join("..").join(name));
-        candidates.push(manifest.join("resources").join(name));
-    }
-    if let Some(found) = first_existing(candidates) {
+    // Fallback for error messages when nothing is installed yet.
+    if let Some(found) = first_existing(extras) {
         return found;
     }
     PathBuf::from(names[0])
