@@ -5,6 +5,7 @@ import { GlobalModals } from "@/components/shell/GlobalModals";
 import { OfflineBanner } from "@/components/shell/OfflineBanner";
 import { Panels } from "@/components/shell/Panels";
 import { Rail } from "@/components/shell/Rail";
+import { previewSignIn, SignInScreen } from "@/components/shell/SignIn";
 import { SessionDock } from "@/components/shell/SessionDock";
 import { TitleBar } from "@/components/shell/TitleBar";
 import { Toaster } from "@/components/shell/Toaster";
@@ -18,7 +19,9 @@ import { SettingsPage } from "@/pages/SettingsPage";
 import { StorePage } from "@/pages/StorePage";
 import { useApp } from "@/stores/app";
 import { startEngine } from "@/stores/engine";
+import { startAccount } from "@/stores/account";
 import { startNative } from "@/stores/native";
+import { startSocialLive } from "@/stores/socialLive";
 import { launch, useSession } from "@/stores/session";
 import { routeKey, useNav, type Route } from "@/stores/nav";
 import { useUi } from "@/stores/ui";
@@ -55,7 +58,12 @@ export default function App() {
   }, [accent, surface]);
 
   useEffect(() => startEngine(), []);
-  useEffect(() => startNative(), []);
+  useEffect(() => {
+    startNative();
+    startSocialLive();
+    startAccount();
+    previewSignIn();
+  }, []);
   useGlobalHotkeys();
 
   // ?open=palette|activity|notifications|messages|new-build|join-guild|shortcuts|session
@@ -77,7 +85,8 @@ export default function App() {
       <div className="flex h-full flex-col">
         <TitleBar />
         <OfflineBanner />
-        <div className="flex min-h-0 flex-1">
+        <div className="relative flex min-h-0 flex-1">
+          <SignInScreen />
           <Rail />
           <main className="relative min-w-0 flex-1">
             <AnimatePresence mode="wait" initial={false}>

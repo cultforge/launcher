@@ -264,7 +264,7 @@ function NotificationsPanel() {
 
 function Thread({ threadId, onBack }: { threadId: string; onBack: () => void }) {
   const thread = useSocial((s) => s.threads.find((t) => t.id === threadId));
-  const friend = useSocial((s) => s.friends.find((f) => f.id === thread?.friendId));
+  const friend = useSocial((s) => s.friends.find((f) => f.id === thread?.friendId) ?? s.peers.find((f) => f.id === thread?.friendId));
   const send = useSocial((s) => s.send);
   const readThread = useSocial((s) => s.readThread);
   const [text, setText] = useState("");
@@ -280,7 +280,7 @@ function Thread({ threadId, onBack }: { threadId: string; onBack: () => void }) 
         <IconButton label="All messages" size="sm" onClick={onBack}>
           <ChevronLeft className="size-4" />
         </IconButton>
-        <Avatar name={friend.name} hue={friend.hue} size={30} presence={friend.presence} />
+        <Avatar name={friend.name} hue={friend.hue} src={friend.avatar} size={30} presence={friend.presence} />
         <div className="min-w-0 flex-1">
           <div className="text-[13px] font-medium">{friend.name}</div>
           <div className="truncate text-[11.5px] text-fg-3">
@@ -300,6 +300,7 @@ function Thread({ threadId, onBack }: { threadId: string; onBack: () => void }) 
                   className={cn(
                     "max-w-[78%] rounded-2xl px-3 py-2 text-[13px] leading-snug",
                     m.from === "me" ? "rounded-br-md bg-accent text-accent-ink" : "rounded-bl-md bg-ink-3 text-fg",
+                    m.pending && "opacity-60",
                   )}
                 >
                   {m.text}
@@ -345,6 +346,7 @@ function Thread({ threadId, onBack }: { threadId: string; onBack: () => void }) 
 function MessagesPanel() {
   const threads = useSocial((s) => s.threads);
   const friends = useSocial((s) => s.friends);
+  const peers = useSocial((s) => s.peers);
   const openThread = useSocial((s) => s.openThread);
   const active = useUi((s) => s.dmThread);
   const setActive = useUi((s) => s.setDmThread);
@@ -362,7 +364,7 @@ function MessagesPanel() {
         <div className="no-scrollbar flex gap-3 overflow-x-auto">
           {online.map((f) => (
             <button key={f.id} type="button" onClick={() => openThread(f.id)} className="flex w-12 shrink-0 flex-col items-center gap-1">
-              <Avatar name={f.name} hue={f.hue} size={40} presence={f.presence} />
+              <Avatar name={f.name} hue={f.hue} src={f.avatar} size={40} presence={f.presence} />
               <span className="w-full truncate text-center text-[10.5px] text-fg-3">{f.name}</span>
             </button>
           ))}
@@ -370,12 +372,12 @@ function MessagesPanel() {
       </div>
       <div className="flex-1 overflow-y-auto p-2">
         {sorted.map((t) => {
-          const f = friends.find((x) => x.id === t.friendId);
+          const f = friends.find((x) => x.id === t.friendId) ?? peers.find((x) => x.id === t.friendId);
           const last = t.messages[t.messages.length - 1];
           if (!f) return null;
           return (
             <button key={t.id} type="button" onClick={() => openThread(f.id)} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-white/[0.04]">
-              <Avatar name={f.name} hue={f.hue} size={38} presence={f.presence} />
+              <Avatar name={f.name} hue={f.hue} src={f.avatar} size={38} presence={f.presence} />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className={cn("text-[13px]", t.unread ? "font-semibold" : "font-medium")}>{f.name}</span>

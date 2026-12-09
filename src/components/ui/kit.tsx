@@ -81,6 +81,7 @@ export function Avatar({
   presence,
   className,
   square,
+  src,
 }: {
   name: string;
   hue: number;
@@ -88,8 +89,11 @@ export function Avatar({
   presence?: Presence;
   className?: string;
   square?: boolean;
+  /** Profile picture; initials show until it loads or if it fails. */
+  src?: string;
 }) {
   const ring = Math.max(8, Math.round(size * 0.3));
+  const [broken, setBroken] = useState<string | null>(null);
   return (
     <span
       className={cn("relative inline-grid shrink-0 place-items-center font-semibold text-white/95", square ? "rounded-[30%]" : "rounded-full", className)}
@@ -101,6 +105,16 @@ export function Avatar({
       }}
     >
       {name.slice(0, 1).toUpperCase()}
+      {src && broken !== src && (
+        <img
+          src={src}
+          alt=""
+          loading="lazy"
+          draggable={false}
+          onError={() => setBroken(src)}
+          className={cn("absolute inset-0 size-full object-cover", square ? "rounded-[30%]" : "rounded-full")}
+        />
+      )}
       {presence && (
         <span
           className={cn("absolute -bottom-px -right-px rounded-full ring-[2.5px] ring-void", DOT_TONES[PRESENCE_TONE[presence]])}
@@ -111,14 +125,14 @@ export function Avatar({
   );
 }
 
-export function AvatarStack({ people, size = 24, max = 5 }: { people: { name: string; hue: number }[]; size?: number; max?: number }) {
+export function AvatarStack({ people, size = 24, max = 5 }: { people: { name: string; hue: number; avatar?: string }[]; size?: number; max?: number }) {
   const shown = people.slice(0, max);
   const extra = people.length - shown.length;
   return (
     <div className="flex items-center">
       {shown.map((p, i) => (
         <span key={p.name + i} className="rounded-full ring-2 ring-ink-1" style={{ marginLeft: i ? -size * 0.3 : 0 }}>
-          <Avatar name={p.name} hue={p.hue} size={size} />
+          <Avatar name={p.name} hue={p.hue} src={p.avatar} size={size} />
         </span>
       ))}
       {extra > 0 && (

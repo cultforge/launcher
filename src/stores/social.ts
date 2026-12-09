@@ -1,7 +1,9 @@
 import { create } from "zustand";
-import type { DmThread, Friend, FriendRequest, Notice } from "@/data/types";
+import { native } from "@/backend/tauri";
+import type { DmThread, Friend, FriendRequest, Me, Notice } from "@/data/types";
 import * as mock from "@/data/mock";
 import { uid } from "@/lib/rng";
+import * as live from "./socialLive";
 import { toast, useUi } from "./ui";
 
 const REPLIES = [
@@ -15,8 +17,10 @@ const REPLIES = [
 ];
 
 interface SocialState {
-  me: typeof mock.ME;
+  me: Me;
   friends: Friend[];
+  /** People you have DMs with who aren't friends (desktop). */
+  peers: Friend[];
   requests: FriendRequest[];
   notices: Notice[];
   threads: DmThread[];
@@ -33,17 +37,19 @@ interface SocialState {
 }
 
 export const useSocial = create<SocialState>()((set, get) => ({
-  me: mock.ME,
-  friends: mock.friends,
-  requests: mock.requests,
-  notices: mock.notices,
-  threads: mock.threads,
+  me: native ? { id: "", name: "You", handle: "", hue: 20 } : mock.ME,
+  friends: native ? [] : mock.friends,
+  peers: [],
+  requests: native ? [] : mock.requests,
+  notices: native ? [] : mock.notices,
+  threads: native ? [] : mock.threads,
 
-  markRead: (id) => set((s) => ({ notices: s.notices.map((n) => (n.id === id ? { ...n, read: true } : n)) })),
-  markAllRead: () => set((s) => ({ notices: s.notices.map((n) => ({ ...n, read: true })) })),
-  dismissNotice: (id) => set((s) => ({ notices: s.notices.filter((n) => n.id !== id) })),
+  markRead: (id) => (native ? live.markRead(id) : set((s) => ({ notices: s.notices.map((n) => (n.id === id ? { ...n, read: true } : n)) }))),
+  markAllRead: () => (native ? live.markAllRead() : set((s) => ({ notices: s.notices.map((n) => ({ ...n, read: true })) }))),
+  dismissNotice: (id) => (native ? live.dismissNotice(id) : set((s) => ({ notices: s.notices.filter((n) => n.id !== id) }))),
 
   accept: (requestId) => {
+    if (native) return void live.accept(requestId);
     const r = get().requests.find((x) => x.id === requestId);
     if (!r) return;
     set((s) => ({
@@ -54,6 +60,7 @@ export const useSocial = create<SocialState>()((set, get) => ({
   },
 
   decline: (requestId) => {
+    if (native) return void live.decline(requestId);
     const before = get().requests;
     const r = before.find((x) => x.id === requestId);
     set((s) => ({ requests: s.requests.filter((x) => x.id !== requestId) }));
@@ -61,6 +68,7 @@ export const useSocial = create<SocialState>()((set, get) => ({
   },
 
   addFriend: (handle) => {
+    if (native) return void live.addFriend(handle);
     const clean = handle.replace(/^@/, "").trim();
     if (!clean) return;
     if (get().friends.some((f) => f.handle === clean) || get().requests.some((r) => r.handle === clean)) {
@@ -77,6 +85,7 @@ export const useSocial = create<SocialState>()((set, get) => ({
   },
 
   removeFriend: (id) => {
+    if (native) return live.removeFriend(id);
     const before = get().friends;
     const f = before.find((x) => x.id === id);
     set((s) => ({ friends: s.friends.filter((x) => x.id !== id) }));
@@ -84,6 +93,7 @@ export const useSocial = create<SocialState>()((set, get) => ({
   },
 
   openThread: (friendId) => {
+    if (native) return live.openThread(friendId);
     let t = get().threads.find((x) => x.friendId === friendId);
     if (!t) {
       t = { id: uid("t"), friendId, messages: [], unread: 0 };
@@ -95,6 +105,7 @@ export const useSocial = create<SocialState>()((set, get) => ({
   },
 
   send: (threadId, text) => {
+    if (native) return void live.sendDm(threadId, text);
     const body = text.trim();
     if (!body) return;
     set((s) => ({
@@ -117,5 +128,5 @@ export const useSocial = create<SocialState>()((set, get) => ({
     }, 2200);
   },
 
-  readThread: (threadId) => set((s) => ({ threads: s.threads.map((t) => (t.id === threadId ? { ...t, unread: 0 } : t)) })),
+  readThread: (threadId) => (native ? live.readThread(threadId) : set((s) => ({ threads: s.threads.map((t) => (t.id === threadId ? { ...t, unread: 0 } : t)) }))),
 }));
