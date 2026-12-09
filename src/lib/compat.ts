@@ -1,5 +1,4 @@
-import type { Build, ContentItem, StoreProject } from "@/data/types";
-import { projects } from "@/data/mock";
+import type { Build, ContentItem, ProjectVersion, StoreProject } from "@/data/types";
 import { LOADER_LABEL } from "./format";
 
 export interface Compat {
@@ -15,34 +14,36 @@ export function compat(p: StoreProject, b: Build | undefined): Compat {
   if (p.kind === "mod") {
     if (b.loader === "vanilla") return { ok: false, reason: "Needs a mod loader" };
     const loaderOk = p.loaders.includes(b.loader) || (b.loader === "quilt" && p.loaders.includes("fabric"));
-    if (!loaderOk) return { ok: false, reason: `${p.loaders.map((l) => LOADER_LABEL[l]).join(" / ")} only` };
+    if (!loaderOk) return { ok: false, reason: p.loaders.length ? `${p.loaders.map((l) => LOADER_LABEL[l]).join(" / ")} only` : "Unknown loader" };
   }
   if (p.kind === "shader" && b.loader === "vanilla") return { ok: true, reason: "Needs Iris to render" };
   if (!p.mc.includes(b.mc)) return { ok: false, reason: `No ${b.mc} version` };
   return { ok: true };
 }
 
+/** Does this exact version run in this build? */
+export function versionFits(v: ProjectVersion, p: StoreProject, b: Build): boolean {
+  if (!v.mc.includes(b.mc)) return false;
+  if (p.kind !== "mod") return true;
+  return v.loaders.includes(b.loader) || (b.loader === "quilt" && v.loaders.includes("fabric"));
+}
+
+const nameKey = (name: string) => `name:${name.trim().toLowerCase()}`;
+
+/**
+ * Keys for everything already in a build. Content is matched by project id,
+ * and by name as a fallback for files that were added by hand.
+ */
 export function installedIds(buildId: string | undefined, content: ContentItem[]): Set<string> {
-  return new Set(content.filter((c) => c.buildId === buildId && c.projectId).map((c) => c.projectId!));
+  const keys = new Set<string>();
+  for (const c of content) {
+    if (c.buildId !== buildId) continue;
+    if (c.projectId) keys.add(c.projectId);
+    keys.add(nameKey(c.name));
+  }
+  return keys;
 }
 
-/** The project plus any required dependencies not already in the build. */
-export function installPlan(p: StoreProject, installed: Set<string>): StoreProject[] {
-  const out: StoreProject[] = [];
-  const seen = new Set<string>();
-  const walk = (proj: StoreProject) => {
-    if (seen.has(proj.id)) return;
-    seen.add(proj.id);
-    for (const d of proj.deps) {
-      const dep = projects.find((x) => x.id === d);
-      if (dep && !installed.has(dep.id)) walk(dep);
-    }
-    out.push(proj);
-  };
-  walk(p);
-  return out;
-}
-
-export function projectById(id: string | undefined): StoreProject | undefined {
-  return projects.find((p) => p.id === id);
+export function isInstalled(keys: Set<string>, p: StoreProject): boolean {
+  return keys.has(p.id) || (!!p.slug && keys.has(p.slug)) || keys.has(nameKey(p.title));
 }

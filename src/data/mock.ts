@@ -263,7 +263,7 @@ export const jobs: Job[] = [
     id: "j-dh", kind: "install", title: "Distant Horizons 2.3.0", detail: "Into Skyforge", progress: 0.41, state: "failed",
     totalMB: 12, rate: 0.2, startedAt: NOW - 50 * M, finishedAt: NOW - 49 * M, buildId: "b-sky",
     error: "Hash check failed, so the file was rejected. Nothing was installed.",
-    effect: { type: "content-installed", buildId: "b-sky", projectIds: ["p-dh"] }, doneMsg: "Distant Horizons installed into Skyforge",
+    effect: { type: "content-installed", buildId: "b-sky", items: [{ projectId: "p-dh", kind: "mod", name: "Distant Horizons", author: "jeseibel", version: "2.3.0", sizeKB: 8400, hue: 200 }] }, doneMsg: "Distant Horizons installed into Skyforge",
   },
   {
     id: "j-java", kind: "java", title: "Java 21 runtime", detail: "Temurin 21.0.5 · managed", progress: 1, state: "done",

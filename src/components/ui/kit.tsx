@@ -1,4 +1,4 @@
-import { forwardRef, useId, useRef, type HTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
+import { forwardRef, useId, useRef, useState, type HTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
 import { motion } from "motion/react";
 import type { Presence } from "@/data/types";
 import { cn } from "@/lib/cn";
@@ -389,8 +389,10 @@ export function Stat({ label, value, sub, icon, className }: { label: string; va
   );
 }
 
-/** Square tile with a hue gradient and initials, used for mods and projects. */
-export function Glyph({ name, hue, size = 40, className }: { name: string; hue: number; size?: number; className?: string }) {
+/** Square tile for mods and projects: the project's icon, or a hue gradient with initials. */
+export function Glyph({ name, hue, size = 40, src, className }: { name: string; hue: number; size?: number; src?: string; className?: string }) {
+  const [broken, setBroken] = useState<string | null>(null);
+  const showImg = !!src && broken !== src;
   const initials = name
     .replace(/[^A-Za-z0-9 ]/g, "")
     .split(" ")
@@ -406,11 +408,15 @@ export function Glyph({ name, hue, size = 40, className }: { name: string; hue: 
         width: size,
         height: size,
         fontSize: Math.round(size * 0.34),
-        background: `radial-gradient(120% 120% at 20% 0%, hsl(${hue} 90% 62%), hsl(${(hue + 30) % 360} 70% 30%) 70%)`,
+        background: showImg ? "var(--s-3)" : `radial-gradient(120% 120% at 20% 0%, hsl(${hue} 90% 62%), hsl(${(hue + 30) % 360} 70% 30%) 70%)`,
         boxShadow: "inset 0 0 0 1px rgb(255 255 255 / 0.12)",
       }}
     >
-      {initials}
+      {showImg ? (
+        <img src={src} alt="" loading="lazy" draggable={false} onError={() => setBroken(src)} className="absolute inset-0 size-full object-cover" />
+      ) : (
+        initials
+      )}
     </span>
   );
 }

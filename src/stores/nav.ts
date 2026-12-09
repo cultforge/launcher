@@ -8,8 +8,8 @@ export type SettingsSection = "appearance" | "game" | "java" | "storage" | "noti
 
 export type Route =
   | { to: "play" }
-  | { to: "build"; id: string; tab?: BuildTab; contentKind?: ContentKind | "all"; filter?: "updates" }
-  | { to: "store"; q?: string; kind?: ProjectKind; target?: string }
+  | { to: "build"; id: string; tab?: BuildTab; contentKind?: ContentKind | "all"; filter?: "updates"; /** Prefill the content search. */ q?: string }
+  | { to: "store"; q?: string; kind?: ProjectKind; target?: string; /** Project id or slug to open. */ project?: string }
   | { to: "guilds"; tab?: GuildTab; guildId?: string }
   | { to: "servers" }
   | { to: "friends"; tab?: FriendsTab }
@@ -31,6 +31,7 @@ export function routeFromHash(hash: string): Route {
     case "build":
       return parts[1] ? { to: "build", id: parts[1], tab: parts[2] as BuildTab | undefined } : { to: "play" };
     case "store":
+      if (parts[1] === "p" && parts[2]) return { to: "store", project: decodeURIComponent(parts[2]) };
       return { to: "store", q: parts[1] ? decodeURIComponent(parts[1]) : undefined };
     case "guilds":
       return { to: "guilds", tab: parts[1] as GuildTab | undefined };
