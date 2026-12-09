@@ -6,7 +6,8 @@ import { CloudBackup } from "@/components/settings/CloudBackup";
 import { RankBadge, RankLadder } from "@/components/ui/Rank";
 import { Modal, ModalHeader } from "@/components/ui/Overlay";
 import { dataDirLabel, platformName } from "@/lib/platform";
-import { useMyRank } from "@/stores/profile";
+import { useMyRank } from "@/stores/achievements";
+import { AchievementsPanel } from "@/components/achievements/Achievements";
 import { SHORTCUTS } from "@/components/shell/GlobalModals";
 import { Cover, Logo } from "@/components/ui/Art";
 import { Button, HoldButton } from "@/components/ui/Button";
@@ -299,7 +300,7 @@ function Account() {
       </section>
       <section className="mb-8">
         <h2 className="text-[20px] font-semibold tracking-tight">Rank</h2>
-        <p className="mt-1 text-[13px] text-fg-3">XP comes from playtime, sessions, builds and your CultForge score. Thirty ranks in six tiers.</p>
+        <p className="mt-1 text-[13px] text-fg-3">XP comes from playtime, sessions, builds, achievement points and your CultForge score. 100 levels in ten tiers.</p>
         <Card className="mt-4 flex items-center gap-4 p-5">
           <RankBadge p={rank} />
           <div className="flex-1" />
@@ -308,11 +309,18 @@ function Account() {
           </Button>
         </Card>
         <Modal open={ladder} onClose={() => setLadder(false)} label="Ranks" className="w-[min(760px,calc(100vw-48px))]">
-          <ModalHeader title="Ranks" sub="Six tiers, five levels each." onClose={() => setLadder(false)} />
+          <ModalHeader title="Ranks" sub="100 levels in ten tiers, Wood to Mythforged. Each tier has its own emblem, effects and unlocks." onClose={() => setLadder(false)} />
           <div className="max-h-[70vh] overflow-y-auto px-6 pb-6">
             <RankLadder current={rank.rank.level} />
           </div>
         </Modal>
+      </section>
+      <section className="mb-8">
+        <h2 className="text-[20px] font-semibold tracking-tight">Achievements &amp; titles</h2>
+        <p className="mt-1 text-[13px] text-fg-3">Medals from Bronze to Diamond for what you do in the launcher. Equip a title and pin up to three medals; they show in your space and on your nameplate.</p>
+        <div className="mt-4">
+          <AchievementsPanel />
+        </div>
       </section>
       <section className="mb-8">
         <h2 className="text-[20px] font-semibold tracking-tight">Discord</h2>

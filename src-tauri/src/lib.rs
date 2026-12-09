@@ -33,6 +33,7 @@ mod paths;
 mod system_info;
 mod settings_backup;
 mod world_host;
+mod lan_lobby;
 
 static PORT: Lazy<Mutex<u16>> = Lazy::new(|| {
     let listener = TcpListener::bind("127.0.0.1:0").expect("Failed to bind to free port");
@@ -306,6 +307,7 @@ fn quit_app(app: &tauri::AppHandle) {
     std::thread::spawn(move || {
         let _ = launch::stop_minecraft();
         world_host::stop_all_hosts();
+        lan_lobby::stop_lobby();
         cleanup_helpers();
         // Give taskkill a beat to detach, then exit without blocking the UI.
         std::thread::sleep(std::time::Duration::from_millis(150));
@@ -437,6 +439,11 @@ pub fn run() {
             world_host::host_logs,
             world_host::host_free_port,
             world_host::host_lan_addresses,
+            lan_lobby::lobby_start,
+            lan_lobby::lobby_update,
+            lan_lobby::lobby_stop,
+            lan_lobby::lobby_peers,
+            lan_lobby::lobby_status,
             system_info::system_stats,
             settings_backup::detect_backup_targets,
             settings_backup::write_settings_backup,
@@ -478,6 +485,7 @@ pub fn run() {
                 // Best-effort if something else triggered exit.
                 let _ = launch::stop_minecraft();
                 world_host::stop_all_hosts();
+                lan_lobby::stop_lobby();
                 cleanup_helpers();
             }
             _ => {}

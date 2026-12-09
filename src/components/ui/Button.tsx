@@ -7,7 +7,7 @@ type Size = "xs" | "sm" | "md" | "lg" | "xl";
 
 const VARIANTS: Record<Variant, string> = {
   primary:
-    "bg-accent text-accent-ink font-semibold hover:brightness-110 active:brightness-95 shadow-[0_10px_40px_-12px_var(--a)]",
+    "bg-accent text-accent-ink font-semibold hover:brightness-110 active:brightness-95 shadow-[0_6px_22px_-12px_var(--a)]",
   secondary: "bg-ink-3 text-fg border border-line hover:bg-ink-4 hover:border-line-2",
   outline: "border border-line-2 text-fg hover:bg-white/[0.05]",
   ghost: "text-fg-2 hover:text-fg hover:bg-white/[0.06]",

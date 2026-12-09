@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowDownToLine, Bell, ChevronRight, Gamepad2, MemoryStick, Radio, Users, Wifi, WifiOff } from "lucide-react";
+import { ArrowDownToLine, Bell, ChevronRight, Gamepad2, MemoryStick, Network, Radio, Users, Wifi, WifiOff } from "lucide-react";
 import { DiscordMark } from "@/components/discord/DiscordWidget";
 import { Ring } from "@/components/ui/Charts";
 import { Tooltip } from "@/components/ui/Tooltip";
@@ -15,6 +15,7 @@ import { useSocial } from "@/stores/social";
 import { useSystemStats } from "@/stores/system";
 import { useUi } from "@/stores/ui";
 import { useHosting } from "@/stores/hostingTray";
+import { useLobby, useLobbyCount } from "@/stores/lobby";
 
 function Cell({ label, children, onClick, tone }: { label: string; children: ReactNode; onClick?: () => void; tone?: "ok" | "warn" | "bad" | "accent" | "info" }) {
   return (
@@ -65,6 +66,8 @@ export function StatusTray() {
   const discordSource = useUi((s) => s.prefs.discordSource);
   const session = useSession((s) => s.phase);
   const hosted = useHosting();
+  const lanOn = useLobby((s) => s.enabled);
+  const lan = useLobbyCount();
   const stats = useSystemStats();
   const now = useNow(30_000);
   const [open, setOpen] = useState(() => localStorage.getItem("cf-gen3-tray-open") !== "0");
@@ -83,7 +86,7 @@ export function StatusTray() {
 
   return (
     <div className="pointer-events-none fixed bottom-3 right-3 z-[60] flex justify-end">
-      <motion.div layout transition={{ type: "spring", bounce: 0.15, duration: 0.4 }} className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-line-2 bg-ink-1/90 p-0.5 shadow-[0_12px_40px_-8px_rgb(0_0_0/0.9)] backdrop-blur-xl">
+      <motion.div layout transition={{ type: "spring", bounce: 0.15, duration: 0.4 }} className="pointer-events-auto relative flex items-center gap-0.5 rounded-full border border-line-2 bg-ink-1/90 p-0.5 shadow-[0_12px_40px_-8px_rgb(0_0_0/0.9)] glass">
         <AnimatePresence initial={false}>
           {open && (
             <motion.div key="cells" initial={{ opacity: 0, width: 0 }} animate={{ opacity: 1, width: "auto" }} exit={{ opacity: 0, width: 0 }} className="flex items-center gap-0.5 overflow-hidden">
@@ -112,6 +115,11 @@ export function StatusTray() {
               {hosted > 0 && (
                 <Cell label={`${hosted} world${hosted > 1 ? "s" : ""} hosted from this PC`} tone="info" onClick={() => go({ to: "play" })}>
                   <Radio className="size-3.5" /> {hosted}
+                </Cell>
+              )}
+              {lanOn && (
+                <Cell label={`LAN lobby: ${lan} player${lan === 1 ? "" : "s"} nearby`} tone={lan ? "info" : undefined} onClick={() => go({ to: "servers", tab: "lobby" })}>
+                  <Network className="size-3.5" /> {lan}
                 </Cell>
               )}
               <Cell label={`${friends} friend${friends === 1 ? "" : "s"} online`} onClick={() => go({ to: "friends" })}>

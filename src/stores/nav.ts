@@ -1,19 +1,21 @@
 import { create } from "zustand";
 import type { ContentKind, ProjectKind } from "@/data/types";
 
+export type SpaceTab = "overview" | "achievements" | "titles";
 export type BuildTab = "overview" | "content" | "worlds" | "settings" | "backups";
 export type GuildTab = "home" | "chat" | "events" | "builds" | "servers" | "members" | "rankings" | "discord" | "manage";
 export type FriendsTab = "online" | "all" | "requests";
+export type ServersTab = "list" | "lobby";
 export type SettingsSection = "appearance" | "game" | "java" | "storage" | "notifications" | "account" | "backup" | "shortcuts" | "about";
 
 export type Route =
   | { to: "home" }
   | { to: "play" }
-  | { to: "space"; userId?: string }
+  | { to: "space"; userId?: string; tab?: SpaceTab }
   | { to: "build"; id: string; tab?: BuildTab; contentKind?: ContentKind | "all"; filter?: "updates"; /** Prefill the content search. */ q?: string }
   | { to: "store"; q?: string; kind?: ProjectKind; target?: string; /** Project id or slug to open. */ project?: string }
   | { to: "guilds"; tab?: GuildTab; guildId?: string; channel?: string }
-  | { to: "servers" }
+  | { to: "servers"; tab?: ServersTab }
   | { to: "friends"; tab?: FriendsTab }
   | { to: "settings"; section?: SettingsSection };
 
@@ -40,9 +42,9 @@ export function routeFromHash(hash: string): Route {
     case "play":
       return { to: "play" };
     case "space":
-      return { to: "space", userId: parts[1] };
+      return parts[1] && ["overview", "achievements", "titles"].includes(parts[1]) ? { to: "space", tab: parts[1] as SpaceTab } : { to: "space", userId: parts[1] };
     case "servers":
-      return { to: "servers" };
+      return { to: "servers", tab: parts[1] as ServersTab | undefined };
     case "friends":
       return { to: "friends", tab: parts[1] as FriendsTab | undefined };
     case "settings":

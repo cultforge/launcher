@@ -77,7 +77,7 @@ export function SessionDock() {
           transition={{ type: "spring", bounce: 0.15, duration: 0.5 }}
           className="absolute bottom-5 left-1/2 z-40 w-[min(820px,calc(100%-48px))] -translate-x-1/2"
         >
-          <div className="overflow-hidden rounded-2xl border border-line-2 bg-ink-1/95 shadow-[0_30px_80px_-10px_rgb(0_0_0/0.95),0_0_0_1px_rgb(0_0_0)] backdrop-blur-xl">
+          <div className="relative overflow-hidden rounded-2xl border border-line-2 bg-ink-1/95 shadow-[0_30px_80px_-10px_rgb(0_0_0/0.95),0_0_0_1px_rgb(0_0_0)] glass">
             <AnimatePresence initial={false}>{s.logsOpen && <LogConsole />}</AnimatePresence>
             <div className="flex items-center gap-4 p-2.5 pr-3">
               <Cover hues={build.hues} seed={build.id} className="size-12 shrink-0 rounded-xl" markClassName="h-[90%] right-[-4%]" fade={false} />

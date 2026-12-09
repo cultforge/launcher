@@ -43,7 +43,7 @@ function Popover({ open, onClose, anchor, children, width }: { open: boolean; on
             exit={{ opacity: 0, y: 8, scale: 0.98 }}
             transition={{ type: "spring", bounce: 0.15, duration: 0.3 }}
             style={{ ...style, width }}
-            className="z-[200] overflow-hidden rounded-2xl border border-line-2 bg-ink-2/95 shadow-[0_30px_80px_-10px_rgb(0_0_0/0.95)] backdrop-blur-xl"
+            className="z-[200] overflow-hidden rounded-2xl border border-line-2 bg-ink-2/95 shadow-[0_30px_80px_-10px_rgb(0_0_0/0.95)] glass"
           >
             {children}
           </motion.div>

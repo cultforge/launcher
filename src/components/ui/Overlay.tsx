@@ -209,7 +209,7 @@ export function Menu({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: side === "top" ? 4 : -4, scale: 0.97 }}
               transition={{ duration: 0.12 }}
-              className="z-[200] rounded-xl border border-line-2 bg-ink-2/95 p-1 shadow-[0_20px_60px_-10px_rgb(0_0_0/0.95)] backdrop-blur-xl"
+              className="z-[200] rounded-xl border border-line-2 bg-ink-2/95 p-1 shadow-[0_20px_60px_-10px_rgb(0_0_0/0.95)] glass"
               style={{ ...style, width, transformOrigin: originFor(side, align) }}
             >
               {items.map((it, i) =>

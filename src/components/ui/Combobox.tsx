@@ -122,7 +122,7 @@ export function Combobox({
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.12 }}
               style={style}
-              className="z-[200] max-h-72 overflow-y-auto rounded-xl border border-line-2 bg-ink-2/95 p-1 shadow-[0_20px_60px_-10px_rgb(0_0_0/0.95)] backdrop-blur-xl"
+              className="z-[200] max-h-72 overflow-y-auto rounded-xl border border-line-2 bg-ink-2/95 p-1 shadow-[0_20px_60px_-10px_rgb(0_0_0/0.95)] glass"
             >
               {shown.map((s, i) => (
                 <div key={s.value}>

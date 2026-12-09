@@ -245,7 +245,7 @@ export function ChatRoom({ guild, channel }: { guild: Guild; channel: string }) 
                   const el = scroller.current;
                   if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
                 }}
-                className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-line-2 bg-ink-3/95 px-3 py-1.5 text-[12px] font-medium shadow-xl backdrop-blur"
+                className="absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-line-2 bg-ink-3/95 px-3 py-1.5 text-[12px] font-medium shadow-xl glass"
               >
                 <ArrowDown className="size-3.5" /> Jump to latest
               </motion.button>
