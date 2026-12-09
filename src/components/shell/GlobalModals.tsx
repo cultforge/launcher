@@ -1,0 +1,378 @@
+import { useMemo, useState, type ReactNode } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { ArrowRight, Boxes, ChevronLeft, Coffee, FileArchive, Hammer, Search, Shield, Sparkles } from "lucide-react";
+import { Cover } from "@/components/ui/Art";
+import { Button } from "@/components/ui/Button";
+import { Chip, Input, Slider, Switch } from "@/components/ui/kit";
+import { Modal, ModalHeader } from "@/components/ui/Overlay";
+import { Kbd } from "@/components/ui/Tooltip";
+import { javaFor, loaderVersions, MC_RELEASES, MC_SNAPSHOTS } from "@/data/mock";
+import type { Loader } from "@/data/types";
+import { cn } from "@/lib/cn";
+import { LOADER_LABEL } from "@/lib/format";
+import { useApp } from "@/stores/app";
+import { useGuilds } from "@/stores/guilds";
+import { go } from "@/stores/nav";
+import { useServers } from "@/stores/servers";
+import { useUi } from "@/stores/ui";
+
+/* ----------------------------------------------------------------- new build */
+
+const LOADERS: { id: Loader; blurb: string }[] = [
+  { id: "fabric", blurb: "Lightweight, fast updates" },
+  { id: "neoforge", blurb: "Big modpacks, 1.20.2+" },
+  { id: "forge", blurb: "Classic, huge catalog" },
+  { id: "quilt", blurb: "Fabric-compatible" },
+  { id: "vanilla", blurb: "No mods" },
+];
+
+function StartOption({ icon, title, body, onClick }: { icon: ReactNode; title: string; body: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="group flex items-center gap-4 rounded-xl border border-line bg-ink-2/60 p-4 text-left transition-colors hover:border-accent/40 hover:bg-ink-2"
+    >
+      <span className="grid size-11 shrink-0 place-items-center rounded-xl border border-line-2 bg-ink-3 text-fg-2 transition-colors group-hover:text-accent">{icon}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[14px] font-semibold">{title}</span>
+        <span className="block text-[12.5px] text-fg-3">{body}</span>
+      </span>
+      <ArrowRight className="size-4 text-fg-4 transition-transform group-hover:translate-x-0.5 group-hover:text-fg-2" />
+    </button>
+  );
+}
+
+function NewBuildModal() {
+  const open = useUi((s) => s.modal === "new-build");
+  const close = useUi((s) => s.closeModal);
+  const defaultMem = useUi((s) => s.prefs.defaultMemoryMB);
+  const createBuild = useApp((s) => s.createBuild);
+  const [step, setStep] = useState<"start" | "configure">("start");
+  const [mc, setMc] = useState(MC_RELEASES[0]);
+  const [loader, setLoader] = useState<Loader>("fabric");
+  const [name, setName] = useState("");
+  const [snapshots, setSnapshots] = useState(false);
+  const [q, setQ] = useState("");
+  const [mem, setMem] = useState(defaultMem);
+  const lv = loaderVersions(loader, mc);
+  const java = javaFor(mc);
+  const versions = useMemo(() => (snapshots ? [...MC_SNAPSHOTS, ...MC_RELEASES] : MC_RELEASES).filter((v) => v.includes(q.trim())), [snapshots, q]);
+  const autoName = `${LOADER_LABEL[loader]} ${mc}`;
+
+  const reset = () => {
+    setStep("start");
+    setName("");
+    setQ("");
+  };
+  const onClose = () => {
+    close();
+    window.setTimeout(reset, 200);
+  };
+  const create = () => {
+    const id = createBuild({ name: name.trim() || autoName, mc, loader, loaderVersion: lv.recommended, memoryMB: mem });
+    onClose();
+    go({ to: "build", id });
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} label="New build" className="max-w-[680px]">
+      <AnimatePresence mode="wait" initial={false}>
+        {step === "start" ? (
+          <motion.div key="start" initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -12 }} transition={{ duration: 0.16 }}>
+            <ModalHeader title="New build" sub="A build is one Minecraft setup: a version, a loader and everything you add to it." onClose={onClose} />
+            <div className="grid gap-2 px-6 pb-6 pt-3">
+              <StartOption icon={<Hammer className="size-5" />} title="Start from scratch" body="Pick a Minecraft version and a mod loader." onClick={() => setStep("configure")} />
+              <StartOption
+                icon={<Boxes className="size-5" />}
+                title="Install a modpack"
+                body="Browse modpacks in the Store. Each one becomes its own build."
+                onClick={() => {
+                  onClose();
+                  go({ to: "store", kind: "modpack" });
+                }}
+              />
+              <StartOption
+                icon={<FileArchive className="size-5" />}
+                title="Import"
+                body="A .mrpack, a CultForge export, or an existing instance folder."
+                onClick={() => {
+                  const id = createBuild({ name: "Imported pack", mc: "1.21.1", loader: "fabric", loaderVersion: "0.16.10", memoryMB: mem, sizeMB: 600 });
+                  onClose();
+                  go({ to: "build", id });
+                }}
+              />
+            </div>
+          </motion.div>
+        ) : (
+          <motion.div key="configure" initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 12 }} transition={{ duration: 0.16 }}>
+            <div className="flex items-center gap-2 px-4 pt-4">
+              <Button size="sm" variant="ghost" icon={<ChevronLeft className="size-4" />} onClick={() => setStep("start")}>
+                Back
+              </Button>
+            </div>
+            <div className="grid grid-cols-[1fr_260px] gap-0">
+              <div className="space-y-5 px-6 pb-6 pt-2">
+                <div>
+                  <div className="mb-2 text-[12px] font-medium text-fg-2">Mod loader</div>
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {LOADERS.map((l) => (
+                      <button
+                        key={l.id}
+                        type="button"
+                        onClick={() => setLoader(l.id)}
+                        className={cn(
+                          "rounded-xl border p-2.5 text-left transition-colors",
+                          loader === l.id ? "border-accent/60 bg-accent/10" : "border-line bg-ink-2/60 hover:border-line-2",
+                        )}
+                      >
+                        <span className="block text-[12.5px] font-semibold">{LOADER_LABEL[l.id]}</span>
+                        <span className="mt-0.5 block text-[10.5px] leading-tight text-fg-3">{l.blurb}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-[12px] font-medium text-fg-2">Minecraft version</span>
+                    <label className="flex items-center gap-2 text-[11.5px] text-fg-3">
+                      Snapshots <Switch checked={snapshots} onChange={setSnapshots} label="Show snapshots" />
+                    </label>
+                  </div>
+                  <Input icon={<Search className="size-3.5" />} placeholder="Filter versions" value={q} onChange={(e) => setQ(e.target.value)} wrapClassName="mb-2 h-8" />
+                  <div className="grid max-h-[148px] grid-cols-5 gap-1.5 overflow-y-auto pr-1">
+                    {versions.map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        onClick={() => setMc(v)}
+                        className={cn(
+                          "h-8 rounded-lg border font-mono text-[12px] transition-colors",
+                          mc === v ? "border-accent/60 bg-accent/10 text-fg" : "border-line bg-ink-2/60 text-fg-2 hover:border-line-2",
+                        )}
+                      >
+                        {v}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <div className="mb-2 flex items-center justify-between text-[12px]">
+                    <span className="font-medium text-fg-2">Memory</span>
+                    <span className="font-medium text-fg tabular">{mem / 1024} GB</span>
+                  </div>
+                  <Slider value={mem} min={2048} max={16384} step={512} band={[4096, 8192]} onChange={setMem} marks={[2048, 8192, 16384]} format={(v) => `${v / 1024} GB`} />
+                </div>
+              </div>
+              <div className="flex flex-col border-l border-line bg-ink-2/40 p-5">
+                <Cover hues={[(mc.length * 47 + loader.length * 31) % 360, (loader.length * 71) % 360]} seed={`${mc}-${loader}`} className="h-28 rounded-xl" />
+                <input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder={autoName}
+                  onKeyDown={(e) => e.key === "Enter" && create()}
+                  className="mt-4 w-full bg-transparent text-[17px] font-semibold tracking-tight outline-none placeholder:text-fg-2"
+                  aria-label="Build name"
+                />
+                <div className="mt-3 space-y-2 text-[12px]">
+                  <div className="flex justify-between">
+                    <span className="text-fg-3">Minecraft</span>
+                    <span className="font-mono">{mc}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-fg-3">{LOADER_LABEL[loader]}</span>
+                    <span className="font-mono">{loader === "vanilla" ? "—" : lv.recommended}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="flex items-center gap-1.5 text-fg-3">
+                      <Coffee className="size-3" /> Java
+                    </span>
+                    <span>{java} · managed</span>
+                  </div>
+                </div>
+                <div className="flex-1" />
+                <Button variant="primary" size="lg" className="mt-5 w-full" onClick={create} iconRight={<Kbd className="border-black/20 bg-black/10 text-accent-ink/70">↵</Kbd>}>
+                  Create build
+                </Button>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </Modal>
+  );
+}
+
+/* ---------------------------------------------------------------- join guild */
+
+function JoinGuildModal() {
+  const open = useUi((s) => s.modal === "join-guild");
+  const close = useUi((s) => s.closeModal);
+  const join = useGuilds((s) => s.joinWithCode);
+  const [code, setCode] = useState("");
+  const clean = code.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
+  const formatted = clean.length > 4 ? `${clean.slice(0, 4)}-${clean.slice(4)}` : clean;
+  const ready = clean.length === 8;
+  const onClose = () => {
+    close();
+    setCode("");
+  };
+  return (
+    <Modal open={open} onClose={onClose} label="Join a guild" className="max-w-[460px]">
+      <ModalHeader title="Join a guild" sub="Paste an invite code or link from a guild officer." onClose={onClose} />
+      <div className="space-y-4 px-6 pb-6 pt-3">
+        <input
+          autoFocus
+          value={formatted}
+          onChange={(e) => setCode(e.target.value.replace(/^.*invite\.cultforge\.com\//i, ""))}
+          placeholder="XXXX-XXXX"
+          className="h-14 w-full rounded-xl border border-line bg-ink-2 text-center font-mono text-[24px] tracking-[0.3em] outline-none placeholder:text-fg-4 focus:border-accent/60"
+          aria-label="Invite code"
+        />
+        <AnimatePresence>
+          {ready && (
+            <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
+              <div className="flex items-center gap-3 rounded-xl border border-line bg-ink-2/60 p-3">
+                <Cover hues={[45, 300]} seed="lumen" className="size-12 rounded-xl" markClassName="h-[95%] right-[-6%]" fade={false} />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[14px] font-semibold">Lumen Collective</div>
+                  <div className="text-[12px] text-fg-3">64 members · 11 online · Level 9</div>
+                </div>
+                <Chip tone="ok">Valid</Chip>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+        <Button
+          variant="primary"
+          size="lg"
+          className="w-full"
+          disabled={!ready}
+          icon={<Shield className="size-4" />}
+          onClick={() => {
+            if (join(formatted)) {
+              onClose();
+              go({ to: "guilds" });
+            }
+          }}
+        >
+          Join guild
+        </Button>
+      </div>
+    </Modal>
+  );
+}
+
+/* ---------------------------------------------------------------- add server */
+
+function AddServerModal() {
+  const open = useUi((s) => s.modal === "add-server");
+  const close = useUi((s) => s.closeModal);
+  const add = useServers((s) => s.add);
+  const builds = useApp((s) => s.builds);
+  const [name, setName] = useState("");
+  const [address, setAddress] = useState("");
+  const [buildId, setBuildId] = useState<string>("");
+  const onClose = () => {
+    close();
+    setName("");
+    setAddress("");
+    setBuildId("");
+  };
+  const ok = address.trim().length > 3;
+  return (
+    <Modal open={open} onClose={onClose} label="Add a server" className="max-w-[480px]">
+      <ModalHeader title="Add a server" sub="Saved servers show up in Servers and in each build's server list." onClose={onClose} />
+      <form
+        className="space-y-4 px-6 pb-6 pt-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!ok) return;
+          add({ name: name.trim() || address.trim(), address: address.trim(), buildId: buildId || undefined });
+          onClose();
+          go({ to: "servers" });
+        }}
+      >
+        <label className="block">
+          <span className="mb-1.5 block text-[12px] font-medium text-fg-2">Address</span>
+          <Input autoFocus placeholder="play.example.net" value={address} onChange={(e) => setAddress(e.target.value)} className="font-mono" />
+        </label>
+        <label className="block">
+          <span className="mb-1.5 block text-[12px] font-medium text-fg-2">Name</span>
+          <Input placeholder="Optional" value={name} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <div>
+          <span className="mb-1.5 block text-[12px] font-medium text-fg-2">Play it with</span>
+          <div className="flex flex-wrap gap-1.5">
+            {builds.map((b) => (
+              <button
+                key={b.id}
+                type="button"
+                onClick={() => setBuildId(b.id === buildId ? "" : b.id)}
+                className={cn("h-8 rounded-lg border px-3 text-[12px]", buildId === b.id ? "border-accent/60 bg-accent/10" : "border-line bg-ink-2/60 text-fg-2")}
+              >
+                {b.name}
+              </button>
+            ))}
+          </div>
+        </div>
+        <Button type="submit" variant="primary" size="lg" className="w-full" disabled={!ok}>
+          Add server
+        </Button>
+      </form>
+    </Modal>
+  );
+}
+
+/* ------------------------------------------------------------------ shortcuts */
+
+export const SHORTCUTS: [string, string][] = [
+  ["Ctrl K", "Search and run anything"],
+  ["Ctrl 1 … 5", "Play, Store, Guilds, Servers, Friends"],
+  ["Ctrl ,", "Settings"],
+  ["Ctrl ↵", "Play the selected build"],
+  ["Ctrl N", "New build"],
+  ["Ctrl J", "Activity"],
+  ["Ctrl M", "Messages"],
+  ["Alt ←", "Back"],
+  ["/", "Focus search on the current page"],
+  ["?", "This list"],
+  ["Esc", "Close panels and dialogs"],
+];
+
+function ShortcutsModal() {
+  const open = useUi((s) => s.modal === "shortcuts");
+  const close = useUi((s) => s.closeModal);
+  const me = useApp((s) => s.builds.length);
+  return (
+    <Modal open={open} onClose={close} label="Keyboard shortcuts" className="max-w-[460px]">
+      <ModalHeader title="Keyboard shortcuts" sub="Everything in CultForge works from the keyboard." onClose={close} />
+      <div className="px-6 pb-6 pt-2">
+        {SHORTCUTS.map(([k, d]) => (
+          <div key={k} className="flex items-center justify-between border-b border-line py-2.5 text-[13px] last:border-0">
+            <span className="text-fg-2">{d}</span>
+            <span className="flex gap-1">
+              {k.split(" ").map((p, i) => (
+                <Kbd key={p + i}>{p}</Kbd>
+              ))}
+            </span>
+          </div>
+        ))}
+        <div className="mt-4 flex items-center gap-2 text-[11.5px] text-fg-4">
+          <Sparkles className="size-3.5" /> {me} builds ready. Try Ctrl K, then type a build name.
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+export function GlobalModals() {
+  return (
+    <>
+      <NewBuildModal />
+      <JoinGuildModal />
+      <AddServerModal />
+      <ShortcutsModal />
+    </>
+  );
+}

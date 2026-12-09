@@ -1,0 +1,73 @@
+import { create } from "zustand";
+import type { ContentKind, ProjectKind } from "@/data/types";
+
+export type BuildTab = "overview" | "content" | "worlds" | "settings" | "backups";
+export type GuildTab = "home" | "chat" | "builds" | "servers" | "members" | "rankings" | "manage";
+export type FriendsTab = "online" | "all" | "requests";
+export type SettingsSection = "appearance" | "game" | "java" | "storage" | "notifications" | "account" | "shortcuts" | "about";
+
+export type Route =
+  | { to: "play" }
+  | { to: "build"; id: string; tab?: BuildTab; contentKind?: ContentKind | "all"; filter?: "updates" }
+  | { to: "store"; q?: string; kind?: ProjectKind; target?: string }
+  | { to: "guilds"; tab?: GuildTab; guildId?: string }
+  | { to: "servers" }
+  | { to: "friends"; tab?: FriendsTab }
+  | { to: "settings"; section?: SettingsSection };
+
+export type Area = "play" | "store" | "guilds" | "servers" | "friends" | "settings";
+
+export const areaOf = (r: Route): Area => (r.to === "build" ? "play" : r.to);
+
+/** Pages keep their state while only sub-tabs change, so the key ignores tabs. */
+export function routeKey(r: Route): string {
+  return r.to === "build" ? `build:${r.id}` : r.to;
+}
+
+/** Initial route from the URL hash, e.g. #/build/b-sky/content. Also the deep-link entry point. */
+export function routeFromHash(hash: string): Route {
+  const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean);
+  switch (parts[0]) {
+    case "build":
+      return parts[1] ? { to: "build", id: parts[1], tab: parts[2] as BuildTab | undefined } : { to: "play" };
+    case "store":
+      return { to: "store", q: parts[1] ? decodeURIComponent(parts[1]) : undefined };
+    case "guilds":
+      return { to: "guilds", tab: parts[1] as GuildTab | undefined };
+    case "servers":
+      return { to: "servers" };
+    case "friends":
+      return { to: "friends", tab: parts[1] as FriendsTab | undefined };
+    case "settings":
+      return { to: "settings", section: parts[1] as SettingsSection | undefined };
+    default:
+      return { to: "play" };
+  }
+}
+
+interface NavState {
+  route: Route;
+  stack: Route[];
+  go: (r: Route) => void;
+  replace: (r: Route) => void;
+  back: () => void;
+}
+
+export const useNav = create<NavState>()((set) => ({
+  route: typeof window === "undefined" ? { to: "play" } : routeFromHash(window.location.hash),
+  stack: [],
+  go: (r) =>
+    set((s) => {
+      if (JSON.stringify(s.route) === JSON.stringify(r)) return s;
+      return { route: r, stack: [...s.stack, s.route].slice(-30) };
+    }),
+  replace: (r) => set({ route: r }),
+  back: () =>
+    set((s) => {
+      const prev = s.stack[s.stack.length - 1];
+      if (!prev) return s;
+      return { route: prev, stack: s.stack.slice(0, -1) };
+    }),
+}));
+
+export const go = (r: Route) => useNav.getState().go(r);
