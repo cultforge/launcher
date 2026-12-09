@@ -1,7 +1,9 @@
 import { create } from "zustand";
+import { native } from "@/backend/tauri";
 import type { Server } from "@/data/types";
 import * as mock from "@/data/mock";
 import { uid } from "@/lib/rng";
+import * as live from "./guildsLive";
 import { toast } from "./ui";
 
 interface ServersState {
@@ -13,11 +15,16 @@ interface ServersState {
 }
 
 export const useServers = create<ServersState>()((set, get) => ({
-  servers: mock.servers,
+  servers: native ? [] : mock.servers,
 
-  toggleFavorite: (id) => set((s) => ({ servers: s.servers.map((x) => (x.id === id ? { ...x, favorite: !x.favorite } : x)) })),
+  toggleFavorite: (id) => {
+    set((s) => ({ servers: s.servers.map((x) => (x.id === id ? { ...x, favorite: !x.favorite } : x)) }));
+    const sv = get().servers.find((x) => x.id === id);
+    if (native && sv) live.saveFavorite(id, sv.favorite);
+  },
 
   add: ({ name, address, buildId }) => {
+    if (native) return void live.addPersonalServer({ name, address, buildId });
     set((s) => ({
       servers: [
         {
@@ -31,6 +38,7 @@ export const useServers = create<ServersState>()((set, get) => ({
   },
 
   remove: (id) => {
+    if (native) return live.removeServer(id);
     const before = get().servers;
     const sv = before.find((x) => x.id === id);
     set((s) => ({ servers: s.servers.filter((x) => x.id !== id) }));
@@ -38,6 +46,7 @@ export const useServers = create<ServersState>()((set, get) => ({
   },
 
   jitter: () =>
+    native ||
     set((s) => ({
       servers: s.servers.map((x) => {
         if (x.status === "offline") return x;

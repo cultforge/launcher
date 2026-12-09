@@ -8,6 +8,8 @@ import { useJobs } from "./jobs";
 import { useLocal } from "./local";
 import * as desk from "./native";
 import { toast, useUi } from "./ui";
+import { useGuilds } from "./guilds";
+import { guildInstanceId } from "./guildsLive";
 
 export interface NewBuild {
   name: string;
@@ -208,7 +210,10 @@ export const useApp = create<AppState>()((set, get) => ({
 
   syncBuild: (id) => {
     if (native) {
-      toast({ title: "Guild sync needs the CultForge service", body: "It's the next part being connected." });
+      const b = get().builds.find((x) => x.id === id);
+      const release = useGuilds.getState().releases.find((r) => guildInstanceId(r.guildId, r.id) === id && r.guildId === b?.guildId);
+      if (release) useGuilds.getState().installRelease(release.id);
+      else toast({ title: "This guild build isn't in your guilds' catalogs", body: "It may have been unpublished, or you left the guild.", tone: "warn" });
       return;
     }
     const b = get().builds.find((x) => x.id === id);

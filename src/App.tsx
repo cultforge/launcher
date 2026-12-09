@@ -21,6 +21,7 @@ import { useApp } from "@/stores/app";
 import { startEngine } from "@/stores/engine";
 import { startAccount } from "@/stores/account";
 import { startNative } from "@/stores/native";
+import { startGuildsLive } from "@/stores/guildsLive";
 import { startSocialLive } from "@/stores/socialLive";
 import { launch, useSession } from "@/stores/session";
 import { routeKey, useNav, type Route } from "@/stores/nav";
@@ -61,6 +62,7 @@ export default function App() {
   useEffect(() => {
     startNative();
     startSocialLive();
+    startGuildsLive();
     startAccount();
     previewSignIn();
   }, []);

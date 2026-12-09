@@ -66,13 +66,13 @@ const loadCachedMe = (): Me | null => {
 
 let pollTimer = 0;
 let handlePendingRef: (p: Record<string, unknown>) => Promise<void> = async () => {};
-let onSignedIn: () => void = () => {};
-let onSignedOut: () => void = () => {};
+const sessionHandlers: { signedIn: () => void; signedOut: () => void }[] = [];
+const onSignedIn = () => sessionHandlers.forEach((h) => h.signedIn());
+const onSignedOut = () => sessionHandlers.forEach((h) => h.signedOut());
 
-/** Called by the social store so sign-in can (re)load friends, DMs, guilds. */
+/** Stores register here to (re)load friends, DMs, guilds when a session starts or ends. */
 export function onSession(handlers: { signedIn: () => void; signedOut: () => void }) {
-  onSignedIn = handlers.signedIn;
-  onSignedOut = handlers.signedOut;
+  sessionHandlers.push(handlers);
 }
 
 function mapProfile(raw: unknown): Me | null {

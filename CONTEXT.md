@@ -7,11 +7,11 @@ UI-first rewrite of the CultForge launcher. Sibling of
 
 - **Target:** the complete launcher. Pages never call backends directly;
   stores do.
-- **Live now:** the Store (Modrinth, in browser and desktop), and in the
-  desktop app: builds, content, worlds, backups, Java, installs and launching,
-  through the Rust backend ported from v2.
-- **Not yet:** the `client.py` sidecar features (auth, friends, DMs, guilds,
-  guild sync, servers, notifications). Those pages still show sample data.
+- **Live now:** the Store (Modrinth, in browser and desktop). In the desktop
+  app, everything else too: builds, content, worlds, backups, Java, installs
+  and launching (Rust backend ported from v2), plus sign-in, friends, DMs,
+  notifications, guilds, guild build sync and servers (`client.py` helper).
+- **The browser preview** (`npm run dev`) always shows the sample world.
 - **Visual rule:** Gen3 is a full overhaul. Do **not** port `cultkit.css`, v2
   themes, HeroUI skins, Phosphor icons or v2 `frags/**` layouts. Borrow v2
   **logic and API contracts** only.
@@ -76,10 +76,17 @@ src/
     engine.ts               simulated tick (browser preview only)
     catalog.ts              Store projects cache, details, install plans
     native.ts               desktop mode: hydrate from disk, progress events,
-                            installs, backups, launch/stop/logs/playtime
+                            installs, backups, launch/stop/logs/playtime,
+                            guild build sync
     local.ts                Gen3-only build names, colours, favourites
+    account.ts              sign-in state machine (helper → session → me)
+    socialLive.ts           friends, requests, DMs, notifications, presence
+    guildsLive.ts           guilds, chat, events/RSVP, invites, guild builds,
+                            guild + personal servers, mping pings
   backend/
     tauri.ts                native detection, call(), on()
+    sidecar.ts              client.py: locate + loopback secret, send/mutate,
+                            /auth routes, realtime socket, avatar/media URLs
     native.ts               typed Rust commands + mappers to Gen3 types
     modrinth.ts             Modrinth API v2 client
   lib/                      format, compat (fits build?), hooks, actions, hotkeys
@@ -139,9 +146,36 @@ Known gaps in desktop mode (each shows an honest toast):
 - Running v2 and Gen3 together: each kills `client.exe`/`scanner.exe` by
   image name on quit, so quitting one stops the other's helpers.
 
-**Next:** the `client.py` sidecar (`get_sidecar_info` → loopback HTTP) for
-auth, friends, guilds, guild sync and servers. Contracts: `cultforge/CONTEXT.md`,
-`cultforge/src/lib/client.ts`.
+**The `client.py` helper** is started by the Rust backend with a per-launch
+loopback secret; `backend/sidecar.ts` finds it via `get_sidecar_info`. It
+proxies CultForge's APIs as `/send/{module}/{command}` (GET params in the
+query; POST/PATCH bodies as JSON; DELETE params in the query) and relays
+realtime frames on one `/ws`. Images from CultForge's CDNs must go through
+`/media/avatar/{id}` and `/media/guilds/{path}`.
+
+- **Sign-in:** `auth/ct_oauth` → system browser → `/auth/callback` on the
+  helper → `oauth_callback` frame or `/auth/oauth/pending` poll. New users
+  pick a name (`/auth/create_account`). "Play offline" skips it per launch; a
+  cached profile means an outage never blocks the window.
+- **Guild builds** install as `g_{guild}_{build}` instances: the guild's
+  file manifest → `check_guild_manifest_sync` → `start_guild_manifest_sync`
+  (only missing/changed files) → `mark_guild_instance_synced`, then the
+  matching Minecraft + loader if it isn't installed. "Sync" re-runs it.
+- **Servers:** guild servers per guild + personal servers; live player counts
+  and ping from the mping broker (`write_mping_servers`, then
+  `127.0.0.1:{get_mping_port}/query`). Launch writes the build's servers
+  into the game's Multiplayer list (`serverList`).
+
+Known gaps on the account side:
+- The API has no guild level/XP or guild member presence: the header hides
+  level, and members show online only if they're your friends (or you).
+- No notification delete (dismiss = mark read + hide), no DM pagination
+  beyond the last 50, no invite preview before joining.
+- Only posting new news/events is wired (no edit, pin or delete yet). Guild
+  roles and kicks, creating guilds, discovery and personal-server ACLs
+  aren't wired; Discover and Create say so instead of acting.
+- Contracts not confirmed against the live API: cancelling an outgoing friend
+  request (uses `reject_friend`), presence frame names, `dm.*` payloads.
 
 ## Known lint warnings
 
