@@ -83,7 +83,7 @@ function JobRow({ job }: { job: Job }) {
           <div className="truncate text-[11.5px] text-fg-3">{job.detail}</div>
         </div>
         <div className="flex shrink-0 items-center gap-0.5 opacity-70 transition-opacity group-hover:opacity-100">
-          {running && (
+          {running && !job.external && (
             <IconButton label="Pause" size="sm" onClick={() => pause(job.id)}>
               <Pause className="size-3.5" />
             </IconButton>
@@ -107,7 +107,7 @@ function JobRow({ job }: { job: Job }) {
       </div>
       {job.state !== "done" && (
         <div className="mt-3">
-          <Progress value={job.progress} tone={job.state === "failed" ? "bad" : job.state === "paused" ? "neutral" : "accent"} indeterminate={job.state === "queued"} />
+          <Progress value={job.progress} tone={job.state === "failed" ? "bad" : job.state === "paused" ? "neutral" : "accent"} indeterminate={job.state === "queued" || (running && !!job.indeterminate)} />
           <div className="mt-1.5 flex justify-between text-[11px] text-fg-3 tabular">
             <span>
               {job.state === "queued"
@@ -116,9 +116,11 @@ function JobRow({ job }: { job: Job }) {
                   ? `Paused at ${Math.round(job.progress * 100)}%`
                   : job.state === "failed"
                     ? <span className="text-bad">{job.error ?? "Something went wrong"}</span>
-                    : `${size(job.totalMB * job.progress)} of ${size(job.totalMB)}`}
+                    : job.indeterminate
+                      ? "Working…"
+                      : `${size(job.totalMB * job.progress)} of ${size(job.totalMB)}`}
             </span>
-            {running && (
+            {running && !job.external && (
               <span>
                 {speed.toFixed(1)} MB/s · {etaS < 60 ? `${etaS}s` : `${Math.ceil(etaS / 60)}m`} left
               </span>

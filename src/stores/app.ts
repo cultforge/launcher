@@ -1,9 +1,12 @@
 import { create } from "zustand";
-import type { Backup, Build, ContentItem, JobEffect, Loader, NewContent, PlanItem, Session, World } from "@/data/types";
+import { native } from "@/backend/tauri";
+import type { Backup, Build, ContentItem, JavaRuntime, JobEffect, Loader, NewContent, PlanItem, Session, World } from "@/data/types";
 import * as mock from "@/data/mock";
 import { LOADER_LABEL, plural, size } from "@/lib/format";
 import { uid } from "@/lib/rng";
 import { useJobs } from "./jobs";
+import { useLocal } from "./local";
+import * as desk from "./native";
 import { toast, useUi } from "./ui";
 
 export interface NewBuild {
@@ -25,6 +28,10 @@ interface AppState {
   backups: Backup[];
   sessions: Session[];
   selectedId: string;
+  java: JavaRuntime[];
+  /** Where builds come from: the sample world (browser preview) or the disk (desktop). */
+  source: "sample" | "disk";
+  loading: boolean;
 
   select: (id: string) => void;
   patchBuild: (id: string, patch: Partial<Build>) => void;
@@ -57,18 +64,35 @@ export const useApp = create<AppState>()((set, get) => ({
   worlds: mock.worlds,
   backups: mock.backups,
   sessions: mock.sessions,
-  selectedId: "b-sky",
+  selectedId: native ? "" : "b-sky",
+  java: mock.JAVA_RUNTIMES,
+  source: "sample",
+  loading: native,
 
   select: (id) => set({ selectedId: id }),
 
-  patchBuild: (id, patch) => set((s) => ({ builds: s.builds.map((b) => (b.id === id ? { ...b, ...patch } : b)) })),
+  patchBuild: (id, patch) => {
+    set((s) => ({ builds: s.builds.map((b) => (b.id === id ? { ...b, ...patch } : b)) }));
+    if (!native || get().source !== "disk") return;
+    const keys = Object.keys(patch);
+    if (keys.some((k) => ["memoryMB", "jvmArgs", "resolution", "fullscreen", "afterLaunch"].includes(k))) desk.persistBuild(id);
+    if (patch.notes !== undefined) desk.persistNotes(id, patch.notes);
+    if (patch.name !== undefined || patch.hues !== undefined || patch.tags !== undefined) {
+      useLocal.getState().setOverride(id, { name: patch.name, hues: patch.hues, tags: patch.tags });
+    }
+  },
 
   setOption: (id, key, value) =>
     set((s) => ({ builds: s.builds.map((b) => (b.id === id ? { ...b, options: { ...b.options, [key]: value } } : b)) })),
 
-  toggleFavorite: (id) => set((s) => ({ builds: s.builds.map((b) => (b.id === id ? { ...b, favorite: !b.favorite } : b)) })),
+  toggleFavorite: (id) => {
+    set((s) => ({ builds: s.builds.map((b) => (b.id === id ? { ...b, favorite: !b.favorite } : b)) }));
+    const b = get().builds.find((x) => x.id === id);
+    if (native && b) useLocal.getState().setOverride(id, { favorite: b.favorite });
+  },
 
   createBuild: (input) => {
+    if (native) return desk.createBuild(input);
     const id = uid("b");
     const hue = Math.floor(Math.random() * 360);
     const build: Build = {
@@ -111,6 +135,10 @@ export const useApp = create<AppState>()((set, get) => ({
   },
 
   duplicateBuild: (id) => {
+    if (native) {
+      toast({ title: "Duplicating builds is coming next", body: "For now, create a new build and add the same content." });
+      return null;
+    }
     const src = get().builds.find((b) => b.id === id);
     if (!src) return null;
     const nid = uid("b");
@@ -145,6 +173,15 @@ export const useApp = create<AppState>()((set, get) => ({
   },
 
   deleteBuild: (id) => {
+    if (native) {
+      const b = get().builds.find((x) => x.id === id);
+      toast({
+        title: "Deleting builds from CultForge is coming next",
+        body: "You can remove its folder by hand for now.",
+        action: b?.location ? { label: "Open folder", run: () => void desk.openFolder(b.location!) } : undefined,
+      });
+      return;
+    }
     const s = get();
     const build = s.builds.find((b) => b.id === id);
     if (!build) return;
@@ -170,6 +207,10 @@ export const useApp = create<AppState>()((set, get) => ({
   },
 
   syncBuild: (id) => {
+    if (native) {
+      toast({ title: "Guild sync needs the CultForge service", body: "It's the next part being connected." });
+      return;
+    }
     const b = get().builds.find((x) => x.id === id);
     if (!b) return;
     get().patchBuild(id, { status: "syncing" });
@@ -185,9 +226,13 @@ export const useApp = create<AppState>()((set, get) => ({
     });
   },
 
-  toggleContent: (itemId) => set((s) => ({ content: s.content.map((c) => (c.id === itemId ? { ...c, enabled: !c.enabled } : c)) })),
+  toggleContent: (itemId) => {
+    if (native) return void desk.toggleContent(itemId);
+    set((s) => ({ content: s.content.map((c) => (c.id === itemId ? { ...c, enabled: !c.enabled } : c)) }));
+  },
 
   removeContent: (itemId) => {
+    if (native) return desk.revealContent(itemId);
     const item = get().content.find((c) => c.id === itemId);
     if (!item) return;
     const before = get().content;
@@ -212,6 +257,7 @@ export const useApp = create<AppState>()((set, get) => ({
   },
 
   installProjects: (buildId, plan, label) => {
+    if (native) return desk.installPlan(buildId, plan, label);
     const build = get().builds.find((b) => b.id === buildId);
     const items: NewContent[] = plan
       .filter((x) => x.project.kind !== "modpack")
@@ -237,6 +283,7 @@ export const useApp = create<AppState>()((set, get) => ({
   },
 
   createBackup: (buildId, scope) => {
+    if (native) return void desk.createBackup(buildId, scope);
     const b = get().builds.find((x) => x.id === buildId);
     if (!b) return;
     const mb = scope === "full" ? b.sizeMB : get().worlds.filter((w) => w.buildId === buildId).reduce((a, w) => a + w.sizeMB, 0);
@@ -253,6 +300,7 @@ export const useApp = create<AppState>()((set, get) => ({
   },
 
   restoreBackup: (id) => {
+    if (native) return void desk.restoreBackup(id);
     const bk = get().backups.find((x) => x.id === id);
     const b = get().builds.find((x) => x.id === bk?.buildId);
     if (!bk || !b) return;
@@ -268,6 +316,7 @@ export const useApp = create<AppState>()((set, get) => ({
   },
 
   deleteBackup: (id) => {
+    if (native) return desk.deleteBackup(id);
     const before = get().backups;
     set((s) => ({ backups: s.backups.filter((b) => b.id !== id) }));
     toast({ title: "Backup deleted", action: { label: "Undo", run: () => set({ backups: before }) } });

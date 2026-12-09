@@ -18,6 +18,7 @@ import { SettingsPage } from "@/pages/SettingsPage";
 import { StorePage } from "@/pages/StorePage";
 import { useApp } from "@/stores/app";
 import { startEngine } from "@/stores/engine";
+import { startNative } from "@/stores/native";
 import { launch, useSession } from "@/stores/session";
 import { routeKey, useNav, type Route } from "@/stores/nav";
 import { useUi } from "@/stores/ui";
@@ -54,6 +55,7 @@ export default function App() {
   }, [accent, surface]);
 
   useEffect(() => startEngine(), []);
+  useEffect(() => startNative(), []);
   useGlobalHotkeys();
 
   // ?open=palette|activity|notifications|messages|new-build|join-guild|shortcuts|session
