@@ -1,5 +1,6 @@
 import { native } from "@/backend/tauri";
 import { platformName } from "@/lib/platform";
+import type { SkinSpec } from "@/lib/skin";
 import { useApp } from "@/stores/app";
 import { exportBuildSettings, importBuildSettings } from "@/stores/gameSettings";
 import { useProfile } from "@/stores/profile";
@@ -55,12 +56,12 @@ registerBundlePart({
   id: "space",
   label: "Your space",
   export: () => {
-    const { showcase, bio, room } = useProfile.getState();
-    return { showcase, bio, room };
+    const { showcase, bio, room, skin } = useProfile.getState();
+    return { showcase, bio, room, skin };
   },
   import: (d) => {
-    const o = d as { showcase?: string[]; bio?: string; room?: "forge" | "night" | "sakura" | "deep" };
-    useProfile.setState({ showcase: o.showcase ?? [], bio: o.bio ?? "", room: o.room ?? "forge" });
+    const o = d as { showcase?: string[]; bio?: string; room?: "forge" | "night" | "sakura" | "deep"; skin?: SkinSpec };
+    useProfile.setState({ showcase: o.showcase ?? [], bio: o.bio ?? "", room: o.room ?? "forge", ...(o.skin ? { skin: o.skin } : {}) });
   },
 });
 

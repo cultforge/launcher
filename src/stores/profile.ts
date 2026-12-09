@@ -4,14 +4,12 @@
  * card through the helper (`api/get_profile_card`, same contract as v2's
  * profileCardApi); the preview uses sample values.
  */
-import { useMemo } from "react";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import * as sc from "@/backend/sidecar";
 import { native } from "@/backend/tauri";
-import { rankFor, xpFromActivity, type RankProgress } from "@/lib/ranks";
+import { defaultSkinFor, type SkinSpec } from "@/lib/skin";
 import { onSession } from "./account";
-import { useApp } from "./app";
 import { useSocial } from "./social";
 
 export interface ProfileCard {
@@ -29,9 +27,12 @@ interface ProfileState {
   bio: string;
   /** Room theme for the immersive space. */
   room: "forge" | "night" | "sakura" | "deep";
+  /** The player head shown in the space (designed, a Java username, or an uploaded skin). */
+  skin: SkinSpec;
   setShowcase: (ids: string[]) => void;
   setBio: (bio: string) => void;
   setRoom: (r: ProfileState["room"]) => void;
+  setSkin: (s: SkinSpec) => void;
 }
 
 export const useProfile = create<ProfileState>()(
@@ -41,11 +42,13 @@ export const useProfile = create<ProfileState>()(
       showcase: [],
       bio: native ? "" : "Builds trains, breaks redstone, hosts Friday raids.",
       room: "forge",
+      skin: defaultSkinFor(useSocial.getState().me.hue),
       setShowcase: (showcase) => set({ showcase }),
       setBio: (bio) => set({ bio }),
       setRoom: (room) => set({ room }),
+      setSkin: (skin) => set({ skin }),
     }),
-    { name: "cultforge.gen3.profile", partialize: (s) => ({ showcase: s.showcase, bio: s.bio, room: s.room }) },
+    { name: "cultforge.gen3.profile", partialize: (s) => ({ showcase: s.showcase, bio: s.bio, room: s.room, skin: s.skin }) },
   ),
 );
 
@@ -71,15 +74,4 @@ async function loadCard() {
 export function startProfile() {
   if (!native) return;
   onSession({ signedIn: () => void loadCard(), signedOut: () => useProfile.setState({ card: null }) });
-}
-
-/** Rank from playtime, sessions, builds and the profile score. */
-export function useMyRank(): RankProgress {
-  const builds = useApp((s) => s.builds);
-  const sessions = useApp((s) => s.sessions.length);
-  const score = useProfile((s) => s.card?.score ?? 0);
-  return useMemo(
-    () => rankFor(xpFromActivity({ playMinutes: builds.reduce((a, b) => a + b.playtimeMin, 0), sessions, builds: builds.length, score })),
-    [builds, sessions, score],
-  );
 }

@@ -133,7 +133,7 @@ function Header({ build }: { build: Build }) {
             <PlayButton build={build} size="lg" />
             <Menu
               trigger={({ toggle, open }) => (
-                <IconButton label="More" onClick={toggle} active={open} className="size-11 rounded-xl border border-line-2 bg-black/40 backdrop-blur">
+                <IconButton label="More" onClick={toggle} active={open} className="size-11 rounded-xl border border-line-2 bg-black/40">
                   <Ellipsis className="size-5" />
                 </IconButton>
               )}
@@ -669,7 +669,7 @@ export function BuildPage({ route }: { route: BuildRoute }) {
   return (
     <div className="pb-36">
       <Header build={build} />
-      <div className="sticky top-0 z-20 border-b border-line bg-void/85 backdrop-blur-xl">
+      <div className="sticky top-0 z-20 border-b border-line bg-void/85">
         <div className="mx-auto max-w-[1400px] px-6">
           <Tabs
             value={tab}

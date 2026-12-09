@@ -157,3 +157,25 @@ button {
 :root[data-motion="reduced"] .animate-float,
 :root[data-motion="reduced"] .animate-pop,
 :root[data-motion="reduced"] .animate-breathe { animation: none; }
+
+/*
+ * Frosted glass for floating overlays. Chromium (and WebView2) can paint a
+ * backdrop-filter, and a shadow on the same element, as a square when the
+ * element is rounded and composited (animating, transformed, or clipped by
+ * an ancestor): the "sharp-edged shadow" behind rounded cards. Putting the
+ * blur on a pseudo-element that inherits the radius keeps both rounded.
+ */
+@utility glass {
+  /* Needs a positioned element: overlays are fixed/absolute, others add `relative`. */
+  isolation: isolate;
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    -webkit-backdrop-filter: blur(18px) saturate(1.2);
+    backdrop-filter: blur(18px) saturate(1.2);
+    pointer-events: none;
+  }
+}

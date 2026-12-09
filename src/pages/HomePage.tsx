@@ -1,89 +1,163 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight, Clock, ExternalLink, Gamepad2, Megaphone, Newspaper, Plus, RefreshCw, Shield, Sparkles } from "lucide-react";
+import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight, Clock, ExternalLink, Flame, Gamepad2, Megaphone, Newspaper, Play, Plus, RefreshCw, Shield, Sparkles, Users } from "lucide-react";
+import { Nameplate } from "@/components/achievements/Achievements";
+import { MyHeadFace } from "@/components/head/MyHead";
+import { HeatmapWidget, NextMedalsWidget, RecordsWidget, useStreak } from "@/components/home/MoreWidgets";
+import { LobbyWidget } from "@/components/lobby/LobbyWidget";
 import { GuildBadge, GuildUpdateButton, PlayButton } from "@/components/build/BuildBits";
 import { DiscordWidget } from "@/components/discord/DiscordWidget";
 import { openLink } from "@/components/guilds/RichText";
 import { EventWidget, FriendsWidget, GuildWidget, SystemWidget, UpdatesWidget, WeekWidget } from "@/components/home/Widgets";
 import { Cover } from "@/components/ui/Art";
 import { Button } from "@/components/ui/Button";
-import { Aurora, BlurIn, CountUp, Embers, SpotlightCard, TiltCard } from "@/components/ui/fx";
+import { SpotlightCard } from "@/components/ui/fx";
 import { Card, SectionTitle } from "@/components/ui/kit";
-import { RankBadge } from "@/components/ui/Rank";
 import type { Build } from "@/data/types";
 import { cn } from "@/lib/cn";
 import { ago, greeting, hours, LOADER_LABEL } from "@/lib/format";
+import { useNow } from "@/lib/hooks";
 import { guildUpdateOf, updateReason } from "@/lib/guildBuild";
 import { useApp } from "@/stores/app";
 import { useGuilds } from "@/stores/guilds";
 import { go } from "@/stores/nav";
 import { useNews, type NewsItem } from "@/stores/news";
-import { useMyRank } from "@/stores/profile";
+import { useAchievementSummary, useEquippedTitle, useMyRank } from "@/stores/achievements";
+import { launch } from "@/stores/session";
 import { useSocial } from "@/stores/social";
 import { useUi } from "@/stores/ui";
 
 /* --------------------------------------------------------------------- hero */
 
+/** Things worth acting on today, as chips under the greeting. */
+function useToday() {
+  const builds = useApp((s) => s.builds);
+  const releases = useGuilds((s) => s.releases);
+  const posts = useGuilds((s) => s.posts);
+  const guilds = useGuilds((s) => s.guilds);
+  const friends = useSocial((s) => s.friends);
+  const content = useApp((s) => s.content);
+  const now = useNow(60_000);
+  return useMemo(() => {
+    const out: { key: string; icon: ReactNode; text: string; tone?: string; go: () => void }[] = [];
+    const upd = builds.filter((b) => b.kind === "guild" && guildUpdateOf(b, releases).needed).length;
+    if (upd) out.push({ key: "upd", icon: <RefreshCw className="size-3.5" />, text: `${upd} guild build${upd > 1 ? "s" : ""} to update`, tone: "hsl(205 90% 65%)", go: () => document.getElementById("attention")?.scrollIntoView({ behavior: "smooth", block: "start" }) });
+    const ev = posts.filter((p) => p.kind === "event" && (p.startsAt ?? 0) > now).sort((a, b) => (a.startsAt ?? 0) - (b.startsAt ?? 0))[0];
+    if (ev) {
+      const g = guilds.find((x) => x.id === ev.guildId);
+      const soon = (ev.startsAt ?? 0) - now < 86_400_000;
+      out.push({
+        key: "ev",
+        icon: <CalendarDays className="size-3.5" />,
+        text: `${ev.title} · ${soon ? new Date(ev.startsAt!).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : new Date(ev.startsAt!).toLocaleDateString(undefined, { weekday: "short" })}`,
+        tone: soon ? "var(--a)" : undefined,
+        go: () => go({ to: "guilds", tab: "events", guildId: g?.id }),
+      });
+    }
+    const playing = friends.filter((f) => f.presence === "playing");
+    if (playing.length) out.push({ key: "fr", icon: <Users className="size-3.5" />, text: playing.length === 1 ? `${playing[0].name} is playing ${playing[0].activity?.buildName ?? ""}`.trim() : `${playing.length} friends playing`, tone: "hsl(145 70% 60%)", go: () => go({ to: "friends" }) });
+    const modUpd = content.filter((c) => c.update).length;
+    if (modUpd) out.push({ key: "mods", icon: <Sparkles className="size-3.5" />, text: `${modUpd} mod update${modUpd > 1 ? "s" : ""}`, go: () => go({ to: "play" }) });
+    return out;
+  }, [builds, releases, posts, guilds, friends, content, now]);
+}
+
 function Hero() {
   const me = useSocial((s) => s.me);
-  const friendsOnline = useSocial((s) => s.friends.filter((f) => f.presence !== "offline").length);
   const builds = useApp((s) => s.builds);
   const sessions = useApp((s) => s.sessions);
   const rank = useMyRank();
-  const last = useMemo(() => [...builds].sort((a, b) => (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0))[0], [builds]);
+  const title = useEquippedTitle();
+  const streak = useStreak();
+  const today = useToday();
+  const { points } = useAchievementSummary();
+  const recent = useMemo(() => [...builds].sort((a, b) => (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0)), [builds]);
+  const last = recent[0];
   const weekMin = useMemo(() => {
     const since = Date.now() - 7 * 86_400_000;
     return sessions.filter((s) => s.startedAt > since).reduce((a, s) => a + s.minutes, 0);
   }, [sessions]);
   const first = me.name.split(/\s+/)[0] || "there";
+  const tier = rank.rank.tier;
 
   return (
-    <section className="relative overflow-hidden rounded-[22px] border border-line bg-ink-1">
-      <Aurora hues={last?.hues ? [last.hues[0], last.hues[1], 270] : [18, 270, 190]} intensity={0.55} />
-      <Embers className="opacity-60" count={34} />
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(120%_80%_at_0%_100%,rgb(0_0_0/0.65),transparent_60%)]" />
-      <div className="relative grid gap-6 p-7 lg:grid-cols-[1fr_400px] lg:p-9">
+    <section className="relative overflow-hidden rounded-[22px] border border-line bg-black">
+      {/* Static backdrop: the tier's colours and the last build's hues, nothing moves. */}
+      <div
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background: `radial-gradient(70% 120% at 100% 0%, ${last ? `hsl(${last.hues[0]} 80% 45% / 0.22)` : "transparent"}, transparent 60%), radial-gradient(60% 90% at 0% 0%, color-mix(in oklab, ${tier.colors[0]} 14%, transparent), transparent 65%)`,
+        }}
+      />
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-px" style={{ background: `linear-gradient(90deg, transparent, color-mix(in oklab, ${tier.accent} 60%, transparent), transparent)` }} />
+      <div className="relative grid gap-7 p-7 lg:grid-cols-[minmax(0,1fr)_420px] lg:p-8">
         <div className="flex min-w-0 flex-col">
-          <div className="text-[12px] font-semibold uppercase tracking-[0.18em] text-fg-3">{greeting()}</div>
-          <h1 className="mt-2 text-[40px] font-semibold leading-[1.05] tracking-tight lg:text-[48px]">
-            <BlurIn text={`Welcome back, ${first}.`} />
-          </h1>
-          <button type="button" onClick={() => go({ to: "space" })} className="mt-5 w-fit rounded-2xl border border-white/10 bg-black/30 px-3.5 py-2.5 backdrop-blur transition-colors hover:border-white/20 hover:bg-black/40">
-            <RankBadge p={rank} />
+          <div className="flex items-center gap-2 text-[12px] font-semibold uppercase tracking-[0.18em] text-fg-3">
+            {greeting()}
+            {streak.current > 1 && (
+              <span className="flex items-center gap-1 rounded-full bg-[#ff8a3d]/12 px-2 py-0.5 text-[10.5px] tracking-[0.06em] text-[#ff9d5c]">
+                <Flame className="size-3" /> {streak.current}-day streak
+              </span>
+            )}
+          </div>
+          <h1 className="mt-2 text-[40px] font-semibold leading-[1.05] tracking-tight lg:text-[46px]">Welcome back, {first}.</h1>
+          <button type="button" onClick={() => go({ to: "space" })} className="mt-5 w-full max-w-[520px] text-left transition-opacity hover:opacity-90">
+            <Nameplate name={me.name} rank={rank} title={title} head={<MyHeadFace size={46} />} />
           </button>
+          {today.length > 0 && (
+            <div className="mt-4 flex flex-wrap gap-2">
+              {today.map((t) => (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={t.go}
+                  className="flex h-8 items-center gap-1.5 rounded-full border border-line-2 bg-white/[0.03] px-3 text-[12px] text-fg-2 transition-colors hover:border-white/25 hover:text-fg"
+                >
+                  <span style={{ color: t.tone }}>{t.icon}</span>
+                  <span className="max-w-[260px] truncate">{t.text}</span>
+                  <ChevronRight className="size-3 text-fg-4" />
+                </button>
+              ))}
+            </div>
+          )}
           <div className="flex-1" />
-          <div className="mt-7 flex flex-wrap gap-x-8 gap-y-3">
+          <div className="mt-7 grid max-w-[560px] grid-cols-4 gap-px overflow-hidden rounded-2xl border border-line bg-line">
             {[
-              { label: "Played this week", value: weekMin / 60, fmt: (n: number) => `${n.toFixed(1)} h` },
-              { label: "Builds", value: builds.length },
-              { label: "Friends online", value: friendsOnline },
+              { label: "This week", value: `${(weekMin / 60).toFixed(1)} h` },
+              { label: "Level", value: `${rank.rank.level}`, sub: rank.next ? `${Math.round(rank.progress * 100)}%` : "max" },
+              { label: "Achievement pts", value: points.toLocaleString() },
+              { label: "Builds", value: `${builds.length}` },
             ].map((s) => (
-              <div key={s.label}>
-                <CountUp value={s.value} format={s.fmt} className="block text-[26px] font-semibold tracking-tight tabular" />
-                <div className="text-[11.5px] text-fg-3">{s.label}</div>
+              <div key={s.label} className="bg-black/80 px-4 py-3">
+                <div className="flex items-baseline gap-1.5">
+                  <span className="text-[22px] font-semibold tracking-tight tabular">{s.value}</span>
+                  {s.sub && <span className="text-[11px] text-fg-4 tabular">{s.sub}</span>}
+                </div>
+                <div className="text-[11px] text-fg-3">{s.label}</div>
               </div>
             ))}
           </div>
         </div>
-        {last ? <JumpBackIn build={last} /> : <FirstBuild />}
+        {last ? <JumpBackIn build={last} more={recent.slice(1, 4)} /> : <FirstBuild />}
       </div>
     </section>
   );
 }
 
-function JumpBackIn({ build }: { build: Build }) {
-  const content = useApp((s) => s.content.filter((c) => c.buildId === build.id).length);
+function JumpBackIn({ build, more }: { build: Build; more: Build[] }) {
+  const content = useApp((s) => s.content.filter((c) => c.buildId === build.id && c.kind === "mod").length);
+  const select = useApp((s) => s.select);
   return (
-    <TiltCard max={5} className="self-end">
-      <div className="overflow-hidden rounded-2xl border border-white/10 bg-black/40 shadow-[0_30px_80px_-20px_rgb(0_0_0/0.9)] backdrop-blur-md">
-        <Cover hues={build.hues} seed={build.id} className="h-36" markClassName="h-[115%] right-[2%]">
+    <div className="flex flex-col gap-2 self-stretch">
+      <div className="overflow-hidden rounded-2xl border border-white/10 bg-ink-1">
+        <Cover hues={build.hues} seed={build.id} className="h-40" markClassName="h-[115%] right-[2%]">
           <div className="flex h-full flex-col justify-between p-4">
             <div className="flex items-center gap-1.5">
-              <span className="rounded-full bg-black/50 px-2 py-0.5 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-fg-2 backdrop-blur">Jump back in</span>
+              <span className="rounded-full bg-black/60 px-2 py-0.5 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-fg-2">Jump back in</span>
               <GuildBadge build={build} />
             </div>
             <div>
-              <div className="truncate text-[20px] font-semibold tracking-tight">{build.name}</div>
+              <div className="truncate text-[21px] font-semibold tracking-tight">{build.name}</div>
               <div className="truncate text-[12px] text-fg-2">
                 {LOADER_LABEL[build.loader]} {build.mc} · {content} mods · {build.lastPlayed ? `played ${ago(build.lastPlayed)}` : "not played yet"}
               </div>
@@ -97,13 +171,43 @@ function JumpBackIn({ build }: { build: Build }) {
           </Button>
         </div>
       </div>
-    </TiltCard>
+      {more.length > 0 && (
+        <div className="rounded-2xl border border-line bg-ink-1 p-1.5">
+          {more.map((b) => (
+            <div key={b.id} className="group flex items-center gap-2.5 rounded-xl px-2 py-1.5 hover:bg-white/[0.04]">
+              <Cover hues={b.hues} seed={b.id} className="size-8 shrink-0 rounded-lg" mark={false} fade={false} />
+              <button
+                type="button"
+                onClick={() => {
+                  select(b.id);
+                  go({ to: "play" });
+                }}
+                className="min-w-0 flex-1 text-left"
+              >
+                <span className="block truncate text-[12.5px] font-medium">{b.name}</span>
+                <span className="block truncate text-[10.5px] text-fg-4">
+                  {LOADER_LABEL[b.loader]} {b.mc} · {ago(b.lastPlayed)}
+                </span>
+              </button>
+              <button
+                type="button"
+                aria-label={`Play ${b.name}`}
+                onClick={() => launch(b.id)}
+                className="grid size-8 place-items-center rounded-full text-fg-3 transition-colors hover:bg-accent hover:text-accent-fg group-hover:text-fg"
+              >
+                <Play className="size-3.5 fill-current" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
 function FirstBuild() {
   return (
-    <div className="flex flex-col justify-end gap-3 self-end rounded-2xl border border-white/10 bg-black/40 p-5 backdrop-blur-md">
+    <div className="flex flex-col justify-end gap-3 self-end rounded-2xl border border-white/10 bg-ink-1 p-5">
       <Sparkles className="size-5 text-accent" />
       <div className="text-[18px] font-semibold">Make your first build</div>
       <p className="text-[12.5px] text-fg-3">Pick a Minecraft version and a loader, or install a modpack from the Store.</p>
@@ -131,9 +235,9 @@ function Attention() {
     .filter((x) => x.u.needed);
   if (!pending.length) return null;
   return (
-    <section>
+    <section id="attention" className="scroll-mt-4">
       <SectionTitle title="Guild builds to update" hint="Your guild changed these builds, or files went missing on this PC. Update before you play so you match the server." />
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(340px,1fr))] gap-3">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(420px,1fr))] gap-3">
         {pending.map(({ b, u }) => (
           <SpotlightCard key={b.id} color="hsl(205 90% 60%)" className="flex items-center gap-3 p-3">
             <Cover hues={b.hues} seed={b.id} className="size-12 shrink-0 rounded-xl" mark={false} fade={false} />
@@ -246,7 +350,7 @@ function Carousel() {
       </AnimatePresence>
       {n > 1 && (
         <div className="absolute bottom-5 right-5 flex items-center gap-2">
-          <button type="button" aria-label="Previous" onClick={() => setI((x) => (x - 1 + n) % n)} className="grid size-8 place-items-center rounded-full bg-black/50 text-fg-2 backdrop-blur hover:text-fg">
+          <button type="button" aria-label="Previous" onClick={() => setI((x) => (x - 1 + n) % n)} className="grid size-8 place-items-center rounded-full bg-black/50 text-fg-2 hover:text-fg">
             <ChevronLeft className="size-4" />
           </button>
           <div className="flex items-center gap-1.5">
@@ -257,7 +361,7 @@ function Carousel() {
               </button>
             ))}
           </div>
-          <button type="button" aria-label="Next" onClick={() => setI((x) => (x + 1) % n)} className="grid size-8 place-items-center rounded-full bg-black/50 text-fg-2 backdrop-blur hover:text-fg">
+          <button type="button" aria-label="Next" onClick={() => setI((x) => (x + 1) % n)} className="grid size-8 place-items-center rounded-full bg-black/50 text-fg-2 hover:text-fg">
             <ChevronRight className="size-4" />
           </button>
         </div>
@@ -286,7 +390,7 @@ function RecentBuilds() {
         {recent.map((b) => {
           const u = guildUpdateOf(b, useGuilds.getState().releases);
           return (
-            <TiltCard key={b.id} max={8}>
+            <div key={b.id}>
               <button type="button" onClick={() => go({ to: "build", id: b.id })} className="group block w-full overflow-hidden rounded-2xl border border-line bg-ink-1 text-left transition-colors hover:border-line-2">
                 <Cover hues={b.hues} seed={b.id} className="aspect-[4/3]" markClassName="h-[105%] right-[2%]">
                   {u.needed && <span className="absolute right-2 top-2 rounded-full bg-info px-2 py-0.5 text-[10px] font-bold text-black">Update</span>}
@@ -299,7 +403,7 @@ function RecentBuilds() {
                   </div>
                 </div>
               </button>
-            </TiltCard>
+            </div>
           );
         })}
       </div>
@@ -358,41 +462,56 @@ export function HomePage() {
   useEffect(() => void load(), [load]);
 
   return (
-    <div className="mx-auto max-w-[1480px] space-y-6 px-8 pb-28 pt-6">
-      <Hero />
-      <Attention />
-      <div className="grid grid-cols-12 gap-5">
-        <div className="col-span-12 xl:col-span-8">
-          <Carousel />
-        </div>
-        <div className="col-span-12 xl:col-span-4">
-          <NewsList />
-        </div>
-      </div>
-      <RecentBuilds />
-      <div className="grid grid-cols-12 gap-5">
-        <WeekWidget />
-        <FriendsWidget />
-        <EventWidget />
-        <UpdatesWidget />
-        <GuildWidget />
-        <SystemWidget className="col-span-12 lg:col-span-3" />
-      </div>
-      <div className="grid grid-cols-12 gap-5">
-        <DiscordWidget className="col-span-12 lg:col-span-7" source={discordSource} onSource={(s) => setPref("discordSource", s)} title="Your Discord" />
-        <Card className="col-span-12 flex flex-col justify-between overflow-hidden p-6 lg:col-span-5">
-          <div>
-            <Gamepad2 className="size-5 text-accent" />
-            <div className="mt-3 text-[18px] font-semibold tracking-tight">Host a world for friends</div>
-            <p className="mt-1.5 text-[12.5px] leading-relaxed text-fg-3">
-              Open any build's Worlds tab and press Host. CultForge can open it to LAN in the game, or run it as a headless server in the background with the same mods, so friends on your network (or Tailscale) can join.
-            </p>
+    <div className="mx-auto grid max-w-[2200px] gap-6 px-8 pb-28 pt-6 min-[1700px]:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="min-w-0 space-y-6">
+        <Hero />
+        <Attention />
+        <div className="grid grid-cols-12 gap-5">
+          <div className="col-span-12 xl:col-span-8">
+            <Carousel />
           </div>
-          <Button className="mt-4 w-fit" variant="secondary" iconRight={<ArrowRight className="size-3.5" />} onClick={() => go({ to: "play" })}>
-            Pick a build
-          </Button>
-        </Card>
+          <div className="col-span-12 xl:col-span-4">
+            <NewsList />
+          </div>
+        </div>
+        <RecentBuilds />
+        <div className="grid grid-cols-12 gap-5">
+          <WeekWidget />
+          <FriendsWidget />
+          <EventWidget />
+          <UpdatesWidget />
+          <GuildWidget />
+          <SystemWidget className="col-span-12 lg:col-span-3" />
+        </div>
+        <div className="grid grid-cols-12 gap-5 min-[1700px]:hidden">
+          <NextMedalsWidget className="col-span-12 md:col-span-6 xl:col-span-4" />
+          <RecordsWidget className="col-span-12 md:col-span-6 xl:col-span-4" />
+          <HeatmapWidget className="col-span-12 xl:col-span-4" />
+        </div>
+        <div className="grid grid-cols-12 gap-5">
+          <DiscordWidget className="col-span-12 lg:col-span-7" source={discordSource} onSource={(s) => setPref("discordSource", s)} title="Your Discord" />
+          <Card className="col-span-12 flex flex-col justify-between overflow-hidden p-6 lg:col-span-5">
+            <div>
+              <Gamepad2 className="size-5 text-accent" />
+              <div className="mt-3 text-[18px] font-semibold tracking-tight">Host a world for friends</div>
+              <p className="mt-1.5 text-[12.5px] leading-relaxed text-fg-3">
+                Open any build's Worlds tab and press Host. CultForge can open it to LAN in the game, or run it as a headless server in the background with the same mods, so friends on your network (or Tailscale) can join. Turn on the LAN lobby in Servers to see who's around.
+              </p>
+            </div>
+            <Button className="mt-4 w-fit" variant="secondary" iconRight={<ArrowRight className="size-3.5" />} onClick={() => go({ to: "play" })}>
+              Pick a build
+            </Button>
+          </Card>
+        </div>
       </div>
+      <aside className="hidden min-[1700px]:block">
+        <div className="sticky top-6 space-y-4">
+          <LobbyWidget />
+          <NextMedalsWidget />
+          <RecordsWidget />
+          <HeatmapWidget />
+        </div>
+      </aside>
     </div>
   );
 }

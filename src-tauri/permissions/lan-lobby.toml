@@ -1,0 +1,35 @@
+[[permission]]
+identifier = "allow-lobby-start"
+description = "Start the LAN lobby: broadcast this launcher's name, face and status on the local network and listen for other launchers"
+commands.allow = ["lobby_start"]
+
+[[permission]]
+identifier = "allow-lobby-update"
+description = "Change what the LAN lobby broadcasts (name, face, playing, hosted world)"
+commands.allow = ["lobby_update"]
+
+[[permission]]
+identifier = "allow-lobby-stop"
+description = "Stop the LAN lobby and tell peers goodbye"
+commands.allow = ["lobby_stop"]
+
+[[permission]]
+identifier = "allow-lobby-peers"
+description = "List the launchers found on the local network and their reachability"
+commands.allow = ["lobby_peers"]
+
+[[permission]]
+identifier = "allow-lobby-status"
+description = "Read whether the LAN lobby is running and its last error"
+commands.allow = ["lobby_status"]
+
+[[set]]
+identifier = "lan-lobby"
+description = "Find other CultForge launchers on the local network"
+permissions = [
+  "allow-lobby-start",
+  "allow-lobby-update",
+  "allow-lobby-stop",
+  "allow-lobby-peers",
+  "allow-lobby-status",
+]

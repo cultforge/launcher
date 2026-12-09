@@ -124,8 +124,7 @@ src/
   (`Build.releaseVersion`) with the guild's latest and folds in the background
   file check (`check_guild_manifest_sync` → `Build.guildSync`, every 10 min).
   Anything `needed` swaps Play for Update everywhere (PlayButton).
-- Ranks: `lib/ranks.ts`, 30 levels in 6 tiers (Initiate → Mythforged), XP from
-  playtime, sessions, builds and the profile score.
+- Ranks: see MX02 (now 100 levels).
 - Settings backups: `lib/settingsBundle.ts` collects registered parts (prefs,
   space, local lists, every build's game settings); Rust `settings_backup.rs`
   writes them to a detected cloud-synced folder. The Tenor key is never backed up.
@@ -138,6 +137,44 @@ src/
   helper still has to be built per platform.
 - Discord: set a server in Settings → Account (Home + tray) or `discord.source`
   in a guild manifest. The server must enable its widget.
+
+## MX02 patch notes
+
+- Ranks are 100 levels in ten tiers named after materials (Wood → Mythforged),
+  `lib/ranks.ts`. Each tier has its own emblem shape, colours, a subtle SVG
+  effect (grain, patina, sheen, sparkles, runes, glint, prism, embers, astral)
+  and perks. `components/ui/Rank.tsx` draws them; effects stop with reduced motion.
+- Achievements and titles: `lib/achievements.ts` (definitions, Bronze →
+  Diamond medals, rarity titles), `stores/achievements.ts` (live summary,
+  unlock toasts, equipped title, pinned medals, `useMyRank`). Achievement
+  points add 10 XP each. UI in `components/achievements/Achievements.tsx`
+  (Nameplate, MedalIcon, AchievementsPanel, PinnedMedals).
+- Player head: `lib/skin.ts` (designed heads rendered to a real 64×64 skin,
+  Java usernames via mc-heads.net, uploaded skins), `components/head/McHead.tsx`
+  (CSS 3D head, intro then a calm idle loop), `HeadEditor.tsx`, `Eyes.tsx`
+  (the watching eyes). `profile.skin` is persisted and backed up.
+- Space: head on a lit plinth, nameplate, tier card, showcase, achievements
+  and titles tabs (`#/space/achievements`). No embers, no pointer camera.
+  Viewers for the eyes come from `stores/spaceViews.ts` (LAN lobby on desktop).
+- LAN lobby: Rust `lan_lobby.rs` (UDP beacons on the LAN, one probe with
+  backoff when a peer goes quiet), `stores/lobby.ts`, `components/lobby/*`,
+  in Servers and as a Home widget. Off until the user turns it on.
+- Play: build groups (`stores/buildGroups.ts`): your own groups with drag and
+  drop, or automatic by loader, version or source; sort, grid or list. A
+  build-insights column appears on wide windows.
+- Wide windows add a widget rail instead of stretching (Home, Play, Guild Hall)
+  from 1700 px.
+- Guilds: Guild Hall layout (banner header with switcher and build CTA, tabs,
+  channels only inside Chat). Join with a code and Discover only show when
+  you're in no guild; joining another is in the switcher menu.
+- Splash: true black, accent coloured; a hairline wakes, the mark opens out
+  of it, the line becomes the boot progress rail.
+- Glass: use the `glass` utility (blur on a pseudo-element that inherits the
+  radius) for floating overlays, never `backdrop-blur` on rounded cards:
+  Chromium/WebView2 paints those with square, sharp-edged shadows.
+- zustand 5: never return a freshly filtered/mapped array from a selector
+  (`useX((s) => s.list.filter(...))`): it re-renders forever (React #185).
+  Select the array, filter in render.
 
 ## Previewing
 

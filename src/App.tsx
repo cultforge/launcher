@@ -30,6 +30,7 @@ import { startAccount } from "@/stores/account";
 import { startNative } from "@/stores/native";
 import { startGuildsLive } from "@/stores/guildsLive";
 import { startSocialLive } from "@/stores/socialLive";
+import { startAchievements, startLobbyFace } from "@/stores/achievements";
 import { startProfile } from "@/stores/profile";
 import { launch, useSession } from "@/stores/session";
 import { routeKey, useNav, type Route } from "@/stores/nav";
@@ -50,7 +51,7 @@ function Page({ route }: { route: Route }) {
     case "guilds":
       return <GuildsPage route={route} />;
     case "servers":
-      return <ServersPage />;
+      return <ServersPage route={route} />;
     case "friends":
       return <FriendsPage route={route} />;
     case "settings":
@@ -79,6 +80,8 @@ export default function App() {
     startGuildsLive();
     startAccount();
     startProfile();
+    startAchievements();
+    startLobbyFace();
     window.setTimeout(() => void autoBackupOnStart(), 20_000);
     previewSignIn();
   }, []);
