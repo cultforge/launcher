@@ -31,6 +31,9 @@ interface LobbyStore {
   id: string;
   /** Face override (e.g. from the real skin); null draws one from your hue. */
   face: string | null;
+  /** Lobby size, you included (2–16). Launchers past it wait in line. */
+  maxPlayers: number;
+  setMaxPlayers: (n: number) => void;
   /** Lobby id of the peer whose space is open here (they see a pair of eyes). */
   viewing: string | null;
   running: boolean;
@@ -191,6 +194,8 @@ export const useLobby = create<LobbyStore>()(
       enabled: false,
       id: newId(),
       face: null,
+      maxPlayers: 8,
+      setMaxPlayers: (n) => set({ maxPlayers: clampMax(n) }),
       viewing: null,
       running: false,
       starting: false,
@@ -282,9 +287,27 @@ export const useLobby = create<LobbyStore>()(
         scheduleProfile();
       },
     }),
-    { name: "cf-gen3-lobby", version: 1, partialize: (s) => ({ enabled: s.enabled, id: s.id }) },
+    { name: "cf-gen3-lobby", version: 1, partialize: (s) => ({ enabled: s.enabled, id: s.id, maxPlayers: s.maxPlayers }) },
   ),
 );
+
+export const MIN_PLAYERS = 2;
+export const MAX_PLAYERS = 16;
+const clampMax = (n: number) => Math.max(MIN_PLAYERS, Math.min(MAX_PLAYERS, Math.round(n) || 8));
+
+const SEAT_ORDER: Record<string, number> = { online: 0, "one-way": 1, quiet: 2, unreachable: 3 };
+
+/**
+ * Who gets a seat: reachable launchers first (hosts before the rest), then the
+ * ones with trouble, earliest found first. The rest wait until a seat frees.
+ */
+export function seatPeers(peers: LobbyPeer[], maxPlayers: number): { seated: LobbyPeer[]; waiting: LobbyPeer[] } {
+  const ranked = [...peers].sort(
+    (a, b) => (SEAT_ORDER[a.state] ?? 9) - (SEAT_ORDER[b.state] ?? 9) || Number(!!b.hosting) - Number(!!a.hosting) || a.firstSeenMs - b.firstSeenMs,
+  );
+  const seats = Math.max(0, clampMax(maxPlayers) - 1);
+  return { seated: ranked.slice(0, seats), waiting: ranked.slice(seats) };
+}
 
 /** Peers whose beacons arrive right now (online, or online but not hearing us). */
 export function useLobbyCount(): number {

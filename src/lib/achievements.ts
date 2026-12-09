@@ -101,10 +101,12 @@ export interface AchievementProgress {
   maxed: boolean;
 }
 
-export function progressOf(def: AchievementDef, stats: Stats): AchievementProgress {
+/** Progress from live stats; `earned` (a medal already won) is kept even if the stat drops. */
+export function progressOf(def: AchievementDef, stats: Stats, earned = -1): AchievementProgress {
   const value = Math.floor(stats[def.metric] ?? 0);
   let medal = -1;
   while (medal + 1 < def.tiers.length && value >= def.tiers[medal + 1]) medal++;
+  medal = Math.min(def.tiers.length - 1, Math.max(medal, earned));
   const maxed = medal === def.tiers.length - 1;
   const next = maxed ? undefined : def.tiers[medal + 1];
   const prev = medal >= 0 ? def.tiers[medal] : 0;

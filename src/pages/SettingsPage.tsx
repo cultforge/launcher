@@ -6,7 +6,7 @@ import { CloudBackup } from "@/components/settings/CloudBackup";
 import { RankBadge, RankLadder } from "@/components/ui/Rank";
 import { Modal, ModalHeader } from "@/components/ui/Overlay";
 import { dataDirLabel, platformName } from "@/lib/platform";
-import { useMyRank } from "@/stores/achievements";
+import { useAchievements, useMyRank } from "@/stores/achievements";
 import { AchievementsPanel } from "@/components/achievements/Achievements";
 import { SHORTCUTS } from "@/components/shell/GlobalModals";
 import { Cover, Logo } from "@/components/ui/Art";
@@ -318,6 +318,11 @@ function Account() {
       <section className="mb-8">
         <h2 className="text-[20px] font-semibold tracking-tight">Achievements &amp; titles</h2>
         <p className="mt-1 text-[13px] text-fg-3">Medals from Bronze to Diamond for what you do in the launcher. Equip a title and pin up to three medals; they show in your space and on your nameplate.</p>
+        <div className="mt-4 rounded-2xl border border-line bg-ink-1 px-4">
+          <Row title="Unlock pop-ups" hint="One short note when you earn something. Several unlocks share one pop-up, at most every 90 seconds.">
+            <AchToastSwitch />
+          </Row>
+        </div>
         <div className="mt-4">
           <AchievementsPanel />
         </div>
@@ -428,6 +433,11 @@ function About() {
       </Section>
     </>
   );
+}
+
+function AchToastSwitch() {
+  const on = useAchievements((s) => s.toasts);
+  return <Switch checked={on} onChange={(v) => useAchievements.getState().setToasts(v)} label="Unlock pop-ups" />;
 }
 
 export function SettingsPage({ route }: { route: SettingsRoute }) {

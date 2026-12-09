@@ -2,6 +2,8 @@ import { useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Plus, Search, Server as ServerIcon, Users } from "lucide-react";
 import { LanLobby } from "@/components/lobby/LanLobby";
+import { NetworkCheckWidget, NetworkWorldsWidget, RecentlyMetWidget } from "@/components/lobby/LobbyExtras";
+import { FeaturedServerWidget, RecentServersWidget, TopServersWidget } from "@/components/servers/ServersRail";
 import { ServerRow } from "@/components/servers/ServerRow";
 import { Button } from "@/components/ui/Button";
 import { Card, Empty, Input, Segmented, Tabs } from "@/components/ui/kit";
@@ -37,7 +39,7 @@ export function ServersPage({ route }: { route: Extract<Route, { to: "servers" }
   const nearby = useLobbyCount();
 
   return (
-    <div className="mx-auto max-w-[1280px] px-8 pb-36 pt-7">
+    <div className="mx-auto max-w-[1280px] px-8 pb-36 pt-7 min-[1700px]:max-w-[2200px]">
       <div className="flex items-end justify-between gap-6">
         <div>
           <h1 className="text-[26px] font-semibold tracking-[-0.02em]">Servers</h1>
@@ -63,10 +65,26 @@ export function ServersPage({ route }: { route: Extract<Route, { to: "servers" }
         ]}
       />
       {tab === "lobby" ? (
-        <LanLobby className="mt-6" />
+        <div className="mt-6 grid gap-6 min-[1700px]:grid-cols-[minmax(0,1fr)_340px]">
+          <div className="min-w-0 space-y-5">
+            <LanLobby />
+            <div className="grid grid-cols-12 gap-5">
+              <NetworkWorldsWidget className="col-span-12 xl:col-span-6 min-[1700px]:col-span-12!" />
+              <RecentlyMetWidget className="col-span-12 md:col-span-6 xl:col-span-3 min-[1700px]:hidden" />
+              <NetworkCheckWidget className="col-span-12 md:col-span-6 xl:col-span-3 min-[1700px]:hidden" />
+            </div>
+          </div>
+          <aside className="hidden min-[1700px]:block">
+            <div className="space-y-4">
+              <RecentlyMetWidget />
+              <NetworkCheckWidget />
+            </div>
+          </aside>
+        </div>
       ) : (
-        <>
-          <div className="mt-6 flex flex-wrap items-center gap-3">
+        <div className="mt-6 grid gap-6 min-[1700px]:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-3">
             <Segmented
               value={scope}
               onChange={setScope}
@@ -103,7 +121,20 @@ export function ServersPage({ route }: { route: Extract<Route, { to: "servers" }
               </Card>
             )}
           </div>
-        </>
+          <div className="mt-6 grid grid-cols-12 gap-5 min-[1700px]:hidden">
+            <FeaturedServerWidget className="col-span-12 md:col-span-6 xl:col-span-4" />
+            <TopServersWidget className="col-span-12 md:col-span-6 xl:col-span-4" />
+            <RecentServersWidget className="col-span-12 xl:col-span-4" />
+          </div>
+        </div>
+        <aside className="hidden min-[1700px]:block">
+          <div className="space-y-4">
+            <FeaturedServerWidget />
+            <TopServersWidget />
+            <RecentServersWidget />
+          </div>
+        </aside>
+        </div>
       )}
     </div>
   );

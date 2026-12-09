@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, Copy, Ellipsis, MessageCircle, Play, UserMinus, UserPlus, Users, X } from "lucide-react";
+import { ChannelsWidget, FriendActivityWidget, NowPlayingWidget, PeopleWidget } from "@/components/friends/FriendsRail";
 import { Cover } from "@/components/ui/Art";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Avatar, Card, Chip, Empty, Input, SectionTitle, Segmented } from "@/components/ui/kit";
@@ -127,7 +128,7 @@ function Friends({ route }: { route: FriendsRoute }) {
   const all = [...friends].filter((f) => `${f.name} ${f.handle}`.toLowerCase().includes(q.toLowerCase())).sort((a, b) => a.name.localeCompare(b.name));
 
   return (
-    <div className="mx-auto max-w-[1280px] px-8 pb-36 pt-7">
+    <div className="mx-auto max-w-[1280px] px-8 pb-36 pt-7 min-[1700px]:max-w-[2200px]">
       <div className="flex items-end justify-between gap-6">
         <div>
           <h1 className="text-[26px] font-semibold tracking-[-0.02em]">Friends</h1>
@@ -150,7 +151,9 @@ function Friends({ route }: { route: FriendsRoute }) {
         </form>
       </div>
 
-      <div className="mt-6">
+      <div className="mt-6 grid gap-6 min-[1700px]:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="min-w-0">
+      <div>
         <Segmented
           value={tab}
           onChange={(t) => replace({ to: "friends", tab: t })}
@@ -182,6 +185,11 @@ function Friends({ route }: { route: FriendsRoute }) {
                   {online.length ? online.map((f) => <FriendRow key={f.id} f={f} />) : <Empty icon={<Users className="size-5" />} title="Nobody else is online" />}
                 </Card>
               </section>
+              <div className="grid grid-cols-12 gap-5 min-[1700px]:hidden">
+                <FriendActivityWidget className="col-span-12 md:col-span-6" limit={5} />
+                <PeopleWidget className="col-span-12 md:col-span-6" limit={5} />
+              </div>
+              <PeopleWidget className="hidden min-[1700px]:flex" limit={6} tiles />
             </div>
           )}
 
@@ -259,6 +267,15 @@ function Friends({ route }: { route: FriendsRoute }) {
           )}
         </motion.div>
       </AnimatePresence>
+      </div>
+      <aside className="hidden min-[1700px]:block">
+        <div className="space-y-4">
+          <NowPlayingWidget />
+          <FriendActivityWidget />
+          <ChannelsWidget />
+        </div>
+      </aside>
+      </div>
     </div>
   );
 }

@@ -6,7 +6,7 @@
  */
 import { useEffect, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Eye, EyeOff, Gamepad2, Info, Radio, Users } from "lucide-react";
+import { Eye, EyeOff, Gamepad2, Hourglass, Info, Minus, Plus, Radio, Users } from "lucide-react";
 import type { LobbyPeer, LobbyProfile, PeerState } from "@/backend/lobby";
 import { Button, Spinner } from "@/components/ui/Button";
 import { PingBars } from "@/components/ui/Charts";
@@ -17,7 +17,7 @@ import { cn } from "@/lib/cn";
 import { LOADER_LABEL, plural } from "@/lib/format";
 import { useNow } from "@/lib/hooks";
 import { useApp } from "@/stores/app";
-import { buildFor, joinPeer, useLobby } from "@/stores/lobby";
+import { buildFor, joinPeer, MAX_PLAYERS, MIN_PLAYERS, seatPeers, useLobby } from "@/stores/lobby";
 import { go } from "@/stores/nav";
 import { FaceTile } from "./FaceTile";
 import { PEER_STATE } from "./peerState";
@@ -236,6 +236,28 @@ function Floor() {
   );
 }
 
+/** Lobby size stepper: [-] 8 players [+]. */
+function MaxPlayers() {
+  const max = useLobby((s) => s.maxPlayers);
+  const setMax = useLobby((s) => s.setMaxPlayers);
+  const step = "grid size-7 place-items-center rounded-full text-fg-3 transition-colors hover:bg-white/[0.06] hover:text-fg disabled:opacity-30 disabled:hover:bg-transparent";
+  return (
+    <Tooltip side="bottom" label="Lobby size, you included. When it's full, more launchers wait in line and move up when a seat frees.">
+      <div className="flex items-center gap-0.5 rounded-full border border-line bg-ink-2/80 p-0.5 text-[12.5px]">
+        <button type="button" aria-label="Fewer players" className={step} disabled={max <= MIN_PLAYERS} onClick={() => setMax(max - 1)}>
+          <Minus className="size-3.5" />
+        </button>
+        <span className="min-w-[74px] text-center tabular text-fg-2">
+          <span className="font-semibold text-fg">{max}</span> players
+        </span>
+        <button type="button" aria-label="More players" className={step} disabled={max >= MAX_PLAYERS} onClick={() => setMax(max + 1)}>
+          <Plus className="size-3.5" />
+        </button>
+      </div>
+    </Tooltip>
+  );
+}
+
 export function LanLobby({ className, action }: { className?: string; /** Extra control in the header (e.g. a close button). */ action?: ReactNode }) {
   const init = useLobby((s) => s.init);
   useEffect(() => init(), [init]);
@@ -246,18 +268,26 @@ export function LanLobby({ className, action }: { className?: string; /** Extra 
   const peers = useLobby((s) => s.peers);
   const me = useLobby((s) => s.me);
   const setEnabled = useLobby((s) => s.setEnabled);
+  const maxPlayers = useLobby((s) => s.maxPlayers);
   const now = useNow(5000);
 
   const visible = enabled && running;
   const shown = visible ? peers : [];
-  const slotted = shown.slice(0, SLOTS_PER_SIDE * 2);
-  const extra = shown.slice(SLOTS_PER_SIDE * 2);
+  const { seated, waiting } = seatPeers(shown, maxPlayers);
+  const seats = maxPlayers - 1;
+  const stage = Math.min(seats, SLOTS_PER_SIDE * 2);
+  const slotted = seated.slice(0, stage);
+  const extra = seated.slice(stage);
+  const full = seated.length >= seats;
   // First found stands closest to you: right, left, right, left…
   const right = slotted.filter((_, i) => i % 2 === 0);
   const left = slotted.filter((_, i) => i % 2 === 1);
-  // Same number of slots each side keeps you in the middle (at least two).
-  const side = Math.max(left.length, right.length, 2);
-  const pad = (n: number) => side - n;
+  // Same number of slots each side keeps you in the middle; empty seats up to the lobby size.
+  const side = Math.max(left.length, right.length, Math.ceil(stage / 2));
+  const leftSeats = Math.floor(stage / 2);
+  const rightSeats = stage - leftSeats;
+  const pad = (n: number, seatsHere: number) => Math.max(0, seatsHere - n);
+  const ghost = (n: number, seatsHere: number) => Math.max(0, side - n - pad(n, seatsHere));
   const reachable = shown.filter((p) => p.state === "online").length;
   // Same count as the tab badge: launchers whose beacons arrive right now.
   const here = shown.filter((p) => p.state === "online" || p.state === "one-way").length;
@@ -276,6 +306,12 @@ export function LanLobby({ className, action }: { className?: string; /** Extra 
                 {plural(here, "launcher")} nearby
               </Chip>
             )}
+            {visible && (
+              <Chip tone={full ? "warn" : "neutral"} className="tabular">
+                {seated.length + 1}/{maxPlayers}
+                {full ? " · full" : ""}
+              </Chip>
+            )}
           </div>
           <p className="mt-1 max-w-[560px] text-[12.5px] text-fg-3">
             CultForge launchers on your network. See who you can actually reach before anyone tries to join.
@@ -283,6 +319,7 @@ export function LanLobby({ className, action }: { className?: string; /** Extra 
         </div>
         <div className="flex items-center gap-3">
           {action}
+          <MaxPlayers />
           <label className="flex items-center gap-2.5 text-[12.5px] text-fg-2">
             {starting ? <Spinner className="size-3.5" /> : null}
             Visible on LAN
@@ -300,8 +337,11 @@ export function LanLobby({ className, action }: { className?: string; /** Extra 
                 <PeerSlot key={p.id} peer={p} depth={i} now={now} />
               ))}
             </AnimatePresence>
-            {Array.from({ length: pad(left.length) }, (_, i) => (
+            {Array.from({ length: pad(left.length, leftSeats) }, (_, i) => (
               <EmptySlot key={`l${i}`} depth={left.length + i} searching={visible} />
+            ))}
+            {Array.from({ length: ghost(left.length, leftSeats) }, (_, i) => (
+              <div key={`lg${i}`} className="w-[148px] shrink-0" aria-hidden />
             ))}
           </div>
           <MeSlot me={me} visible={visible} />
@@ -311,8 +351,11 @@ export function LanLobby({ className, action }: { className?: string; /** Extra 
                 <PeerSlot key={p.id} peer={p} depth={i} now={now} />
               ))}
             </AnimatePresence>
-            {Array.from({ length: pad(right.length) }, (_, i) => (
+            {Array.from({ length: pad(right.length, rightSeats) }, (_, i) => (
               <EmptySlot key={`r${i}`} depth={right.length + i} searching={visible} />
+            ))}
+            {Array.from({ length: ghost(right.length, rightSeats) }, (_, i) => (
+              <div key={`rg${i}`} className="w-[148px] shrink-0" aria-hidden />
             ))}
           </div>
         </div>
@@ -335,10 +378,27 @@ export function LanLobby({ className, action }: { className?: string; /** Extra 
 
       {visible && extra.length > 0 && (
         <div className="relative px-6 pb-5">
-          <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-fg-4">Also on your network · {extra.length}</div>
+          <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-fg-4">Also in your lobby · {extra.length}</div>
           <div className="flex gap-2 overflow-x-auto pb-1">
             <AnimatePresence initial={false}>
               {extra.map((p) => (
+                <CompactPeer key={p.id} peer={p} now={now} />
+              ))}
+            </AnimatePresence>
+          </div>
+        </div>
+      )}
+
+      {visible && waiting.length > 0 && (
+        <div className="relative px-6 pb-5">
+          <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-fg-4">
+            <Hourglass className="size-3" />
+            Lobby full · {waiting.length} waiting
+            <span className="font-normal normal-case tracking-normal text-fg-4">· they move up when a seat frees, or raise the lobby size</span>
+          </div>
+          <div className="flex gap-2 overflow-x-auto pb-1 opacity-70">
+            <AnimatePresence initial={false}>
+              {waiting.map((p) => (
                 <CompactPeer key={p.id} peer={p} now={now} />
               ))}
             </AnimatePresence>
