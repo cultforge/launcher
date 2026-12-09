@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { Backup, Build, ContentItem, JobEffect, Loader, Session, World } from "@/data/types";
+import type { Backup, Build, ContentItem, JobEffect, Loader, NewContent, PlanItem, Session, World } from "@/data/types";
 import * as mock from "@/data/mock";
 import { LOADER_LABEL, plural, size } from "@/lib/format";
 import { uid } from "@/lib/rng";
@@ -38,7 +38,8 @@ interface AppState {
   toggleContent: (itemId: string) => void;
   removeContent: (itemId: string) => void;
   updateContent: (itemIds: string[]) => void;
-  installProjects: (buildId: string, projectIds: string[], label: string) => void;
+  /** Queue an install of a resolved plan (project + required dependencies). */
+  installProjects: (buildId: string, plan: PlanItem[], label: string) => void;
 
   createBackup: (buildId: string, scope: "full" | "worlds") => void;
   restoreBackup: (id: string) => void;
@@ -210,17 +211,27 @@ export const useApp = create<AppState>()((set, get) => ({
     });
   },
 
-  installProjects: (buildId, projectIds, label) => {
+  installProjects: (buildId, plan, label) => {
     const build = get().builds.find((b) => b.id === buildId);
-    const ps = mock.projects.filter((p) => projectIds.includes(p.id));
+    const items: NewContent[] = plan
+      .filter((x) => x.project.kind !== "modpack")
+      .map(({ project: p, version: v }) => ({
+        projectId: p.id,
+        kind: p.kind === "modpack" ? "mod" : p.kind,
+        name: p.title,
+        author: p.author,
+        version: (v?.name ?? "1.0.0").split("+")[0],
+        sizeKB: v?.sizeKB ?? 1000,
+        hue: p.hue,
+      }));
     enqueue({
       kind: "install",
       title: label,
-      detail: build ? `Into ${build.name}${ps.length > 1 ? ` · ${plural(ps.length, "file")}` : ""}` : "",
-      totalMB: ps.reduce((a, p) => a + (p.versions[0]?.sizeKB ?? 1000) / 1024, 0),
+      detail: build ? `Into ${build.name}${items.length > 1 ? ` · ${plural(items.length, "file")}` : ""}` : "",
+      totalMB: Math.max(0.2, items.reduce((a, x) => a + x.sizeKB / 1024, 0)),
       rate: 0.32,
       buildId,
-      effect: { type: "content-installed", buildId, projectIds },
+      effect: { type: "content-installed", buildId, items },
       doneMsg: `${label.replace(/^Installing /, "")} installed into ${build?.name ?? "your build"}`,
     });
   },
@@ -280,20 +291,9 @@ export const useApp = create<AppState>()((set, get) => ({
         break;
       case "content-installed": {
         const existing = new Set(get().content.filter((c) => c.buildId === effect.buildId).map((c) => c.projectId));
-        const add: ContentItem[] = mock.projects
-          .filter((p) => effect.projectIds.includes(p.id) && !existing.has(p.id) && p.kind !== "modpack")
-          .map((p) => ({
-            id: uid("c"),
-            buildId: effect.buildId,
-            projectId: p.id,
-            kind: p.kind === "modpack" ? "mod" : p.kind,
-            name: p.title,
-            author: p.author,
-            version: p.versions[0]?.name.split("+")[0] ?? "1.0.0",
-            enabled: true,
-            sizeKB: p.versions[0]?.sizeKB ?? 1000,
-            hue: p.hue,
-          }));
+        const add: ContentItem[] = effect.items
+          .filter((x) => !x.projectId || !existing.has(x.projectId))
+          .map((x) => ({ ...x, id: uid("c"), buildId: effect.buildId, enabled: true }));
         set((s) => ({ content: [...s.content, ...add] }));
         break;
       }

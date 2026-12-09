@@ -365,13 +365,13 @@ function ContentRow({ item, locked }: { item: ContentItem; locked: boolean }) {
   );
 }
 
-function ContentTab({ build, initialKind, initialFilter }: { build: Build; initialKind?: ContentKind | "all"; initialFilter?: "updates" }) {
+function ContentTab({ build, initialKind, initialFilter, initialQuery }: { build: Build; initialKind?: ContentKind | "all"; initialFilter?: "updates"; initialQuery?: string }) {
   const all = useApp((s) => s.content);
   const update = useApp((s) => s.updateContent);
   const items = useMemo(() => all.filter((c) => c.buildId === build.id), [all, build.id]);
   const [kind, setKind] = useState<ContentKind | "all">(initialKind ?? "all");
   const [filter, setFilter] = useState<"all" | "on" | "off" | "updates">(initialFilter ?? "all");
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(initialQuery ?? "");
   const searchRef = useRef<HTMLInputElement>(null);
   useHotkey("/", () => searchRef.current?.focus());
   const locked = build.kind === "guild";
@@ -782,7 +782,7 @@ export function BuildPage({ route }: { route: BuildRoute }) {
         <AnimatePresence mode="wait" initial={false}>
           <motion.div key={tab} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
             {tab === "overview" && <Overview build={build} onTab={setTab} />}
-            {tab === "content" && <ContentTab build={build} initialKind={route.contentKind} initialFilter={route.filter} />}
+            {tab === "content" && <ContentTab key={route.q ?? ""} build={build} initialKind={route.contentKind} initialFilter={route.filter} initialQuery={route.q} />}
             {tab === "worlds" && <WorldsTab build={build} />}
             {tab === "settings" && <SettingsTab build={build} />}
             {tab === "backups" && <BackupsTab build={build} />}

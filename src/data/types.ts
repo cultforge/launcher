@@ -79,7 +79,7 @@ export type JobState = "queued" | "running" | "paused" | "done" | "failed";
 
 export type JobEffect =
   | { type: "build-ready"; buildId: string }
-  | { type: "content-installed"; buildId: string; projectIds: string[] }
+  | { type: "content-installed"; buildId: string; items: NewContent[] }
   | { type: "content-updated"; itemIds: string[] }
   | { type: "backup-created"; buildId: string; scope: "full" | "worlds" }
   | { type: "java-installed"; major: number };
@@ -104,6 +104,13 @@ export interface Job {
   failError?: string;
 }
 
+export interface VersionFile {
+  url: string;
+  filename: string;
+  sizeBytes: number;
+  sha512?: string;
+}
+
 export interface ProjectVersion {
   id: string;
   name: string;
@@ -112,6 +119,10 @@ export interface ProjectVersion {
   date: number;
   channel: "release" | "beta";
   sizeKB: number;
+  /** Primary download (live catalog only). */
+  file?: VersionFile;
+  /** Project ids this version requires (live catalog only). */
+  deps?: string[];
 }
 
 export interface StoreProject {
@@ -131,7 +142,27 @@ export interface StoreProject {
   deps: string[];
   versions: ProjectVersion[];
   featured?: boolean;
+  /** "modrinth" for live results, "sample" for the bundled offline catalog. */
+  source?: "modrinth" | "sample";
+  slug?: string;
+  iconUrl?: string;
+  bannerUrl?: string;
+  /** Body and versions have been fetched. */
+  detailed?: boolean;
+  links?: { label: string; url: string }[];
+  license?: string;
 }
+
+/** One line of an install plan: the project and the exact version that fits the build. */
+export interface PlanItem {
+  project: StoreProject;
+  version?: ProjectVersion;
+  /** Pulled in because another item in the plan requires it. */
+  requiredBy?: string;
+}
+
+/** Content to add to a build once an install finishes. */
+export type NewContent = Omit<ContentItem, "id" | "buildId" | "enabled">;
 
 export type Presence = "playing" | "online" | "away" | "offline";
 

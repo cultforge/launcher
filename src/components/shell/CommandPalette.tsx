@@ -20,11 +20,11 @@ import {
 import { Cover } from "@/components/ui/Art";
 import { Avatar, Glyph } from "@/components/ui/kit";
 import { Kbd } from "@/components/ui/Tooltip";
-import { projects } from "@/data/mock";
 import { playServer } from "@/lib/actions";
 import { cn } from "@/lib/cn";
 import { ago, KIND_SINGULAR, LOADER_LABEL } from "@/lib/format";
 import { sortBuilds, useApp } from "@/stores/app";
+import { useCatalog } from "@/stores/catalog";
 import { go } from "@/stores/nav";
 import { useServers } from "@/stores/servers";
 import { launch } from "@/stores/session";
@@ -60,6 +60,7 @@ function useCommands(open: boolean): Cmd[] {
   const builds = useApp((s) => s.builds);
   const friends = useSocial((s) => s.friends);
   const servers = useServers((s) => s.servers);
+  const catalog = useCatalog((s) => s.byId);
   const openThread = useSocial((s) => s.openThread);
   return useMemo(() => {
     if (!open) return [];
@@ -106,13 +107,14 @@ function useCommands(open: boolean): Cmd[] {
     for (const sv of servers.filter((x) => x.status !== "offline")) {
       list.push({ id: `srv-${sv.id}`, group: "Servers", label: `Join ${sv.name}`, hint: `${sv.players}/${sv.max} online · ${sv.ping} ms`, icon: <Server className="size-4" />, keywords: sv.address, run: () => playServer(sv) });
     }
-    for (const p of projects) {
+    // Projects seen in the Store this session (live Modrinth results, or the sample catalog).
+    for (const p of Object.values(catalog).filter((x) => x.source === "modrinth").concat(Object.values(catalog).filter((x) => x.source !== "modrinth")).slice(0, 60)) {
       list.push({
         id: `proj-${p.id}`,
         group: "Store",
         label: p.title,
         hint: `${KIND_SINGULAR[p.kind]} by ${p.author}`,
-        icon: <Glyph name={p.title} hue={p.hue} size={22} />,
+        icon: <Glyph name={p.title} hue={p.hue} src={p.iconUrl} size={22} />,
         keywords: p.categories.join(" "),
         run: () => go({ to: "store", q: p.title, kind: p.kind }),
       });
@@ -142,7 +144,7 @@ function useCommands(open: boolean): Cmd[] {
       },
     );
     return list;
-  }, [open, builds, friends, servers, openThread]);
+  }, [open, builds, friends, servers, openThread, catalog]);
 }
 
 export function CommandPalette() {
