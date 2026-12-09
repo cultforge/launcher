@@ -34,6 +34,7 @@ import { Cover } from "@/components/ui/Art";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Avatar, AvatarStack, Card, Chip, Dot, Empty, Input, Segmented } from "@/components/ui/kit";
 import { LobbyWidget } from "@/components/lobby/LobbyWidget";
+import { BuildSwitchStrip, ChallengesWidget, RecentDownloadsWidget } from "@/components/home/Mx03Widgets";
 import { Menu } from "@/components/ui/Overlay";
 import { Kbd } from "@/components/ui/Tooltip";
 import { native } from "@/backend/tauri";
@@ -120,7 +121,8 @@ function Hero({ build }: { build: Build }) {
         className="relative overflow-hidden rounded-[28px] border border-line"
       >
         <Cover hues={build.hues} seed={build.id} className="h-[360px]" markClassName="h-[92%] right-[5%]">
-          <div className="flex h-full flex-col justify-end p-8">
+          <div className="relative flex h-full flex-col justify-end p-8">
+            <BuildSwitchStrip current={build} className="absolute left-8 top-7" />
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <StatusChip build={build} />
               <GuildBadge build={build} />
@@ -718,6 +720,10 @@ export function PlayPage() {
           </div>
         )}
         <Library builds={sorted} selectedId={build?.id ?? ""} />
+        <div className="grid gap-5 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+          <ChallengesWidget columns />
+          <RecentDownloadsWidget />
+        </div>
       </div>
       {build && (
         <aside className="hidden min-[1700px]:block">

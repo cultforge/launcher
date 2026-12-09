@@ -1,5 +1,6 @@
 import { ArrowDownToLine, Bell, ChevronLeft, MessagesSquare, Minus, Search, Square, X } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { AdminCrumb, AdminToggle } from "@/components/admin/AdminToggle";
 import { BrandMark, Wordmark } from "@/components/ui/Art";
 import { IconButton } from "@/components/ui/Button";
 import { Ring } from "@/components/ui/Charts";
@@ -8,6 +9,7 @@ import { Tooltip } from "@/components/ui/Tooltip";
 import { cn } from "@/lib/cn";
 import { isMac } from "@/lib/platform";
 import { useAccount } from "@/stores/account";
+import { useAdmin } from "@/stores/admin";
 import { useApp } from "@/stores/app";
 import { useJobs } from "@/stores/jobs";
 import { go, useNav, type Route } from "@/stores/nav";
@@ -129,6 +131,7 @@ export function TitleBar() {
   const dmUnread = useSocial((s) => s.threads.reduce((a, t) => a + t.unread, 0));
   const me = useSocial((s) => s.me);
   const parts = crumbs(route, buildName);
+  const adminOpen = useAdmin((s) => s.isAdmin === true && s.open);
 
   return (
     <header data-tauri-drag-region className="relative z-30 flex h-12 shrink-0 items-center border-b border-line bg-ink-1/80 backdrop-blur-md">
@@ -139,7 +142,7 @@ export function TitleBar() {
           <ChevronLeft className="size-4" />
         </IconButton>
         <nav data-tauri-drag-region className="flex items-center gap-1.5 text-[12.5px]" aria-label="Breadcrumb">
-          {parts.map((p, i) => (
+          {adminOpen ? <AdminCrumb /> : parts.map((p, i) => (
             <span key={p.label + i} className="flex items-center gap-1.5">
               {i > 0 && <span className="text-fg-4">/</span>}
               {p.to ? (
@@ -168,6 +171,7 @@ export function TitleBar() {
 
       <div className="flex items-center gap-1">
         {connection === "offline" && <span className="mr-2 rounded-full border border-warn/30 bg-warn/10 px-2 py-0.5 text-[11px] font-medium text-warn">Offline</span>}
+        <AdminToggle />
         <IconButton label="Search" kbd="Ctrl K" onClick={() => setPalette(true)}>
           <Search className="size-[17px]" />
         </IconButton>

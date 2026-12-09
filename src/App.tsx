@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
+import { AdminConsole } from "@/components/admin/AdminConsole";
 import { CommandPalette } from "@/components/shell/CommandPalette";
 import { ErrorBoundary } from "@/components/shell/ErrorBoundary";
 import { GlobalModals } from "@/components/shell/GlobalModals";
@@ -27,6 +28,7 @@ import { StorePage } from "@/pages/StorePage";
 import { useApp } from "@/stores/app";
 import { startEngine } from "@/stores/engine";
 import { startAccount } from "@/stores/account";
+import { startAdmin, useAdmin } from "@/stores/admin";
 import { startNative } from "@/stores/native";
 import { startGuildsLive } from "@/stores/guildsLive";
 import { startSocialLive } from "@/stores/socialLive";
@@ -64,6 +66,7 @@ export default function App() {
   const accent = useUi((s) => s.prefs.accent);
   const surface = useUi((s) => s.prefs.surface);
   const motionPref = useUi((s) => s.prefs.motion);
+  const adminOpen = useAdmin((s) => s.isAdmin === true && s.open);
 
   useEffect(() => {
     const el = document.documentElement;
@@ -79,6 +82,7 @@ export default function App() {
     startSocialLive();
     startGuildsLive();
     startAccount();
+    startAdmin();
     startProfile();
     startAchievements();
     startLobbyFace();
@@ -119,12 +123,16 @@ export default function App() {
                 exit={{ opacity: 0, y: -4 }}
                 transition={{ duration: 0.18, ease: [0.2, 0.9, 0.1, 1] }}
                 className="absolute inset-0 overflow-y-auto"
+                // The admin console covers the page; the page stays mounted (scroll, state) but inert.
+                inert={adminOpen}
+                aria-hidden={adminOpen || undefined}
               >
                 <ErrorBoundary resetKey={routeKey(route)} label={route.to}>
                   <Page route={route} />
                 </ErrorBoundary>
               </motion.div>
             </AnimatePresence>
+            <AdminConsole />
             <SessionDock />
           </main>
         </div>

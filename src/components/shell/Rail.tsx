@@ -3,6 +3,7 @@ import { motion } from "motion/react";
 import { Gamepad2, House, Moon, Server, Settings, Shield, ShoppingBag, Sun, Users } from "lucide-react";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { cn } from "@/lib/cn";
+import { useAdmin } from "@/stores/admin";
 import { useSession } from "@/stores/session";
 import { areaOf, go, useNav, type Area } from "@/stores/nav";
 import { useSocial } from "@/stores/social";
@@ -53,7 +54,11 @@ function RailItem({ area, label, Icon, kbd, badge, live }: { area: Area; label: 
           type="button"
           aria-label={label}
           aria-current={active ? "page" : undefined}
-          onClick={() => go({ to: area } as never)}
+          onClick={() => {
+            // Leaving through the rail closes the admin console (also when the area is already current).
+            useAdmin.getState().setOpen(false);
+            go({ to: area } as never);
+          }}
           className={cn(
             "group relative grid size-11 place-items-center rounded-full transition-colors duration-200",
             active ? "text-fg" : "text-fg-4 hover:bg-white/[0.05] hover:text-fg-2",

@@ -56,7 +56,7 @@ Run: `npm run desktop` (Tauri window) · `npm run dev` (browser only, :1420) ·
   mods, theme), Ctrl+1–5 areas, Ctrl+N new build, Ctrl+Enter play, `/` search,
   `?` shortcut sheet.
 - **Offline:** banner plus per-page empty states; local play keeps working.
-- **Left out for now:** admin tools, Chloe assistant, remote PCs/agents, guild
+- **Left out for now:** Chloe assistant, remote PCs/agents, guild
   forums, party lobby.
 
 ## Layout
@@ -175,6 +175,43 @@ src/
 - zustand 5: never return a freshly filtered/mapped array from a selector
   (`useX((s) => s.list.filter(...))`): it re-renders forever (React #185).
   Select the array, filter in render.
+
+## MX03 patch notes
+
+Goals in `patch_nodes/MX03.md` (the user's file; never commit it).
+
+- **Achievement spam fixed.** Earned medals and titles are kept for good in `useAchievements` (`medals` = highest step ever, `titles` = union); `progressOf(def, stats, earned)` never shows less than what was earned, so data loading in after start can't make old medals look new. The first 60 s after start record quietly, unlocks are batched into one toast at most every 90 s, and Settings → Achievements has an "Unlock pop-ups" switch (`toasts`). `unlockedAt` stamps unlocks after the first look (older ones show as "Earlier").
+- **Weekly challenges** (`src/lib/challenges.ts`): six goals that reset Monday 00:00 local, measured from sessions and backups only. Each pays XP once per week (`challengeLog`, "w<weekStart>:<id>"), added to the rank in `useMyRank`.
+- **LAN lobby size** (`useLobby.maxPlayers`, 2–16, persisted): `seatPeers()` seats reachable launchers first (hosts first, then earliest seen); the rest wait in a "Lobby full" row and move up when a seat frees. Purely local: nothing new in the beacon.
+- **Admin console**: see the section below.
+- **Gap-filling widgets** after the design references in `mock/test1-8.png` (inspiration only):
+  - `src/components/home/Mx03Widgets.tsx`: ChallengesWidget/ChallengeStrip, RecentDownloadsWidget (jobs), QuickActions, PlaytimeDonut, RecentUnlocks, BuildSwitchStrip (Play hero).
+  - `src/components/friends/FriendsRail.tsx`: now playing, friend activity, guild chat, people you may know (sends the member user id as the friend-request target).
+  - `src/components/servers/ServersRail.tsx`: featured server with event countdown, top servers, recently played.
+  - `src/components/lobby/LobbyExtras.tsx`: worlds on your network, recently met, network check.
+  - Friends and Servers widen to a 340 px rail at ≥1700 px like Home and Play.
+
+## Admin console
+
+- Staff only. `stores/admin.ts` asks the helper `GET /admin/whoami`; the shield
+  toggle in the title bar (and Ctrl+Shift+A) exists only while `isAdmin === true`
+  from a successful check for the account signed in right now. Checked on
+  sign-in, every 10 min and each time the console opens; a failed check,
+  `admin: false`, sign-out, a status other than signed-in or a different
+  `me.id` clears everything and closes the console. Nothing security-relevant
+  is persisted (only the last section, `cf-gen3-admin-section`).
+- Calls go through `POST /admin/request` (the helper checks its staff catalog,
+  the server enforces admin). `adminMutate` refuses without a live step-up
+  capability (`POST /admin/step-up`, needs a recent OAuth sign-in); a 401/403
+  drops it. Every change goes through a confirm dialog naming the target;
+  granting/revoking admin needs the handle typed.
+- UI: `components/admin/` (AdminConsole covers the page area, the page stays
+  mounted and inert; sections in `sections/`). Parsing of loose response
+  shapes: `lib/adminParse.ts`; routes: `lib/adminApi.ts`; helper calls:
+  `backend/admin.ts`.
+- Browser preview: a non-admin, unless the URL has `?admin=preview` (sample
+  data from `backend/adminMock.ts`, loaded lazily; `&console=users` opens a
+  section).
 
 ## Previewing
 

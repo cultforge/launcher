@@ -4,6 +4,7 @@ import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight, Clock, ExternalLin
 import { Nameplate } from "@/components/achievements/Achievements";
 import { MyHeadFace } from "@/components/head/MyHead";
 import { HeatmapWidget, NextMedalsWidget, RecordsWidget, useStreak } from "@/components/home/MoreWidgets";
+import { ChallengeStrip, QuickActions, RecentDownloadsWidget } from "@/components/home/Mx03Widgets";
 import { LobbyWidget } from "@/components/lobby/LobbyWidget";
 import { GuildBadge, GuildUpdateButton, PlayButton } from "@/components/build/BuildBits";
 import { DiscordWidget } from "@/components/discord/DiscordWidget";
@@ -120,10 +121,11 @@ function Hero() {
               ))}
             </div>
           )}
+          <ChallengeStrip className="mt-4" />
           <div className="flex-1" />
           <div className="mt-7 grid max-w-[560px] grid-cols-4 gap-px overflow-hidden rounded-2xl border border-line bg-line">
             {[
-              { label: "This week", value: `${(weekMin / 60).toFixed(1)} h` },
+              { label: "Last 7 days", value: `${(weekMin / 60).toFixed(1)} h` },
               { label: "Level", value: `${rank.rank.level}`, sub: rank.next ? `${Math.round(rank.progress * 100)}%` : "max" },
               { label: "Achievement pts", value: points.toLocaleString() },
               { label: "Builds", value: `${builds.length}` },
@@ -233,11 +235,13 @@ function Attention() {
     .filter((b) => b.kind === "guild")
     .map((b) => ({ b, u: guildUpdateOf(b, releases) }))
     .filter((x) => x.u.needed);
-  if (!pending.length) return null;
+  if (!pending.length) return <QuickActions wide />;
   return (
     <section id="attention" className="scroll-mt-4">
       <SectionTitle title="Guild builds to update" hint="Your guild changed these builds, or files went missing on this PC. Update before you play so you match the server." />
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(420px,1fr))] gap-3">
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_400px]">
+      <div className="min-w-0 space-y-5">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(380px,1fr))] gap-3">
         {pending.map(({ b, u }) => (
           <SpotlightCard key={b.id} color="hsl(205 90% 60%)" className="flex items-center gap-3 p-3">
             <Cover hues={b.hues} seed={b.id} className="size-12 shrink-0 rounded-xl" mark={false} fade={false} />
@@ -249,6 +253,10 @@ function Attention() {
             <GuildUpdateButton build={b} size="sm" />
           </SpotlightCard>
         ))}
+      </div>
+      <RecentDownloadsWidget />
+      </div>
+      <QuickActions />
       </div>
     </section>
   );

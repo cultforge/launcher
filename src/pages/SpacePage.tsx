@@ -23,6 +23,7 @@ import { go, useNav, type Route, type SpaceTab } from "@/stores/nav";
 import { useProfile } from "@/stores/profile";
 import { useSocial } from "@/stores/social";
 import { useSpaceViewers } from "@/stores/spaceViews";
+import { PlaytimeDonut, RecentUnlocks } from "@/components/home/Mx03Widgets";
 import { useLobby } from "@/stores/lobby";
 import { skinFromFace } from "@/lib/face";
 
@@ -372,8 +373,9 @@ export function SpacePage({ route }: { route: SpaceRoute }) {
           <motion.div key={visiting ? "v" : tab} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
             {visiting || tab === "overview" ? (
               <div className="grid grid-cols-12 gap-5">
-                <div className="col-span-12 lg:col-span-4">
+                <div className="col-span-12 space-y-5 lg:col-span-4">
                   <TierCard rank={rank} onLadder={() => setLadder(true)} />
+                  {!visiting && <PlaytimeDonut />}
                 </div>
                 <div className="col-span-12 lg:col-span-8">
                   <div className="mb-2 flex items-baseline justify-between">
@@ -404,6 +406,7 @@ export function SpacePage({ route }: { route: SpaceRoute }) {
                           Change
                         </Button>
                       </div>
+                      <RecentUnlocks className="mt-5" limit={4} />
                     </div>
                   )}
                 </div>
