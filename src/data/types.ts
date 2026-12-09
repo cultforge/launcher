@@ -1,0 +1,286 @@
+export type Loader = "vanilla" | "fabric" | "forge" | "neoforge" | "quilt";
+export type BuildStatus = "ready" | "syncing" | "drift" | "update" | "installing";
+export type ContentKind = "mod" | "resourcepack" | "shader" | "datapack";
+export type ProjectKind = ContentKind | "modpack";
+
+export interface Build {
+  id: string;
+  name: string;
+  mc: string;
+  loader: Loader;
+  loaderVersion: string;
+  kind: "local" | "guild";
+  guildId?: string;
+  status: BuildStatus;
+  hues: [number, number];
+  sizeMB: number;
+  playtimeMin: number;
+  lastPlayed: number | null;
+  createdAt: number;
+  memoryMB: number;
+  java: number;
+  resolution: string;
+  fullscreen: boolean;
+  jvmArgs: string;
+  afterLaunch: "hide" | "minimize" | "keep";
+  favorite: boolean;
+  tags: string[];
+  notes: string;
+  description?: string;
+  options: Record<string, string>;
+}
+
+export interface ContentItem {
+  id: string;
+  buildId: string;
+  projectId?: string;
+  kind: ContentKind;
+  name: string;
+  author: string;
+  version: string;
+  enabled: boolean;
+  update?: string;
+  sizeKB: number;
+  hue: number;
+}
+
+export interface World {
+  id: string;
+  buildId: string;
+  name: string;
+  mode: "Survival" | "Creative" | "Hardcore" | "Adventure";
+  difficulty: "Peaceful" | "Easy" | "Normal" | "Hard";
+  seed: string;
+  sizeMB: number;
+  lastPlayed: number;
+  version: string;
+  hue: number;
+}
+
+export interface Backup {
+  id: string;
+  buildId: string;
+  createdAt: number;
+  sizeMB: number;
+  scope: "full" | "worlds";
+  label: string;
+}
+
+export interface Session {
+  id: string;
+  buildId: string;
+  startedAt: number;
+  minutes: number;
+  server?: string;
+}
+
+export type JobKind = "install" | "sync" | "java" | "update" | "backup" | "create" | "restore" | "launcher";
+export type JobState = "queued" | "running" | "paused" | "done" | "failed";
+
+export type JobEffect =
+  | { type: "build-ready"; buildId: string }
+  | { type: "content-installed"; buildId: string; projectIds: string[] }
+  | { type: "content-updated"; itemIds: string[] }
+  | { type: "backup-created"; buildId: string; scope: "full" | "worlds" }
+  | { type: "java-installed"; major: number };
+
+export interface Job {
+  id: string;
+  kind: JobKind;
+  title: string;
+  detail: string;
+  progress: number;
+  state: JobState;
+  totalMB: number;
+  /** progress fraction per second */
+  rate: number;
+  startedAt: number;
+  finishedAt?: number;
+  buildId?: string;
+  error?: string;
+  effect?: JobEffect;
+  doneMsg?: string;
+  failAt?: number;
+  failError?: string;
+}
+
+export interface ProjectVersion {
+  id: string;
+  name: string;
+  mc: string[];
+  loaders: Loader[];
+  date: number;
+  channel: "release" | "beta";
+  sizeKB: number;
+}
+
+export interface StoreProject {
+  id: string;
+  title: string;
+  author: string;
+  summary: string;
+  body: string[];
+  kind: ProjectKind;
+  downloads: number;
+  follows: number;
+  loaders: Loader[];
+  mc: string[];
+  categories: string[];
+  updatedAt: number;
+  hue: number;
+  deps: string[];
+  versions: ProjectVersion[];
+  featured?: boolean;
+}
+
+export type Presence = "playing" | "online" | "away" | "offline";
+
+export interface Friend {
+  id: string;
+  name: string;
+  handle: string;
+  presence: Presence;
+  hue: number;
+  activity?: { buildName: string; server?: string; serverId?: string; since: number };
+  lastSeen?: number;
+  guildTag?: string;
+}
+
+export interface FriendRequest {
+  id: string;
+  name: string;
+  handle: string;
+  hue: number;
+  direction: "in" | "out";
+  at: number;
+  mutual?: number;
+}
+
+export interface NoticeCta {
+  label: string;
+  action: "open-guilds" | "open-build" | "join-friend" | "review-updates" | "open-activity";
+  target?: string;
+}
+
+export interface Notice {
+  id: string;
+  kind: "invite" | "update" | "social" | "system";
+  title: string;
+  body: string;
+  at: number;
+  read: boolean;
+  cta?: NoticeCta;
+}
+
+export interface DmMessage {
+  id: string;
+  from: "me" | "them";
+  text: string;
+  at: number;
+}
+
+export interface DmThread {
+  id: string;
+  friendId: string;
+  messages: DmMessage[];
+  unread: number;
+  typing?: boolean;
+}
+
+export interface Guild {
+  id: string;
+  name: string;
+  tag: string;
+  motto: string;
+  level: number;
+  xp: number;
+  xpNext: number;
+  members: number;
+  online: number;
+  hues: [number, number];
+  role: "Leader" | "Officer" | "Member";
+  founded: number;
+  channels: string[];
+}
+
+export interface GuildPost {
+  id: string;
+  guildId: string;
+  kind: "news" | "event";
+  title: string;
+  body: string;
+  author: string;
+  at: number;
+  pinned?: boolean;
+  startsAt?: number;
+  going?: number;
+  rsvp?: boolean;
+  tag?: string;
+}
+
+export interface GuildMember {
+  id: string;
+  guildId: string;
+  name: string;
+  hue: number;
+  role: "Leader" | "Officer" | "Member";
+  presence: Presence;
+  xp: number;
+  joinedAt: number;
+  me?: boolean;
+}
+
+export interface ChatMsg {
+  id: string;
+  guildId: string;
+  channel: string;
+  author: string;
+  hue: number;
+  text: string;
+  at: number;
+  mine?: boolean;
+}
+
+export interface GuildRelease {
+  id: string;
+  guildId: string;
+  buildId?: string;
+  name: string;
+  version: string;
+  mc: string;
+  loader: Loader;
+  sizeMB: number;
+  publishedAt: number;
+  changelog: string[];
+  mods: number;
+  hues: [number, number];
+}
+
+export interface Server {
+  id: string;
+  name: string;
+  address: string;
+  scope: "guild" | "personal" | "public";
+  guildId?: string;
+  region: string;
+  ping: number;
+  players: number;
+  max: number;
+  status: "online" | "offline" | "starting";
+  buildId?: string;
+  releaseId?: string;
+  mc: string;
+  loader: Loader;
+  tags: string[];
+  motd: string;
+  favorite: boolean;
+  history: number[];
+  hue: number;
+}
+
+export interface JavaRuntime {
+  major: number;
+  version: string;
+  path: string;
+  managed: boolean;
+}

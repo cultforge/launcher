@@ -1,3 +1,104 @@
+import { useEffect } from "react";
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
+import { CommandPalette } from "@/components/shell/CommandPalette";
+import { GlobalModals } from "@/components/shell/GlobalModals";
+import { OfflineBanner } from "@/components/shell/OfflineBanner";
+import { Panels } from "@/components/shell/Panels";
+import { Rail } from "@/components/shell/Rail";
+import { SessionDock } from "@/components/shell/SessionDock";
+import { TitleBar } from "@/components/shell/TitleBar";
+import { Toaster } from "@/components/shell/Toaster";
+import { useGlobalHotkeys } from "@/lib/useGlobalHotkeys";
+import { BuildPage } from "@/pages/BuildPage";
+import { FriendsPage } from "@/pages/FriendsPage";
+import { GuildsPage } from "@/pages/GuildsPage";
+import { PlayPage } from "@/pages/PlayPage";
+import { ServersPage } from "@/pages/ServersPage";
+import { SettingsPage } from "@/pages/SettingsPage";
+import { StorePage } from "@/pages/StorePage";
+import { useApp } from "@/stores/app";
+import { startEngine } from "@/stores/engine";
+import { launch, useSession } from "@/stores/session";
+import { routeKey, useNav, type Route } from "@/stores/nav";
+import { useUi } from "@/stores/ui";
+
+function Page({ route }: { route: Route }) {
+  switch (route.to) {
+    case "play":
+      return <PlayPage />;
+    case "build":
+      return <BuildPage route={route} />;
+    case "store":
+      return <StorePage route={route} />;
+    case "guilds":
+      return <GuildsPage route={route} />;
+    case "servers":
+      return <ServersPage />;
+    case "friends":
+      return <FriendsPage route={route} />;
+    case "settings":
+      return <SettingsPage route={route} />;
+  }
+}
+
 export default function App() {
-  return <div className="app-root" />;
+  const route = useNav((s) => s.route);
+  const accent = useUi((s) => s.prefs.accent);
+  const surface = useUi((s) => s.prefs.surface);
+  const motionPref = useUi((s) => s.prefs.motion);
+
+  useEffect(() => {
+    const el = document.documentElement;
+    el.dataset.accent = accent;
+    el.dataset.surface = surface;
+  }, [accent, surface]);
+
+  useEffect(() => startEngine(), []);
+  useGlobalHotkeys();
+
+  // ?open=palette|activity|notifications|messages|new-build|join-guild|shortcuts|session
+  // lets deep links and previews land with an overlay already open.
+  useEffect(() => {
+    const open = new URLSearchParams(window.location.search).get("open");
+    const ui = useUi.getState();
+    if (open === "palette") ui.setPalette(true);
+    else if (open === "activity" || open === "notifications" || open === "messages") ui.openPanel(open);
+    else if (open === "new-build" || open === "join-guild" || open === "shortcuts") ui.openModal(open);
+    else if (open === "session" || open === "session-logs") {
+      launch(useApp.getState().selectedId);
+      if (open === "session-logs") useSession.getState().toggleLogs();
+    }
+  }, []);
+
+  return (
+    <MotionConfig reducedMotion={motionPref === "reduced" ? "always" : "user"}>
+      <div className="flex h-full flex-col">
+        <TitleBar />
+        <OfflineBanner />
+        <div className="flex min-h-0 flex-1">
+          <Rail />
+          <main className="relative min-w-0 flex-1">
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={routeKey(route)}
+                id="page-scroll"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.18, ease: [0.2, 0.9, 0.1, 1] }}
+                className="absolute inset-0 overflow-y-auto"
+              >
+                <Page route={route} />
+              </motion.div>
+            </AnimatePresence>
+            <SessionDock />
+          </main>
+        </div>
+        <Panels />
+        <CommandPalette />
+        <GlobalModals />
+        <Toaster />
+      </div>
+    </MotionConfig>
+  );
 }
