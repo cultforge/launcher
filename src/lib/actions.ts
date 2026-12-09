@@ -15,7 +15,7 @@ export function playServer(server: Server) {
   }
   const build = useApp.getState().builds.find((b) => b.id === server.buildId);
   if (build) {
-    launch(build.id, server.name);
+    launch(build.id, server.name, server.address);
     return;
   }
   const release = useGuilds.getState().releases.find((r) => r.id === server.releaseId);

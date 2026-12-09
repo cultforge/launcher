@@ -22,7 +22,8 @@ import type { Build, GuildRelease, Job, Loader, PlanItem } from "@/data/types";
 import { LOADER_LABEL, plural } from "@/lib/format";
 import { uid } from "@/lib/rng";
 import { useApp } from "./app";
-import { serversForBuild } from "./guildsLive";
+import { useGuilds } from "./guilds";
+import { checkGuildBuilds, serversForBuild } from "./guildsLive";
 import { retryHandlers, useJobs } from "./jobs";
 import { useLocal } from "./local";
 import { useNav } from "./nav";
@@ -35,6 +36,8 @@ const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /* -------------------------------------------------------------- hydration */
 
 let localBuilds: LocalBuild[] = [];
+/** Guild builds synced in this session since the last reload (their old check results are stale). */
+const syncedNow = new Set<string>();
 
 /** Read every build, its content, worlds and backups, and the Java runtimes from disk. */
 export async function hydrate(): Promise<void> {
@@ -77,6 +80,10 @@ export async function hydrate(): Promise<void> {
         { afterLaunch },
       );
       b.status = m.syncStatus === "synced" ? "ready" : m.syncStatus === "syncing" ? "syncing" : "drift";
+      b.releaseVersion = m.version || undefined;
+      // Keep the last file check across reloads; a finished sync clears it.
+      const prevSync = useApp.getState().builds.find((x) => x.id === m.instanceId)?.guildSync;
+      if (prevSync && !syncedNow.has(m.instanceId)) b.guildSync = prevSync;
       b.tags = [...new Set([...b.tags, "Guild"])];
       builds.push(b);
     }
@@ -102,6 +109,7 @@ export async function hydrate(): Promise<void> {
       java: java.length ? java : useApp.getState().java,
       selectedId: builds.some((b) => b.id === prev) ? prev : (recent?.id ?? ""),
     });
+    if (useGuilds.getState().releases.length) void checkGuildBuilds();
   } catch (e) {
     useApp.setState({ loading: false, source: "disk", builds: [], content: [], worlds: [], backups: [], sessions: [] });
     toast({ title: "Couldn't read your builds", body: errMsg(e), tone: "bad", action: { label: "Try again", run: () => void hydrate() } });
@@ -463,7 +471,13 @@ function versionIdFor(b: Build): string | null {
   return match?.id ?? null;
 }
 
-export async function launch(buildId: string) {
+/** Quick Play arrived in 1.20; older versions take --server/--port. */
+function mcAtLeast(mc: string, minor: number): boolean {
+  const m = /^1\.(\d+)/.exec(mc);
+  return m ? Number(m[1]) >= minor : true;
+}
+
+export async function launch(buildId: string, joinServer?: string) {
   const set = useSession.setState;
   const b = useApp.getState().builds.find((x) => x.id === buildId);
   if (!b) return;
@@ -505,6 +519,8 @@ export async function launch(buildId: string) {
       cpuPin: cfg.cpuPin ?? false,
       wrapper: cfg.wrapper || null,
       serverList: serversForBuild(b.id),
+      joinServer: joinServer ?? null,
+      joinLegacy: joinServer ? !mcAtLeast(b.mc, 20) : null,
     });
 
     stopping = false;
@@ -663,10 +679,12 @@ export async function installGuildBuild(a: { instanceId: string; release: GuildR
       if (err) throw new Error(err);
     }
     await call("mark_guild_instance_synced", { plan });
+    syncedNow.add(a.instanceId);
     useJobs.getState().patch(id, { detail: `Installing Minecraft ${r.mc} · ${LOADER_LABEL[r.loader]}`, indeterminate: true });
     await ensureRuntime(r.mc, r.loader);
     useApp.setState((s) => ({ builds: s.builds.filter((b) => !(b.id === a.instanceId && b.status === "installing")) }));
     await hydrate();
+    syncedNow.delete(a.instanceId);
     finish(id, { ok: true });
   } catch (e) {
     nativeWaiters.delete(nativeId);

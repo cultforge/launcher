@@ -1,8 +1,9 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowRight, Boxes, ChevronLeft, Coffee, FileArchive, Hammer, Search, Shield, Sparkles } from "lucide-react";
+import { ArrowRight, Boxes, ChevronLeft, Clock3, Coffee, FileArchive, Hammer, Monitor, Search, Server as ServerIcon, Shield, Sparkles } from "lucide-react";
 import { Cover } from "@/components/ui/Art";
 import { Button } from "@/components/ui/Button";
+import { Combobox, type Suggestion } from "@/components/ui/Combobox";
 import { Chip, Input, Slider, Switch } from "@/components/ui/kit";
 import { Modal, ModalHeader } from "@/components/ui/Overlay";
 import { Kbd } from "@/components/ui/Tooltip";
@@ -267,53 +268,115 @@ function JoinGuildModal() {
 
 /* ---------------------------------------------------------------- add server */
 
+const RECENT_KEY = "cf-gen3-recent-addresses";
+const recentAddresses = (): string[] => {
+  try {
+    return JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
+  } catch {
+    return [];
+  }
+};
+const rememberAddress = (a: string) => localStorage.setItem(RECENT_KEY, JSON.stringify([a, ...recentAddresses().filter((x) => x !== a)].slice(0, 8)));
+
+/** host, host:port, [v6]:port. Returns an error message or null. */
+function addressProblem(raw: string): string | null {
+  const a = raw.trim();
+  if (!a) return null;
+  if (/\s/.test(a)) return "Addresses can't contain spaces.";
+  const m = a.match(/^(\[[0-9a-f:]+]|[^:]+)(?::(\d+))?$/i);
+  if (!m) return "Use host or host:port, e.g. play.example.net:25565";
+  if (m[2] && (Number(m[2]) < 1 || Number(m[2]) > 65535)) return "Ports go from 1 to 65535.";
+  if (!/^[a-z0-9.\-[\]:]+$/i.test(m[1])) return "That host name has characters servers can't use.";
+  return null;
+}
+
 function AddServerModal() {
   const open = useUi((s) => s.modal === "add-server");
   const close = useUi((s) => s.closeModal);
   const add = useServers((s) => s.add);
+  const known = useServers((s) => s.servers);
   const builds = useApp((s) => s.builds);
   const [name, setName] = useState("");
   const [address, setAddress] = useState("");
   const [buildId, setBuildId] = useState<string>("");
+  const [buildQ, setBuildQ] = useState("");
   const onClose = () => {
     close();
     setName("");
     setAddress("");
     setBuildId("");
+    setBuildQ("");
   };
-  const ok = address.trim().length > 3;
+  const problem = addressProblem(address);
+  const ok = address.trim().length > 3 && !problem;
+  const suggestions: Suggestion[] = useMemo(() => {
+    const seen = new Set<string>();
+    const out: Suggestion[] = [];
+    for (const a of recentAddresses()) if (!seen.has(a)) seen.add(a) && out.push({ value: a, group: "Recent", icon: <Clock3 /> });
+    for (const s of known) if (!seen.has(s.address)) seen.add(s.address) && out.push({ value: s.address, label: s.address, hint: s.name, group: "Your servers", icon: <ServerIcon /> });
+    for (const a of ["localhost:25565", "127.0.0.1:25565"]) if (!seen.has(a)) seen.add(a) && out.push({ value: a, hint: "This PC", group: "Local", icon: <Monitor /> });
+    return out;
+  }, [known]);
+  const picked = builds.find((b) => b.id === buildId);
+  const shownBuilds = builds.filter((b) => !buildQ || b.name.toLowerCase().includes(buildQ.toLowerCase()));
+
   return (
-    <Modal open={open} onClose={onClose} label="Add a server" className="max-w-[480px]">
-      <ModalHeader title="Add a server" sub="Saved servers show up in Servers and in each build's server list." onClose={onClose} />
+    <Modal open={open} onClose={onClose} label="Add a server" className="max-w-[500px]">
+      <ModalHeader title="Add a server" sub="Saved servers show up in Servers and in each build's Multiplayer list." onClose={onClose} />
       <form
-        className="space-y-4 px-6 pb-6 pt-3"
+        className="space-y-5 px-6 pb-6 pt-3"
+        autoComplete="off"
         onSubmit={(e) => {
           e.preventDefault();
           if (!ok) return;
+          rememberAddress(address.trim());
           add({ name: name.trim() || address.trim(), address: address.trim(), buildId: buildId || undefined });
           onClose();
           go({ to: "servers" });
         }}
       >
-        <label className="block">
+        <div>
           <span className="mb-1.5 block text-[12px] font-medium text-fg-2">Address</span>
-          <Input autoFocus placeholder="play.example.net" value={address} onChange={(e) => setAddress(e.target.value)} className="font-mono" />
-        </label>
-        <label className="block">
+          <Combobox
+            autoFocus
+            ariaLabel="Server address"
+            placeholder="play.example.net or 192.168.1.20:25565"
+            value={address}
+            onChange={setAddress}
+            suggestions={suggestions}
+            inputClassName="font-mono"
+            className={cn(problem && "border-bad/50 focus-within:border-bad/60")}
+          />
+          <div className={cn("mt-1.5 min-h-[16px] text-[11.5px]", problem ? "text-bad" : "text-fg-4")}>{problem ?? "Port 25565 is used when you leave it out."}</div>
+        </div>
+        <div>
           <span className="mb-1.5 block text-[12px] font-medium text-fg-2">Name</span>
           <Input placeholder="Optional" value={name} onChange={(e) => setName(e.target.value)} />
-        </label>
+        </div>
         <div>
-          <span className="mb-1.5 block text-[12px] font-medium text-fg-2">Play it with</span>
-          <div className="flex flex-wrap gap-1.5">
-            {builds.map((b) => (
+          <div className="mb-1.5 flex items-center justify-between gap-3">
+            <span className="text-[12px] font-medium text-fg-2">Play it with</span>
+            <span className="truncate text-[11.5px] text-fg-3">{picked ? picked.name : "Any build"}</span>
+          </div>
+          {builds.length > 6 && <Input icon={<Search className="size-3.5" />} placeholder="Find a build" value={buildQ} onChange={(e) => setBuildQ(e.target.value)} wrapClassName="mb-2 h-8" />}
+          <div className="grid max-h-[176px] grid-cols-2 gap-1.5 overflow-y-auto pr-1">
+            {shownBuilds.map((b) => (
               <button
                 key={b.id}
                 type="button"
                 onClick={() => setBuildId(b.id === buildId ? "" : b.id)}
-                className={cn("h-8 rounded-lg border px-3 text-[12px]", buildId === b.id ? "border-accent/60 bg-accent/10" : "border-line bg-ink-2/60 text-fg-2")}
+                className={cn(
+                  "flex min-w-0 items-center gap-2 rounded-lg border p-1.5 text-left text-[12px] transition-colors",
+                  buildId === b.id ? "border-accent/60 bg-accent/10 text-fg" : "border-line bg-ink-2/60 text-fg-2 hover:border-line-2",
+                )}
               >
-                {b.name}
+                <Cover hues={b.hues} seed={b.id} className="size-7 shrink-0 rounded-md" mark={false} fade={false} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{b.name}</span>
+                  <span className="block truncate text-[10.5px] text-fg-3">
+                    {LOADER_LABEL[b.loader]} {b.mc}
+                  </span>
+                </span>
               </button>
             ))}
           </div>
@@ -330,7 +393,7 @@ function AddServerModal() {
 
 export const SHORTCUTS: [string, string][] = [
   ["Ctrl K", "Search and run anything"],
-  ["Ctrl 1 … 5", "Play, Store, Guilds, Servers, Friends"],
+  ["Ctrl 1 … 6", "Home, Play, Store, Guilds, Servers, Friends"],
   ["Ctrl ,", "Settings"],
   ["Ctrl ↵", "Play the selected build"],
   ["Ctrl N", "New build"],

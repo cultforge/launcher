@@ -46,7 +46,8 @@ interface SessionState {
   logsOpen: boolean;
   /** RAM/FPS are only simulated; the real game doesn't report them yet. */
   stats: boolean;
-  launch: (buildId: string, server?: string) => boolean;
+  /** `address` (host:port) connects straight to that server once the game is up. */
+  launch: (buildId: string, server?: string, address?: string) => boolean;
   stop: () => void;
   tick: (dt: number) => void;
   toggleLogs: () => void;
@@ -65,7 +66,7 @@ export const useSession = create<SessionState>()((set, get) => ({
   logsOpen: false,
   stats: !native,
 
-  launch: (buildId, server) => {
+  launch: (buildId, server, address) => {
     const s = get();
     const build = useApp.getState().builds.find((b) => b.id === buildId);
     if (!build) return false;
@@ -97,7 +98,7 @@ export const useSession = create<SessionState>()((set, get) => ({
         line("INFO", "main", `Memory ${build.memoryMB / 1024} GB · ${build.jvmArgs || "default JVM arguments"}`),
       ],
     });
-    if (native) void desk.launch(buildId);
+    if (native) void desk.launch(buildId, address);
     return true;
   },
 
@@ -160,4 +161,4 @@ export const useSession = create<SessionState>()((set, get) => ({
   toggleLogs: () => set((s) => ({ logsOpen: !s.logsOpen })),
 }));
 
-export const launch = (buildId: string, server?: string) => useSession.getState().launch(buildId, server);
+export const launch = (buildId: string, server?: string, address?: string) => useSession.getState().launch(buildId, server, address);

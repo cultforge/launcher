@@ -241,6 +241,7 @@ async function loadGuild(card: Row) {
     .filter((c) => sc.str(c, "channel_type") !== "voice")
     .sort((a, b) => Number(a.position ?? 0) - Number(b.position ?? 0));
   const ids = new Map(channels.map((c) => [sc.str(c, "name"), sc.str(c, "id")]));
+  const topics = Object.fromEntries(channels.map((c) => [sc.str(c, "name"), sc.str(c, "topic", "description")]).filter(([, t]) => t));
   channelIds.set(guildId, ids);
   const channelNames = [...ids.keys()].sort((a, b) => (a === "guildhall" ? -1 : b === "guildhall" ? 1 : a === "general" ? -1 : b === "general" ? 1 : 0));
 
@@ -273,6 +274,8 @@ async function loadGuild(card: Row) {
     channels: channelNames,
     icon: guildMedia(sc.str(sc.objOf(info.branding ?? {}, []), "icon_url") || card.icon_url),
     banner: guildMedia(sc.str(sc.objOf(info.branding ?? {}, []), "banner_url") || card.banner_url),
+    discordSource: sc.str(sc.objOf(manifest.discord ?? {}, []), "source") || sc.str(info, "discord_widget_source") || undefined,
+    topics,
   };
   return { guild, members, posts, releases };
 }
@@ -301,6 +304,7 @@ export async function hydrateGuilds() {
       activeId: ok.some((x) => x.guild.id === prev) ? prev : (ok[0]?.guild.id ?? ""),
     });
     for (const x of ok) void loadRankings(x.guild.id);
+    void checkGuildBuilds();
   } catch (e) {
     useGuilds.setState({ loading: false });
     toast({ title: "Couldn't load your guilds", body: errMsg(e), tone: "bad", action: { label: "Try again", run: () => void hydrateGuilds() } });
@@ -579,50 +583,92 @@ export async function createInvite(guildId: string): Promise<string | null> {
 
 /* ------------------------------------------------------------- guild builds */
 
+/** The guild build's file list, ready for the Rust sync/check (null when the guild hasn't published one). */
+async function fetchInstallFiles(r: GuildRelease): Promise<{ files: GuildSyncFile[]; excludes: string[]; m: Row } | null> {
+  let raw: unknown;
+  try {
+    raw = await sc.send("guilds", "get_guild_build_install_manifest", { guild_id: r.guildId, build_id: r.id });
+  } catch {
+    raw = await sc.send("api", "get_build_manifest", { release_id: r.id }).catch(() => null);
+  }
+  const m = raw ? sc.objOf(raw, ["data", "manifest", "install_manifest"]) : {};
+  const files: GuildSyncFile[] = [];
+  for (const f of sc.listOf(m, ["files", "items", "entries"])) {
+    const hashes = sc.objOf(f.hashes ?? {}, []);
+    const sha512 = sc.str(hashes, "sha512") || sc.str(f, "sha512");
+    const urls = (Array.isArray(f.downloads) ? f.downloads : Array.isArray(f.urls) ? f.urls : Array.isArray(f.download_urls) ? f.download_urls : []) as unknown[];
+    const url = [...urls.map((u) => (typeof u === "string" ? u : sc.str((u ?? {}) as Row, "url"))), sc.str(f, "url", "download_url")].find((u) => /^https?:\/\//.test(u ?? ""));
+    const path = sc.str(f, "path", "rel_path", "relative_path");
+    if (!sha512 || !url || !path) continue;
+    files.push({ path, name: path.split("/").pop() ?? path, url, sizeBytes: Number(f.size_bytes ?? f.size) || 0, sha512, environment: sc.str(f, "environment") || "both" });
+  }
+  if (!files.length) return null;
+  const excludes = [...new Set([...(Array.isArray(m.excludes) ? (m.excludes as unknown[]).map(String) : []), "saves/**"])];
+  return { files, excludes, m };
+}
+
 /** Fetch the guild build's file manifest and hand it to the Rust sync. */
 export function installRelease(releaseId: string): string | null {
   const r = useGuilds.getState().releases.find((x) => x.id === releaseId);
   if (!r) return null;
   const instanceId = guildInstanceId(r.guildId, r.id);
   void (async () => {
-    let raw: unknown;
-    try {
-      raw = await sc.send("guilds", "get_guild_build_install_manifest", { guild_id: r.guildId, build_id: r.id });
-    } catch {
-      raw = await sc.send("api", "get_build_manifest", { release_id: r.id }).catch(() => null);
-    }
-    const m = raw ? sc.objOf(raw, ["data", "manifest", "install_manifest"]) : {};
-    const files: GuildSyncFile[] = [];
-    for (const f of sc.listOf(m, ["files", "items", "entries"])) {
-      const hashes = sc.objOf(f.hashes ?? {}, []);
-      const sha512 = sc.str(hashes, "sha512") || sc.str(f, "sha512");
-      const urls = (Array.isArray(f.downloads) ? f.downloads : Array.isArray(f.urls) ? f.urls : Array.isArray(f.download_urls) ? f.download_urls : []) as unknown[];
-      const url = [...urls.map((u) => (typeof u === "string" ? u : sc.str((u ?? {}) as Row, "url"))), sc.str(f, "url", "download_url")].find((u) => /^https?:\/\//.test(u ?? ""));
-      const path = sc.str(f, "path", "rel_path", "relative_path");
-      if (!sha512 || !url || !path) continue;
-      files.push({ path, name: path.split("/").pop() ?? path, url, sizeBytes: Number(f.size_bytes ?? f.size) || 0, sha512, environment: sc.str(f, "environment") || "both" });
-    }
-    if (!files.length) {
+    const got = await fetchInstallFiles(r);
+    if (!got) {
       toast({ title: `${r.name} can't be installed yet`, body: "The guild hasn't published a file list for this build. Ask an officer to refresh it.", tone: "warn" });
       useApp.setState((s) => ({ builds: s.builds.filter((b) => !(b.id === instanceId && b.status === "installing")) }));
       return;
     }
-    const excludes = [...new Set([...(Array.isArray(m.excludes) ? (m.excludes as unknown[]).map(String) : []), "saves/**"])];
     await installGuildBuild({
       instanceId,
       release: r,
-      files,
-      excludes,
-      manifestJson: JSON.stringify(m),
-      generatedAt: sc.str(m, "generated_at") || new Date().toISOString(),
+      files: got.files,
+      excludes: got.excludes,
+      manifestJson: JSON.stringify(got.m),
+      generatedAt: sc.str(got.m, "generated_at") || new Date().toISOString(),
     });
     useGuilds.setState((s) => ({ releases: s.releases.map((x) => (x.id === r.id ? { ...x, buildId: instanceId } : x)) }));
   })();
   return instanceId;
 }
 
+/**
+ * Compare every installed guild build with its guild release: a newer version,
+ * or files missing/changed on this PC, flags the build so Play and Guilds offer
+ * an Update. Read-only: nothing is downloaded here.
+ */
+export async function checkGuildBuilds() {
+  const { releases } = useGuilds.getState();
+  const builds = useApp.getState().builds.filter((b) => b.kind === "guild" && b.location && b.status !== "installing" && b.status !== "syncing");
+  for (const b of builds) {
+    const r = releases.find((x) => guildInstanceId(x.guildId, x.id) === b.id);
+    if (!r) continue;
+    try {
+      const got = await fetchInstallFiles(r);
+      if (!got) continue;
+      const check = await call<{ synced: boolean; missing: string[]; mismatched: string[] }>("check_guild_manifest_sync", {
+        buildLocation: b.location,
+        files: got.files,
+        excludes: got.excludes,
+        syncMode: "full",
+      });
+      const guildSync = { missing: check.missing.length, changed: check.mismatched.length, checkedAt: Date.now() };
+      useApp.setState((s) => ({
+        builds: s.builds.map((x) =>
+          x.id === b.id ? { ...x, guildSync, status: x.status === "ready" && (guildSync.missing || guildSync.changed || (x.releaseVersion && x.releaseVersion !== r.version)) ? "update" : x.status } : x,
+        ),
+      }));
+    } catch {
+      /* a failed check just leaves the build as it was */
+    }
+  }
+}
+
 /** Load guilds and servers whenever a session starts; clear them when it ends. Desktop only. */
 export function startGuildsLive() {
   onSession({ signedIn: () => void hydrateGuilds(), signedOut: clearGuilds });
+  window.setInterval(() => {
+    if (useGuilds.getState().releases.length) void checkGuildBuilds();
+  }, 10 * 60_000);
   sc.onFrame(handleGuildFrame);
 }

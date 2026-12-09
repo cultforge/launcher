@@ -126,3 +126,34 @@ button {
 @media (prefers-reduced-motion: reduce) {
   .animate-breathe { animation: none; }
 }
+
+@keyframes shine {
+  0% { background-position: 150% 0; }
+  100% { background-position: -50% 0; }
+}
+
+@keyframes marquee {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-100%); }
+}
+
+@keyframes float-y {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+
+@keyframes pop-in {
+  0% { transform: scale(0.4) rotate(-8deg); opacity: 0; }
+  60% { transform: scale(1.15) rotate(3deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0); }
+}
+
+.animate-float { animation: float-y 5s ease-in-out infinite; }
+.animate-pop { animation: pop-in 0.5s cubic-bezier(0.2, 0.9, 0.1, 1.2) both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-float, .animate-pop { animation: none; }
+}
+:root[data-motion="reduced"] .animate-float,
+:root[data-motion="reduced"] .animate-pop,
+:root[data-motion="reduced"] .animate-breathe { animation: none; }

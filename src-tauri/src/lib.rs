@@ -10,6 +10,7 @@ use tauri::{Manager, RunEvent, WindowEvent};
 mod content_cache;
 mod downloads;
 mod instances;
+mod instance_files;
 mod launch;
 mod java_runtime;
 mod mojang_install;
@@ -29,6 +30,9 @@ mod servers_dat;
 mod os_toast;
 mod cpu_pin;
 mod paths;
+mod system_info;
+mod settings_backup;
+mod world_host;
 
 static PORT: Lazy<Mutex<u16>> = Lazy::new(|| {
     let listener = TcpListener::bind("127.0.0.1:0").expect("Failed to bind to free port");
@@ -301,6 +305,7 @@ fn quit_app(app: &tauri::AppHandle) {
     let handle = app.clone();
     std::thread::spawn(move || {
         let _ = launch::stop_minecraft();
+        world_host::stop_all_hosts();
         cleanup_helpers();
         // Give taskkill a beat to detach, then exit without blocking the UI.
         std::thread::sleep(std::time::Duration::from_millis(150));
@@ -379,6 +384,10 @@ pub fn run() {
             instances::import_content_url,
             instances::duplicate_build_instance,
             instances::export_build_pack,
+            instance_files::list_instance_config_files,
+            instance_files::read_instance_file,
+            instance_files::write_instance_file,
+            instance_files::reset_instance_file,
             build_meta::read_build_notes,
             build_meta::write_build_notes,
             build_meta::read_build_config,
@@ -419,6 +428,21 @@ pub fn run() {
             mping::write_mping_servers,
             mping::read_mping_servers,
             mping::ensure_mping_broker,
+            world_host::host_prepare,
+            world_host::host_mods,
+            world_host::host_start,
+            world_host::host_send_command,
+            world_host::host_stop,
+            world_host::host_status,
+            world_host::host_logs,
+            world_host::host_free_port,
+            world_host::host_lan_addresses,
+            system_info::system_stats,
+            settings_backup::detect_backup_targets,
+            settings_backup::write_settings_backup,
+            settings_backup::list_settings_backups,
+            settings_backup::read_settings_backup,
+            settings_backup::delete_settings_backup,
         ])
         .setup(move |app| {
             if cfg!(debug_assertions) {
@@ -453,6 +477,7 @@ pub fn run() {
             RunEvent::Exit => {
                 // Best-effort if something else triggered exit.
                 let _ = launch::stop_minecraft();
+                world_host::stop_all_hosts();
                 cleanup_helpers();
             }
             _ => {}

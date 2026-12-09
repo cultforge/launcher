@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { motion } from "motion/react";
-import { Gamepad2, Moon, Server, Settings, Shield, ShoppingBag, Sun, Users } from "lucide-react";
+import { Gamepad2, House, Moon, Server, Settings, Shield, ShoppingBag, Sun, Users } from "lucide-react";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { cn } from "@/lib/cn";
 import { useSession } from "@/stores/session";
@@ -11,15 +11,16 @@ import { useUi } from "@/stores/ui";
 type Icon = (p: { className?: string; strokeWidth?: number }) => ReactNode;
 
 const ITEMS: { area: Area; label: string; Icon: Icon; kbd: string }[] = [
-  { area: "play", label: "Play", Icon: Gamepad2, kbd: "Ctrl 1" },
-  { area: "store", label: "Store", Icon: ShoppingBag, kbd: "Ctrl 2" },
-  { area: "guilds", label: "Guilds", Icon: Shield, kbd: "Ctrl 3" },
-  { area: "servers", label: "Servers", Icon: Server, kbd: "Ctrl 4" },
-  { area: "friends", label: "Friends", Icon: Users, kbd: "Ctrl 5" },
+  { area: "home", label: "Home", Icon: House, kbd: "Ctrl 1" },
+  { area: "play", label: "Play", Icon: Gamepad2, kbd: "Ctrl 2" },
+  { area: "store", label: "Store", Icon: ShoppingBag, kbd: "Ctrl 3" },
+  { area: "guilds", label: "Guilds", Icon: Shield, kbd: "Ctrl 4" },
+  { area: "servers", label: "Servers", Icon: Server, kbd: "Ctrl 5" },
+  { area: "friends", label: "Friends", Icon: Users, kbd: "Ctrl 6" },
   { area: "settings", label: "Settings", Icon: Settings, kbd: "Ctrl ," },
 ];
 
-/** The five areas (no Settings), for the command palette. */
+/** The areas (no Settings), for the command palette. */
 export const NAV = ITEMS.filter((n): n is (typeof ITEMS)[number] & { area: Exclude<Area, "settings"> } => n.area !== "settings").map(({ area, label, Icon, kbd }) => ({
   area,
   label,

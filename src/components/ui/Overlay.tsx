@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { X } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { originFor, Portal, useFloating } from "./Float";
 import { Kbd } from "./Tooltip";
 
 function useEscape(open: boolean, onClose: () => void) {
@@ -129,6 +130,11 @@ export type MenuItem =
   | { label: string; icon?: ReactNode; kbd?: string; danger?: boolean; disabled?: boolean; hint?: string; onSelect: () => void }
   | "sep";
 
+/**
+ * Dropdown menu. The list renders in a portal at fixed coordinates, so it is
+ * never clipped by the card or cover it sits in, and flips upward near the
+ * bottom of the window. Arrow keys move, Enter picks, Esc closes.
+ */
 export function Menu({
   trigger,
   items,
@@ -143,68 +149,102 @@ export function Menu({
   width?: number;
 }) {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+  const [focus, setFocus] = useState(-1);
+  const anchor = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const { style, side } = useFloating(open, anchor, list, { side: "bottom", align });
+  const actionable = items.map((it, i) => (it !== "sep" && !it.disabled ? i : -1)).filter((i) => i >= 0);
+
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Node;
+      if (!anchor.current?.contains(t) && !list.current?.contains(t)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpen(false);
+      } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        setFocus((f) => {
+          const at = actionable.indexOf(f);
+          const next = e.key === "ArrowDown" ? actionable[(at + 1) % actionable.length] : actionable[(at - 1 + actionable.length) % actionable.length];
+          return next ?? -1;
+        });
+      } else if (e.key === "Enter" && focus >= 0) {
+        e.preventDefault();
+        const it = items[focus];
+        if (it !== "sep") {
+          setOpen(false);
+          it.onSelect();
+        }
+      }
     };
     document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, true);
     return () => {
       document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, true);
     };
-  }, [open]);
+  }, [open, focus, items, actionable]);
 
   return (
-    <div ref={ref} className={cn("relative inline-flex", className)}>
-      {trigger({ open, toggle: () => setOpen((o) => !o) })}
-      <AnimatePresence>
-        {open && (
-          <motion.div
-            initial={{ opacity: 0, y: -4, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -4, scale: 0.98 }}
-            transition={{ duration: 0.12 }}
-            className={cn(
-              "absolute top-full z-50 mt-1.5 rounded-xl border border-line-2 bg-ink-2 p-1 shadow-[0_20px_60px_-10px_rgb(0_0_0/0.95)]",
-              align === "end" ? "right-0 origin-top-right" : "left-0 origin-top-left",
-            )}
-            style={{ width }}
-          >
-            {items.map((it, i) =>
-              it === "sep" ? (
-                <div key={`sep-${i}`} className="my-1 h-px bg-line" />
-              ) : (
-                <button
-                  key={it.label}
-                  type="button"
-                  disabled={it.disabled}
-                  onClick={() => {
-                    setOpen(false);
-                    it.onSelect();
-                  }}
-                  className={cn(
-                    "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-colors disabled:opacity-40",
-                    it.danger ? "text-bad hover:bg-bad/10" : "text-fg-2 hover:bg-white/[0.06] hover:text-fg",
-                  )}
-                >
-                  <span className="grid size-4 shrink-0 place-items-center opacity-90 [&>svg]:size-[15px]">{it.icon}</span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate">{it.label}</span>
-                    {it.hint && <span className="block truncate text-[11px] text-fg-3">{it.hint}</span>}
-                  </span>
-                  {it.kbd && <Kbd>{it.kbd}</Kbd>}
-                </button>
-              ),
-            )}
-          </motion.div>
-        )}
-      </AnimatePresence>
+    <div ref={anchor} className={cn("relative inline-flex", className)} data-open={open}>
+      {trigger({
+        open,
+        toggle: () =>
+          setOpen((o) => {
+            setFocus(-1);
+            return !o;
+          }),
+      })}
+      <Portal>
+        <AnimatePresence>
+          {open && (
+            <motion.div
+              ref={list}
+              role="menu"
+              initial={{ opacity: 0, y: side === "top" ? 4 : -4, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: side === "top" ? 4 : -4, scale: 0.97 }}
+              transition={{ duration: 0.12 }}
+              className="z-[200] rounded-xl border border-line-2 bg-ink-2/95 p-1 shadow-[0_20px_60px_-10px_rgb(0_0_0/0.95)] backdrop-blur-xl"
+              style={{ ...style, width, transformOrigin: originFor(side, align) }}
+            >
+              {items.map((it, i) =>
+                it === "sep" ? (
+                  <div key={`sep-${i}`} className="my-1 h-px bg-line" />
+                ) : (
+                  <button
+                    key={it.label}
+                    type="button"
+                    role="menuitem"
+                    disabled={it.disabled}
+                    onMouseEnter={() => setFocus(i)}
+                    onClick={() => {
+                      setOpen(false);
+                      it.onSelect();
+                    }}
+                    className={cn(
+                      "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-colors disabled:opacity-40",
+                      it.danger ? "text-bad hover:bg-bad/10" : "text-fg-2 hover:bg-white/[0.06] hover:text-fg",
+                      focus === i && (it.danger ? "bg-bad/10" : "bg-white/[0.06] text-fg"),
+                    )}
+                  >
+                    <span className="grid size-4 shrink-0 place-items-center opacity-90 [&>svg]:size-[15px]">{it.icon}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{it.label}</span>
+                      {it.hint && <span className="block truncate text-[11px] text-fg-3">{it.hint}</span>}
+                    </span>
+                    {it.kbd && <Kbd>{it.kbd}</Kbd>}
+                  </button>
+                ),
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </Portal>
     </div>
   );
 }

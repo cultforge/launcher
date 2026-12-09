@@ -97,12 +97,51 @@ src/
     shell/                  TitleBar, Rail, SessionDock, Panels, CommandPalette,
                             GlobalModals, Toaster, OfflineBanner
     build/ servers/         shared domain pieces (PlayButton, ServerRow)
-  pages/                    Play, Build, Store, Guilds, Servers, Friends, Settings
+    build/GameSettings      game settings centre (launcher, JVM args, options.txt,
+      build/settings/       shaders, mod configs; reset to default; export/import)
+    build/HostWorld         host a world (LAN in-game or headless server) + console
+    guilds/                 ChatRoom, RichText (markdown, mentions, inline media),
+                            Pickers (emoji, Tenor GIF)
+    discord/                DiscordWidget (public widget.json: online, playing, voice)
+    home/                   Home widgets (week, friends, events, updates, system)
+    settings/CloudBackup    settings backups to OneDrive/iCloud/Dropbox/Drive/local
+    shell/Splash, StatusTray  boot splash; always-on bottom-right status tray
+    ui/Float, Combobox      portal positioning (menus, tooltips, suggestions)
+    ui/fx, Rank             motion widgets (CountUp, Spotlight, Tilt, Aurora,
+                            Embers…); rank emblem/badge/ladder
+  pages/                    Home, Play, Build, Store, Guilds, Servers, Friends,
+                            Settings, Space (immersive profile room)
 ```
+
+## MX01 patch notes
+
+- Floating UI (Menu, Tooltip, Combobox, pickers) renders in a portal via
+  `useFloating`: never put a popover inside an `overflow-hidden` card again.
+- Chat scrolls its own list (`scrollTop`), never `scrollIntoView`, which
+  scrolled the whole window off-screen ("black screen"). Pages sit in an
+  ErrorBoundary keyed by route.
+- Guild build updates: `lib/guildBuild.ts` compares the installed release
+  (`Build.releaseVersion`) with the guild's latest and folds in the background
+  file check (`check_guild_manifest_sync` → `Build.guildSync`, every 10 min).
+  Anything `needed` swaps Play for Update everywhere (PlayButton).
+- Ranks: `lib/ranks.ts`, 30 levels in 6 tiers (Initiate → Mythforged), XP from
+  playtime, sessions, builds and the profile score.
+- Settings backups: `lib/settingsBundle.ts` collects registered parts (prefs,
+  space, local lists, every build's game settings); Rust `settings_backup.rs`
+  writes them to a detected cloud-synced folder. The Tenor key is never backed up.
+- Hosting: Rust `world_host.rs` runs a dedicated server on the build's world;
+  `stop_all_hosts()` runs on exit. Launch can auto-join (`joinServer`, Quick
+  Play on 1.20+, `--server/--port` before).
+- Cross-platform: `tauri.{macos,linux,windows}.conf.json` (macOS keeps native
+  traffic lights, Apple silicon, min 11.0; Linux deb + AppImage), `lib/platform.ts`
+  for labels, `.github/workflows/desktop.yml` builds all three. The Python
+  helper still has to be built per platform.
+- Discord: set a server in Settings → Account (Home + tray) or `discord.source`
+  in a guild manifest. The server must enable its widget.
 
 ## Previewing
 
-- Deep link a page: `http://localhost:1420/#/build/b-sky/content`,
+- Deep link a page: `http://localhost:1420/#/home`, `#/space`, `#/guilds/chat/general`, `#/build/b-sky/content`,
   `#/store`, `#/store/p/<modrinth-slug>`, `#/guilds`, `#/friends/requests`,
   `#/settings/java`.
 - Open an overlay on load: `?open=palette|activity|notifications|messages|

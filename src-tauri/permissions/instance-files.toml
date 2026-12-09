@@ -1,0 +1,29 @@
+[[permission]]
+identifier = "allow-list-instance-config-files"
+description = "List settings files (options, shader options, mod configs) in a build instance"
+commands.allow = ["list_instance_config_files"]
+
+[[permission]]
+identifier = "allow-read-instance-file"
+description = "Read a settings file in a build instance and snapshot its defaults"
+commands.allow = ["read_instance_file"]
+
+[[permission]]
+identifier = "allow-write-instance-file"
+description = "Write a settings file in a build instance"
+commands.allow = ["write_instance_file"]
+
+[[permission]]
+identifier = "allow-reset-instance-file"
+description = "Restore a settings file in a build instance from its defaults snapshot"
+commands.allow = ["reset_instance_file"]
+
+[[set]]
+identifier = "instance-files"
+description = "Game settings centre: read, write and reset settings files inside build instances"
+permissions = [
+  "allow-list-instance-config-files",
+  "allow-read-instance-file",
+  "allow-write-instance-file",
+  "allow-reset-instance-file",
+]

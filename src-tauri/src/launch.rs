@@ -82,6 +82,10 @@ pub struct LaunchMinecraftArgs {
     pub wrapper: Option<String>,
     /// Guild / personal servers to upsert into instance `servers.dat`.
     pub server_list: Option<Vec<LaunchServerEntry>>,
+    /// Connect to this server on start ("host:port").
+    pub join_server: Option<String>,
+    /// Minecraft before 1.20 has no Quick Play: use --server/--port instead.
+    pub join_legacy: Option<bool>,
 }
 
 fn now_ms() -> u64 {
@@ -1310,6 +1314,18 @@ pub fn launch_minecraft(app: AppHandle, args: LaunchMinecraftArgs) -> Result<Lau
     if args.fullscreen.unwrap_or(false) {
         if !game_args.iter().any(|a| a == "--fullscreen") {
             game_args.push("--fullscreen".into());
+        }
+    }
+
+    if let Some(target) = args.join_server.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        if args.join_legacy.unwrap_or(false) {
+            let (host, port) = match target.rsplit_once(':') {
+                Some((h, p)) if p.parse::<u16>().is_ok() => (h.to_string(), p.to_string()),
+                _ => (target.to_string(), "25565".to_string()),
+            };
+            game_args.extend(["--server".into(), host, "--port".into(), port]);
+        } else {
+            game_args.extend(["--quickPlayMultiplayer".into(), target.to_string()]);
         }
     }
 

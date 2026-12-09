@@ -17,9 +17,10 @@ export function Toaster() {
   const dismiss = useUi((s) => s.dismiss);
   // Sit above the session dock while a game is launching or running, so Hold to stop stays reachable.
   const docked = useSession((s) => s.phase !== "idle");
+  const tray = useUi((s) => s.prefs.tray);
   return (
     <div
-      className={cn("pointer-events-none fixed right-5 z-[90] flex w-[360px] flex-col items-end gap-2 transition-[bottom] duration-300", docked ? "bottom-[104px]" : "bottom-5")}
+      className={cn("pointer-events-none fixed right-5 z-[90] flex w-[360px] flex-col items-end gap-2 transition-[bottom] duration-300", docked ? "bottom-[104px]" : tray ? "bottom-14" : "bottom-5")}
       aria-live="polite"
     >
       <AnimatePresence initial={false}>

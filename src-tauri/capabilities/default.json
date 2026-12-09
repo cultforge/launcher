@@ -28,6 +28,9 @@
     "minecraft-options",
     "minecraft-launch",
     "local-secrets",
-    "mping"
+    "mping",
+    "system-and-backup",
+    "instance-files",
+    "world-host"
   ]
 }

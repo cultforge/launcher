@@ -1,0 +1,19 @@
+[[permission]]
+identifier = "allow-system-stats"
+description = "Read memory, CPU and free disk space for the System widget"
+commands.allow = ["system_stats"]
+
+[[permission]]
+identifier = "allow-detect-backup-targets"
+description = "Find cloud-synced folders (OneDrive, iCloud Drive, Dropbox, Google Drive) for settings backups"
+commands.allow = ["detect_backup_targets"]
+
+[[permission]]
+identifier = "allow-settings-backups"
+description = "Write, list, read and delete settings backup bundles"
+commands.allow = ["write_settings_backup", "list_settings_backups", "read_settings_backup", "delete_settings_backup"]
+
+[[set]]
+identifier = "system-and-backup"
+description = "System stats and settings backups"
+permissions = ["allow-system-stats", "allow-detect-backup-targets", "allow-settings-backups"]
