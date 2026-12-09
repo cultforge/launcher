@@ -102,8 +102,8 @@ export function TitleBar() {
   const parts = crumbs(route, buildName);
 
   return (
-    <header data-tauri-drag-region className="relative z-30 flex h-12 shrink-0 items-center border-b border-line bg-void pl-3">
-      <div data-tauri-drag-region className="flex w-[64px] items-center justify-center">
+    <header data-tauri-drag-region className="relative z-30 flex h-12 shrink-0 items-center border-b border-line bg-void">
+      <div data-tauri-drag-region className="mr-3 flex w-16 shrink-0 items-center justify-center">
         <Logo className="size-[22px]" />
       </div>
       <div className="flex items-center gap-1.5">
