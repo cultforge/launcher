@@ -1,46 +1,100 @@
 import type { ReactNode } from "react";
 import { motion } from "motion/react";
-import { Gamepad2, Server, Settings, Shield, ShoppingBag, Users } from "lucide-react";
+import { Gamepad2, Moon, Server, Settings, Shield, ShoppingBag, Sun, Users } from "lucide-react";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { cn } from "@/lib/cn";
 import { useSession } from "@/stores/session";
 import { areaOf, go, useNav, type Area } from "@/stores/nav";
 import { useSocial } from "@/stores/social";
+import { useUi } from "@/stores/ui";
 
-export const NAV: { area: Exclude<Area, "settings">; label: string; icon: ReactNode; kbd: string }[] = [
-  { area: "play", label: "Play", icon: <Gamepad2 className="size-[19px]" />, kbd: "Ctrl 1" },
-  { area: "store", label: "Store", icon: <ShoppingBag className="size-[19px]" />, kbd: "Ctrl 2" },
-  { area: "guilds", label: "Guilds", icon: <Shield className="size-[19px]" />, kbd: "Ctrl 3" },
-  { area: "servers", label: "Servers", icon: <Server className="size-[19px]" />, kbd: "Ctrl 4" },
-  { area: "friends", label: "Friends", icon: <Users className="size-[19px]" />, kbd: "Ctrl 5" },
+type Icon = (p: { className?: string; strokeWidth?: number }) => ReactNode;
+
+const ITEMS: { area: Area; label: string; Icon: Icon; kbd: string }[] = [
+  { area: "play", label: "Play", Icon: Gamepad2, kbd: "Ctrl 1" },
+  { area: "store", label: "Store", Icon: ShoppingBag, kbd: "Ctrl 2" },
+  { area: "guilds", label: "Guilds", Icon: Shield, kbd: "Ctrl 3" },
+  { area: "servers", label: "Servers", Icon: Server, kbd: "Ctrl 4" },
+  { area: "friends", label: "Friends", Icon: Users, kbd: "Ctrl 5" },
+  { area: "settings", label: "Settings", Icon: Settings, kbd: "Ctrl ," },
 ];
 
-function RailItem({ area, label, icon, kbd, badge, live }: { area: Area; label: string; icon: ReactNode; kbd: string; badge?: number; live?: boolean }) {
+/** The five areas (no Settings), for the command palette. */
+export const NAV = ITEMS.filter((n): n is (typeof ITEMS)[number] & { area: Exclude<Area, "settings"> } => n.area !== "settings").map(({ area, label, Icon, kbd }) => ({
+  area,
+  label,
+  kbd,
+  icon: <Icon className="size-[19px]" />,
+}));
+
+const SPRING = { type: "spring", bounce: 0.22, duration: 0.5 } as const;
+
+/** The accent tab that grows out of the window edge next to the active item. */
+function Bump() {
+  return (
+    <motion.span layoutId="rail-bump" transition={SPRING} className="pointer-events-none absolute left-0 top-1/2 h-[88px] w-[60px] -translate-y-1/2" aria-hidden>
+      {/* soft light spilling from the tab onto the rail */}
+      <span className="absolute inset-0" style={{ background: "radial-gradient(55% 42% at 0% 50%, color-mix(in oklab, var(--a) 26%, transparent), transparent 75%)" }} />
+      <svg viewBox="0 0 14 88" className="absolute left-0 top-0 h-full w-[14px] drop-shadow-[0_0_10px_var(--a)]">
+        <path d="M0 0C0 24 13 28 13 44C13 60 0 64 0 88Z" fill="var(--a)" />
+      </svg>
+    </motion.span>
+  );
+}
+
+function RailItem({ area, label, Icon, kbd, badge, live }: { area: Area; label: string; Icon: Icon; kbd: string; badge?: number; live?: boolean }) {
   const active = useNav((s) => areaOf(s.route) === area);
   return (
-    <Tooltip label={label} kbd={kbd} side="right">
+    <div className="relative flex h-12 w-full items-center justify-center">
+      {active && <Bump />}
+      <Tooltip label={label} kbd={kbd} side="right">
+        <button
+          type="button"
+          aria-label={label}
+          aria-current={active ? "page" : undefined}
+          onClick={() => go({ to: area } as never)}
+          className={cn(
+            "group relative grid size-11 place-items-center rounded-full transition-colors duration-200",
+            active ? "text-fg" : "text-fg-4 hover:bg-white/[0.05] hover:text-fg-2",
+          )}
+        >
+          <motion.span animate={{ scale: active ? 1.08 : 1 }} transition={SPRING} className={cn(active && "drop-shadow-[0_0_8px_rgb(255_255_255/0.35)]")}>
+            <Icon className="size-[20px]" strokeWidth={active ? 2.25 : 1.6} />
+          </motion.span>
+          {badge ? (
+            <span className="absolute right-0.5 top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[9.5px] font-bold text-accent-ink ring-2 ring-void tabular">{badge}</span>
+          ) : null}
+          {live && <span className="absolute right-1.5 top-1.5 size-2 rounded-full bg-ok ring-2 ring-void animate-breathe" />}
+        </button>
+      </Tooltip>
+    </div>
+  );
+}
+
+/** Vertical OLED/Dim switch: the knob carries the current surface's icon. */
+function SurfaceSwitch() {
+  const surface = useUi((s) => s.prefs.surface);
+  const setPref = useUi((s) => s.setPref);
+  const oled = surface === "oled";
+  return (
+    <Tooltip label={oled ? "OLED black · switch to Dim" : "Dim · switch to OLED black"} side="right">
       <button
         type="button"
-        aria-label={label}
-        aria-current={active ? "page" : undefined}
-        onClick={() => go({ to: area } as never)}
-        className={cn(
-          "relative flex h-[52px] w-[52px] flex-col items-center justify-center gap-1 rounded-2xl transition-colors",
-          active ? "text-fg" : "text-fg-3 hover:bg-white/[0.04] hover:text-fg-2",
-        )}
+        role="switch"
+        aria-checked={oled}
+        aria-label="OLED black"
+        onClick={() => setPref("surface", oled ? "dim" : "oled")}
+        className="relative flex h-[68px] w-9 flex-col items-center justify-between rounded-full border border-line bg-ink-1 p-1 transition-colors hover:border-line-2"
       >
-        {active && (
-          <>
-            <motion.span layoutId="rail-bg" className="absolute inset-0 rounded-2xl border border-line-2 bg-ink-3" transition={{ type: "spring", bounce: 0.18, duration: 0.45 }} />
-            <motion.span layoutId="rail-bar" className="absolute -left-[13px] top-1/2 h-6 w-[3px] -translate-y-1/2 rounded-r-full bg-accent" transition={{ type: "spring", bounce: 0.18, duration: 0.45 }} />
-          </>
-        )}
-        <span className="relative">{icon}</span>
-        <span className="relative text-[9.5px] font-semibold tracking-wide">{label}</span>
-        {badge ? (
-          <span className="absolute right-1.5 top-1.5 grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[9.5px] font-bold text-accent-ink ring-2 ring-void tabular">{badge}</span>
-        ) : null}
-        {live && <span className="absolute right-2 top-2 size-2 rounded-full bg-ok ring-2 ring-void animate-breathe" />}
+        <span className="grid size-7 place-items-center text-fg-4">{oled && <Sun className="size-[15px]" />}</span>
+        <span className="grid size-7 place-items-center text-fg-4">{!oled && <Moon className="size-[14px]" />}</span>
+        <motion.span
+          layout
+          transition={SPRING}
+          className={cn("absolute left-1 grid size-7 place-items-center rounded-full bg-fg text-void shadow-[0_4px_14px_rgb(0_0_0/0.6)]", oled ? "bottom-1" : "top-1")}
+        >
+          {oled ? <Moon className="size-[14px] fill-current" /> : <Sun className="size-[15px]" />}
+        </motion.span>
       </button>
     </Tooltip>
   );
@@ -50,12 +104,13 @@ export function Rail() {
   const requests = useSocial((s) => s.requests.filter((r) => r.direction === "in").length);
   const playing = useSession((s) => s.phase === "running" || s.phase === "launching");
   return (
-    <nav aria-label="Primary" className="flex w-[76px] shrink-0 flex-col items-center gap-1.5 border-r border-line bg-void py-3">
-      {NAV.map((n) => (
-        <RailItem key={n.area} {...n} badge={n.area === "friends" ? requests : undefined} live={n.area === "play" && playing} />
-      ))}
-      <div className="flex-1" />
-      <RailItem area="settings" label="Settings" icon={<Settings className="size-[19px]" />} kbd="Ctrl ," />
+    <nav aria-label="Primary" className="relative flex w-16 shrink-0 flex-col items-center border-r border-line bg-void pb-4">
+      <div className="flex w-full flex-1 flex-col items-center justify-center gap-2">
+        {ITEMS.map((n) => (
+          <RailItem key={n.area} {...n} badge={n.area === "friends" ? requests : undefined} live={n.area === "play" && playing} />
+        ))}
+      </div>
+      <SurfaceSwitch />
     </nav>
   );
 }
