@@ -20,7 +20,7 @@ import {
 import { PlayButton } from "@/components/build/BuildBits";
 import { ServerRow } from "@/components/servers/ServerRow";
 import { Cover } from "@/components/ui/Art";
-import { Button } from "@/components/ui/Button";
+import { Button, Spinner } from "@/components/ui/Button";
 import { Ring } from "@/components/ui/Charts";
 import { Avatar, AvatarStack, Card, Chip, Empty, Input, Progress, SectionTitle, Segmented, Tabs } from "@/components/ui/kit";
 import { Kbd } from "@/components/ui/Tooltip";
@@ -36,6 +36,7 @@ import { go, useNav, type GuildTab, type Route } from "@/stores/nav";
 import { useServers } from "@/stores/servers";
 import { useUi } from "@/stores/ui";
 import { AccountGate } from "@/components/shell/SignIn";
+import { native } from "@/backend/tauri";
 
 type GuildRoute = Extract<Route, { to: "guilds" }>;
 
@@ -60,7 +61,9 @@ function GuildSwitcher() {
               className={cn("relative flex w-full items-center gap-3 rounded-xl p-2 text-left transition-colors", on ? "text-fg" : "text-fg-2 hover:bg-white/[0.03]")}
             >
               {on && <motion.span layoutId="guild-active" className="absolute inset-0 rounded-xl border border-line-2 bg-ink-2" transition={{ type: "spring", bounce: 0.15, duration: 0.4 }} />}
-              <Cover hues={g.hues} seed={g.id} className="relative size-10 shrink-0 rounded-xl" markClassName="h-[95%] right-[-5%]" fade={false} />
+              <Cover hues={g.hues} seed={g.id} className="relative size-10 shrink-0 rounded-xl" markClassName="h-[95%] right-[-5%]" fade={false} mark={!g.icon}>
+                {g.icon && <img src={g.icon} alt="" draggable={false} onError={(e) => e.currentTarget.remove()} className="absolute inset-0 size-full object-cover" />}
+              </Cover>
               <span className="relative min-w-0">
                 <span className="block truncate text-[13px] font-semibold">{g.name}</span>
                 <span className="flex items-center gap-1.5 text-[11.5px] text-fg-3">
@@ -92,30 +95,50 @@ function GuildHeader({ guild }: { guild: Guild }) {
   const members = useGuilds((s) => s.members);
   const online = members.filter((m) => m.guildId === guild.id && m.presence !== "offline");
   return (
-    <Cover hues={guild.hues} seed={guild.id} className="h-[210px] border-b border-line" markClassName="h-[82%] right-[33%] opacity-90">
-      <div className="flex h-full items-end gap-5 px-8 pb-6">
+    <Cover hues={guild.hues} seed={guild.id} className="h-[210px] border-b border-line" markClassName="h-[82%] right-[33%] opacity-90" mark={!guild.banner}>
+      {guild.banner && (
+        <>
+          <img src={guild.banner} alt="" draggable={false} onError={(e) => e.currentTarget.remove()} className="absolute inset-0 size-full object-cover opacity-55" />
+          <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-transparent" />
+        </>
+      )}
+      <div className="relative flex h-full items-end gap-5 px-8 pb-6">
         <Ring value={guild.xp / guild.xpNext} size={84} stroke={5}>
-          <span className="grid size-[66px] place-items-center rounded-full bg-black/60 text-[20px] font-bold tracking-tight backdrop-blur">{guild.tag}</span>
+          <span className="relative grid size-[66px] place-items-center overflow-hidden rounded-full bg-black/60 text-[20px] font-bold tracking-tight backdrop-blur">
+            {guild.tag}
+            {guild.icon && <img src={guild.icon} alt="" draggable={false} onError={(e) => e.currentTarget.remove()} className="absolute inset-0 size-full object-cover" />}
+          </span>
         </Ring>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <Chip tone="accent">Level {guild.level}</Chip>
+            {guild.xpNext > 0 && <Chip tone="accent">Level {guild.level}</Chip>}
             <Chip icon={guild.role === "Member" ? undefined : <Crown className="size-3" />}>{guild.role}</Chip>
           </div>
           <h1 className="mt-2 text-[34px] font-semibold leading-none tracking-[-0.03em]">{guild.name}</h1>
           <div className="mt-2 flex items-center gap-3 text-[13px] text-fg-2">
-            <span className="italic text-fg-3">“{guild.motto}”</span>
-            <span className="text-fg-4">·</span>
+            {guild.motto && (
+              <>
+                <span className="italic text-fg-3">“{guild.motto}”</span>
+                <span className="text-fg-4">·</span>
+              </>
+            )}
             <span>{guild.members} members</span>
-            <span className="text-fg-4">·</span>
-            <span>
-              {compact(guild.xp)} / {compact(guild.xpNext)} XP
-            </span>
+            {guild.xpNext > 0 && (
+              <>
+                <span className="text-fg-4">·</span>
+                <span>
+                  {compact(guild.xp)} / {compact(guild.xpNext)} XP
+                </span>
+              </>
+            )}
           </div>
         </div>
         <div className="flex items-center gap-3">
           <AvatarStack people={online} size={28} max={5} />
-          <Button variant="outline" className="border-line-2 bg-black/40 backdrop-blur" icon={<UserPlus className="size-4" />} onClick={() => copy(`invite.cultforge.com/${guild.tag}-7Q2K`, "Invite link copied")}>
+          <Button variant="outline" className="border-line-2 bg-black/40 backdrop-blur" icon={<UserPlus className="size-4" />} onClick={async () => {
+              const link = await useGuilds.getState().invite(guild.id);
+              if (link) copy(link, "Invite link copied");
+            }}>
             Invite
           </Button>
         </div>
@@ -277,6 +300,10 @@ function ChatTab({ guild }: { guild: Guild }) {
   const msgs = chat.filter((m) => m.guildId === guild.id && m.channel === channel);
   useEffect(() => endRef.current?.scrollIntoView({ block: "end" }), [msgs.length, channel]);
   useEffect(() => setChannel(guild.channels[0]), [guild.id, guild.channels]);
+  const openChannel = useGuilds((s) => s.openChannel);
+  useEffect(() => {
+    if (channel) openChannel(guild.id, channel);
+  }, [guild.id, channel, openChannel]);
   const online = members.filter((m) => m.guildId === guild.id && m.presence !== "offline");
 
   return (
@@ -484,7 +511,7 @@ function RankingsTab({ guild }: { guild: Guild }) {
   const [season, setSeason] = useState<"season" | "all">("season");
   const ranked = members
     .filter((m) => m.guildId === guild.id)
-    .map((m) => ({ ...m, score: season === "season" ? Math.round(m.xp * 0.42) : m.xp }))
+    .map((m) => ({ ...m, score: season === "season" && !native ? Math.round(m.xp * 0.42) : m.xp }))
     .sort((a, b) => b.score - a.score);
   const podium = [ranked[1], ranked[0], ranked[2]].filter(Boolean);
   return (
@@ -648,6 +675,7 @@ function Guilds({ route }: { route: GuildRoute }) {
   const tab: GuildTab = route.tab ?? "home";
   const setTab = (t: GuildTab) => replace({ to: "guilds", tab: t });
   const staff = guild && guild.role !== "Member";
+  const loading = useGuilds((s) => s.loading);
 
   if (connection === "offline") {
     return <Empty className="h-full" icon={<Shield className="size-5" />} title="Guilds are offline" body="Guild builds you've installed still launch. Chat and events come back when you reconnect." />;
@@ -697,6 +725,8 @@ function Guilds({ route }: { route: GuildRoute }) {
               </AnimatePresence>
             </div>
           </>
+        ) : loading ? (
+          <Empty className="h-full" icon={<Spinner />} title="Loading your guilds…" />
         ) : (
           <Empty
             className="h-full"

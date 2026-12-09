@@ -260,6 +260,9 @@ export interface Guild {
   role: "Leader" | "Officer" | "Member";
   founded: number;
   channels: string[];
+  /** Guild icon/banner images (desktop; proxied through the helper). */
+  icon?: string;
+  banner?: string;
 }
 
 export interface GuildPost {

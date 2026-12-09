@@ -17,11 +17,12 @@ import {
   type InstallItem,
   type LocalBuild,
 } from "@/backend/native";
-import { native } from "@/backend/tauri";
-import type { Build, Job, Loader, PlanItem } from "@/data/types";
+import { call, native } from "@/backend/tauri";
+import type { Build, GuildRelease, Job, Loader, PlanItem } from "@/data/types";
 import { LOADER_LABEL, plural } from "@/lib/format";
 import { uid } from "@/lib/rng";
 import { useApp } from "./app";
+import { serversForBuild } from "./guildsLive";
 import { retryHandlers, useJobs } from "./jobs";
 import { useLocal } from "./local";
 import { useNav } from "./nav";
@@ -147,10 +148,21 @@ function startJob(job: Omit<Job, "id" | "progress" | "state" | "startedAt" | "ra
 
 function finish(id: string, result: { ok: true; msg?: string } | { ok: false; error: string }) {
   adopters.delete(id);
+  manualFinish.delete(id);
   useJobs.getState().settle(id, result);
 }
 
+/** Backend job id → resolver, for flows that await a download job (null = done). */
+const nativeWaiters = new Map<string, (error: string | null) => void>();
+/** Gen3 jobs whose backend job finishing doesn't finish them (more steps follow). */
+const manualFinish = new Set<string>();
+
 function onProgress(p: DownloadProgress) {
+  const w = nativeWaiters.get(p.jobId);
+  if (w && p.itemId === "job" && (p.phase === "done" || p.phase === "error" || p.phase === "cancelled")) {
+    nativeWaiters.delete(p.jobId);
+    w(p.phase === "done" ? null : p.phase === "cancelled" ? "Cancelled" : p.error || "Sync failed");
+  }
   const jobs = useJobs.getState().jobs;
   let job = jobs.find((j) => j.nativeId === p.jobId && j.state === "running");
   const adopted = !job;
@@ -188,7 +200,7 @@ function onProgress(p: DownloadProgress) {
 
   // Terminal events only count for jobs we started ourselves (adopted sub-jobs
   // finish when the command that spawned them resolves).
-  if (adopted) return;
+  if (adopted || manualFinish.has(job.id)) return;
   if (p.phase === "done" && p.itemId === "job") {
     trackers.delete(p.jobId);
     onDone.get(job.id)?.();
@@ -492,6 +504,7 @@ export async function launch(buildId: string) {
       dedicatedGpu: cfg.dedicatedGpu,
       cpuPin: cfg.cpuPin ?? false,
       wrapper: cfg.wrapper || null,
+      serverList: serversForBuild(b.id),
     });
 
     stopping = false;
@@ -565,4 +578,100 @@ export function startNative() {
     if (useSession.getState().buildId === e.buildId) void ended(e.exitCode);
   });
   void hydrate();
+}
+
+/* -------------------------------------------------------------- guild builds */
+
+export interface GuildSyncFile {
+  path: string;
+  name: string;
+  url: string;
+  sizeBytes: number;
+  sha512: string;
+  environment: string;
+}
+
+/** Make sure Minecraft and the build's loader are installed (guild builds don't bring them). */
+async function ensureRuntime(mc: string, loader: Loader) {
+  const have = (await nb.listLocalBuilds()).some((l) => l.mc === mc && toLoader(l.loader) === loader);
+  if (have) return;
+  if (loader === "vanilla") {
+    await nb.installMojang(mc);
+    return;
+  }
+  const versions = await nb.listLoaderVersions(loader, mc);
+  const v = versions.find((x) => x.recommended) ?? versions.find((x) => x.latest) ?? versions.find((x) => x.stable) ?? versions[0];
+  if (!v) throw new Error(`${LOADER_LABEL[loader]} has no release for Minecraft ${mc}.`);
+  await nb.installLoader(mc, loader, v.version);
+}
+
+/** Install or update a guild build: hash-check, download what's missing, then the runtime. */
+export async function installGuildBuild(a: { instanceId: string; release: GuildRelease; files: GuildSyncFile[]; excludes: string[]; manifestJson: string; generatedAt: string }) {
+  const r = a.release;
+  const existed = useApp.getState().builds.some((b) => b.id === a.instanceId);
+  if (!existed) {
+    const placeholder: Build = {
+      ...toBuild({ id: a.instanceId, mc: r.mc, loader: r.loader, kind: "guild", guildId: r.guildId, name: r.name }, null, "", { hues: r.hues }, { afterLaunch: useUi.getState().prefs.afterLaunch }),
+      status: "installing",
+    };
+    useApp.setState((s) => ({ builds: [placeholder, ...s.builds] }));
+  } else {
+    useApp.getState().patchBuild(a.instanceId, { status: "syncing" });
+  }
+  const nativeId = crypto.randomUUID();
+  const id = startJob(
+    { kind: "sync", title: `${existed ? "Updating" : "Installing"} ${r.name}`, detail: `${r.version} · Minecraft ${r.mc}`, totalMB: r.sizeMB, buildId: a.instanceId, nativeId, doneMsg: `${r.name} is ready to play` },
+    ["mojang-", "loader-", "java-runtime-"],
+  );
+  manualFinish.add(id);
+  retryHandlers.set(id, () => void installGuildBuild(a));
+  try {
+    const loader = fromLoader(r.loader);
+    const inst = await nb.ensureInstance(a.instanceId, loader);
+    const plan = {
+      jobId: nativeId,
+      instanceId: a.instanceId,
+      buildLocation: inst.path,
+      cacheRoot: `${inst.path.replace(/[/\\]+$/, "")}/.cultforge-cache`,
+      loader,
+      releaseId: r.id,
+      guildId: r.guildId,
+      buildKey: r.id,
+      name: r.name,
+      mc: r.mc,
+      version: r.version,
+      java: String(javaForMc(r.mc)),
+      image: null,
+      manifestGeneratedAt: a.generatedAt,
+      excludes: a.excludes,
+      files: a.files,
+      manifestJson: a.manifestJson,
+      syncMode: "full",
+      onlyPaths: null as string[] | null,
+    };
+    const check = await call<{ synced: boolean; missing: string[]; mismatched: string[] }>("check_guild_manifest_sync", {
+      buildLocation: inst.path,
+      files: a.files,
+      excludes: a.excludes,
+      syncMode: "full",
+    });
+    const need = [...check.missing, ...check.mismatched];
+    if (!check.synced && need.length) {
+      const done = new Promise<string | null>((res) => nativeWaiters.set(nativeId, res));
+      await call("start_guild_manifest_sync", { plan: { ...plan, onlyPaths: need } });
+      const err = await done;
+      if (err) throw new Error(err);
+    }
+    await call("mark_guild_instance_synced", { plan });
+    useJobs.getState().patch(id, { detail: `Installing Minecraft ${r.mc} · ${LOADER_LABEL[r.loader]}`, indeterminate: true });
+    await ensureRuntime(r.mc, r.loader);
+    useApp.setState((s) => ({ builds: s.builds.filter((b) => !(b.id === a.instanceId && b.status === "installing")) }));
+    await hydrate();
+    finish(id, { ok: true });
+  } catch (e) {
+    nativeWaiters.delete(nativeId);
+    if (!existed) useApp.setState((s) => ({ builds: s.builds.filter((b) => b.id !== a.instanceId) }));
+    else useApp.getState().patchBuild(a.instanceId, { status: "drift" });
+    finish(id, { ok: false, error: errMsg(e) });
+  }
 }

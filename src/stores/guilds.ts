@@ -1,8 +1,10 @@
 import { create } from "zustand";
+import { native } from "@/backend/tauri";
 import type { ChatMsg, Guild, GuildMember, GuildPost, GuildRelease } from "@/data/types";
 import * as mock from "@/data/mock";
 import { uid } from "@/lib/rng";
 import { useApp } from "./app";
+import * as live from "./guildsLive";
 import { toast } from "./ui";
 
 interface GuildState {
@@ -12,30 +14,48 @@ interface GuildState {
   members: GuildMember[];
   chat: ChatMsg[];
   releases: GuildRelease[];
+  loading: boolean;
   setActive: (id: string) => void;
   rsvp: (postId: string) => void;
   sendChat: (guildId: string, channel: string, text: string) => void;
   publish: (guildId: string, post: Pick<GuildPost, "kind" | "title" | "body" | "startsAt" | "tag">) => void;
   joinWithCode: (code: string) => boolean;
   installRelease: (releaseId: string) => string | null;
+  /** Load a channel's history (desktop; the preview has it all in memory). */
+  openChannel: (guildId: string, channel: string) => void;
+  /** Make an invite link for the guild. */
+  invite: (guildId: string) => Promise<string | null>;
 }
 
 export const useGuilds = create<GuildState>()((set, get) => ({
-  guilds: mock.guilds,
-  activeId: "g-ash",
-  posts: mock.posts,
-  members: mock.members,
-  chat: mock.chat,
-  releases: mock.releases,
+  guilds: native ? [] : mock.guilds,
+  activeId: native ? "" : "g-ash",
+  posts: native ? [] : mock.posts,
+  members: native ? [] : mock.members,
+  chat: native ? [] : mock.chat,
+  releases: native ? [] : mock.releases,
+  loading: false,
+
+  openChannel: (guildId, channel) => {
+    if (native) void live.openChannel(guildId, channel);
+  },
+  invite: async (guildId) => {
+    if (native) return live.createInvite(guildId);
+    const g = get().guilds.find((x) => x.id === guildId);
+    return `https://invite.cultforge.com/${g?.tag ?? "CF"}-7Q2K`;
+  },
 
   setActive: (id) => set({ activeId: id }),
 
   rsvp: (postId) =>
-    set((s) => ({
+    native
+      ? void live.toggleRsvp(postId)
+      : set((s) => ({
       posts: s.posts.map((p) => (p.id === postId ? { ...p, rsvp: !p.rsvp, going: (p.going ?? 0) + (p.rsvp ? -1 : 1) } : p)),
     })),
 
   sendChat: (guildId, channel, text) => {
+    if (native) return void live.sendChat(guildId, channel, text);
     const body = text.trim();
     if (!body) return;
     const me = mock.ME;
@@ -43,6 +63,7 @@ export const useGuilds = create<GuildState>()((set, get) => ({
   },
 
   publish: (guildId, post) => {
+    if (native) return void live.publish(guildId, post);
     set((s) => ({
       posts: [{ id: uid("gp"), guildId, author: mock.ME.name, at: Date.now(), going: post.kind === "event" ? 1 : undefined, rsvp: post.kind === "event" ? true : undefined, ...post }, ...s.posts],
     }));
@@ -50,6 +71,11 @@ export const useGuilds = create<GuildState>()((set, get) => ({
   },
 
   joinWithCode: (code) => {
+    if (native) {
+      if (code.trim().length < 4) return false;
+      void live.joinWithCode(code);
+      return true;
+    }
     const clean = code.trim().toUpperCase();
     if (clean.replace(/[^A-Z0-9]/g, "").length < 8) return false;
     if (get().guilds.some((g) => g.id === "g-lumen")) {
@@ -71,6 +97,7 @@ export const useGuilds = create<GuildState>()((set, get) => ({
   },
 
   installRelease: (releaseId) => {
+    if (native) return live.installRelease(releaseId);
     const r = get().releases.find((x) => x.id === releaseId);
     if (!r) return null;
     if (r.buildId && useApp.getState().builds.some((b) => b.id === r.buildId)) return r.buildId;

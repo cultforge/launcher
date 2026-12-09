@@ -15,6 +15,7 @@ import { useGuilds } from "@/stores/guilds";
 import { go } from "@/stores/nav";
 import { useServers } from "@/stores/servers";
 import { useUi } from "@/stores/ui";
+import { native } from "@/backend/tauri";
 
 /* ----------------------------------------------------------------- new build */
 
@@ -210,9 +211,10 @@ function JoinGuildModal() {
   const close = useUi((s) => s.closeModal);
   const join = useGuilds((s) => s.joinWithCode);
   const [code, setCode] = useState("");
-  const clean = code.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
-  const formatted = clean.length > 4 ? `${clean.slice(0, 4)}-${clean.slice(4)}` : clean;
-  const ready = clean.length === 8;
+  // Desktop takes codes as pasted (they may be case-sensitive); the preview uses the sample format.
+  const clean = native ? code.trim() : code.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
+  const formatted = native ? clean : clean.length > 4 ? `${clean.slice(0, 4)}-${clean.slice(4)}` : clean;
+  const ready = native ? clean.length >= 4 : clean.length === 8;
   const onClose = () => {
     close();
     setCode("");
@@ -225,12 +227,12 @@ function JoinGuildModal() {
           autoFocus
           value={formatted}
           onChange={(e) => setCode(e.target.value.replace(/^.*invite\.cultforge\.com\//i, ""))}
-          placeholder="XXXX-XXXX"
-          className="h-14 w-full rounded-xl border border-line bg-ink-2 text-center font-mono text-[24px] tracking-[0.3em] outline-none placeholder:text-fg-4 focus:border-accent/60"
+          placeholder={native ? "Invite code or link" : "XXXX-XXXX"}
+          className={cn("h-14 w-full rounded-xl border border-line bg-ink-2 text-center font-mono outline-none placeholder:text-fg-4 focus:border-accent/60", native ? "text-[16px] tracking-normal" : "text-[24px] tracking-[0.3em]")}
           aria-label="Invite code"
         />
         <AnimatePresence>
-          {ready && (
+          {ready && !native && (
             <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
               <div className="flex items-center gap-3 rounded-xl border border-line bg-ink-2/60 p-3">
                 <Cover hues={[45, 300]} seed="lumen" className="size-12 rounded-xl" markClassName="h-[95%] right-[-6%]" fade={false} />
