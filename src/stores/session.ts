@@ -1,6 +1,8 @@
 import { create } from "zustand";
+import { native } from "@/backend/tauri";
 import { hours } from "@/lib/format";
 import { useApp } from "./app";
+import * as desk from "./native";
 import { toast, useUi } from "./ui";
 
 export type Phase = "idle" | "launching" | "running" | "stopping";
@@ -42,6 +44,8 @@ interface SessionState {
   mem: number[];
   fps: number;
   logsOpen: boolean;
+  /** RAM/FPS are only simulated; the real game doesn't report them yet. */
+  stats: boolean;
   launch: (buildId: string, server?: string) => boolean;
   stop: () => void;
   tick: (dt: number) => void;
@@ -59,6 +63,7 @@ export const useSession = create<SessionState>()((set, get) => ({
   mem: [],
   fps: 0,
   logsOpen: false,
+  stats: !native,
 
   launch: (buildId, server) => {
     const s = get();
@@ -92,12 +97,14 @@ export const useSession = create<SessionState>()((set, get) => ({
         line("INFO", "main", `Memory ${build.memoryMB / 1024} GB · ${build.jvmArgs || "default JVM arguments"}`),
       ],
     });
+    if (native) void desk.launch(buildId);
     return true;
   },
 
   stop: () => {
     const s = get();
     if (s.phase !== "running" && s.phase !== "launching") return;
+    if (native) return void desk.stop();
     const buildId = s.buildId;
     const minutes = s.phase === "running" ? Math.max(1, Math.round((Date.now() - s.startedAt) / 60_000)) : 0;
     set({ phase: "stopping", logs: [...s.logs, line("INFO", "Render thread", "Stopping!")] });
@@ -111,6 +118,7 @@ export const useSession = create<SessionState>()((set, get) => ({
   },
 
   tick: (dt) => {
+    if (native) return;
     const s = get();
     if (s.phase === "launching") {
       const stepT = s.stepT + dt;

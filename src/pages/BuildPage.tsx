@@ -31,7 +31,6 @@ import { Ring } from "@/components/ui/Charts";
 import { Card, Chip, Empty, Glyph, Input, Row, Segmented, SectionTitle, Slider, Stat, Switch, Tabs } from "@/components/ui/kit";
 import { Menu } from "@/components/ui/Overlay";
 import { Kbd } from "@/components/ui/Tooltip";
-import { JAVA_RUNTIMES } from "@/data/mock";
 import type { Build, ContentItem, ContentKind, World } from "@/data/types";
 import { copy } from "@/lib/actions";
 import { cn } from "@/lib/cn";
@@ -541,6 +540,7 @@ const RESOLUTIONS = ["1280x720", "1600x900", "1920x1080", "2560x1440", "3440x144
 function SettingsTab({ build }: { build: Build }) {
   const patch = useApp((s) => s.patchBuild);
   const setOption = useApp((s) => s.setOption);
+  const javaRuntimes = useApp((s) => s.java);
   const [advanced, setAdvanced] = useState(false);
   const saved = useSavedFlash(JSON.stringify([build.memoryMB, build.java, build.resolution, build.fullscreen, build.afterLaunch, build.jvmArgs, build.options]));
   const set = (p: Partial<Build>) => patch(build.id, p);
@@ -571,7 +571,7 @@ function SettingsTab({ build }: { build: Build }) {
               size="sm"
               value={String(build.java)}
               onChange={(v) => set({ java: Number(v) })}
-              options={JAVA_RUNTIMES.map((j) => ({ value: String(j.major), label: `Java ${j.major}` }))}
+              options={[...new Map(javaRuntimes.map((j) => [j.major, j])).values()].map((j) => ({ value: String(j.major), label: `Java ${j.major}` }))}
             />
           </Row>
           <Row title="Window size">

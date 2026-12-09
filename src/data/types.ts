@@ -28,6 +28,10 @@ export interface Build {
   notes: string;
   description?: string;
   options: Record<string, string>;
+  /** Desktop only: instance folder (%APPDATA%/CultForge/instances/{id}). */
+  location?: string;
+  /** Desktop only: Minecraft version profile folder (.minecraft/versions/{id}). */
+  versionPath?: string;
 }
 
 export interface ContentItem {
@@ -42,6 +46,9 @@ export interface ContentItem {
   update?: string;
   sizeKB: number;
   hue: number;
+  /** Desktop only: file on disk. */
+  path?: string;
+  fileName?: string;
 }
 
 export interface World {
@@ -102,6 +109,12 @@ export interface Job {
   doneMsg?: string;
   failAt?: number;
   failError?: string;
+  /** Progress comes from the desktop backend, not the simulated engine. */
+  external?: boolean;
+  /** Backend job id, for cancel_download. */
+  nativeId?: string;
+  /** Progress is unknown (no byte counts): show an indeterminate bar. */
+  indeterminate?: boolean;
 }
 
 export interface VersionFile {

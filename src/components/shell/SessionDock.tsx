@@ -107,15 +107,21 @@ export function SessionDock() {
                     <span>·</span>
                     <span>{s.server ?? "Singleplayer"}</span>
                     <span>·</span>
-                    <span>
-                      {memNow.toFixed(1)} / {cap} GB
-                    </span>
-                    <span>·</span>
-                    <span>{s.fps} FPS</span>
+                    {s.stats ? (
+                      <>
+                        <span>
+                          {memNow.toFixed(1)} / {cap} GB
+                        </span>
+                        <span>·</span>
+                        <span>{s.fps} FPS</span>
+                      </>
+                    ) : (
+                      <span>{cap} GB max</span>
+                    )}
                   </div>
                 )}
               </div>
-              {s.phase === "running" && <Sparkline data={s.mem} max={cap} width={120} height={32} className="hidden md:block" />}
+              {s.phase === "running" && s.stats && <Sparkline data={s.mem} max={cap} width={120} height={32} className="hidden md:block" />}
               <Button
                 size="sm"
                 variant={s.logsOpen ? "secondary" : "ghost"}

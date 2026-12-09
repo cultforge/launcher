@@ -5,9 +5,13 @@ UI-first rewrite of the CultForge launcher. Sibling of
 
 ## Intent
 
-- **Target:** the complete launcher UI, running on mock data behind stores.
-- **Not yet:** Python sidecar (`client.py`), Modrinth/install pipelines, auth,
-  guild APIs, real downloads. Pages never call these directly; stores will.
+- **Target:** the complete launcher. Pages never call backends directly;
+  stores do.
+- **Live now:** the Store (Modrinth, in browser and desktop), and in the
+  desktop app: builds, content, worlds, backups, Java, installs and launching,
+  through the Rust backend ported from v2.
+- **Not yet:** the `client.py` sidecar features (auth, friends, DMs, guilds,
+  guild sync, servers, notifications). Those pages still show sample data.
 - **Visual rule:** Gen3 is a full overhaul. Do **not** port `cultkit.css`, v2
   themes, HeroUI skins, Phosphor icons or v2 `frags/**` layouts. Borrow v2
   **logic and API contracts** only.
@@ -39,7 +43,8 @@ Run: `npm run desktop` (Tauri window) · `npm run dev` (browser only, :1420) ·
   Overview, Content, Worlds, Settings, Backups. Guild-managed builds lock their
   content and offer "Make a personal copy".
 - **One place for background work:** the Activity panel (Ctrl+J) shows every
-  download, install, sync, backup and Java job with pause/resume/retry/cancel.
+  download, install, sync, backup and Java job with retry/cancel (pause only
+  for simulated jobs).
   The title-bar ring shows overall progress.
 - **Running game = Session dock:** launch steps, timer, RAM/FPS, live log
   console with level filter, **Hold to stop**.
@@ -68,7 +73,15 @@ src/
     jobs.ts                 Activity jobs (tick, effects, retry)
     session.ts              launch → running → stop, logs, stats
     social.ts guilds.ts servers.ts
-    engine.ts               simulated backend tick (swap for sidecar events)
+    engine.ts               simulated tick (browser preview only)
+    catalog.ts              Store projects cache, details, install plans
+    native.ts               desktop mode: hydrate from disk, progress events,
+                            installs, backups, launch/stop/logs/playtime
+    local.ts                Gen3-only build names, colours, favourites
+  backend/
+    tauri.ts                native detection, call(), on()
+    native.ts               typed Rust commands + mappers to Gen3 types
+    modrinth.ts             Modrinth API v2 client
   lib/                      format, compat (fits build?), hooks, actions, hotkeys
   components/
     ui/                     Button/HoldButton, kit (Card, Chip, Switch, Tabs,
@@ -83,23 +96,55 @@ src/
 ## Previewing
 
 - Deep link a page: `http://localhost:1420/#/build/b-sky/content`,
-  `#/store`, `#/guilds`, `#/friends/requests`, `#/settings/java`.
+  `#/store`, `#/store/p/<modrinth-slug>`, `#/guilds`, `#/friends/requests`,
+  `#/settings/java`.
 - Open an overlay on load: `?open=palette|activity|notifications|messages|
   new-build|join-guild|shortcuts|session|session-logs`.
 - The command palette has "Preview offline mode" and theme switches.
 
-## Wiring the backend later
+## Backends
 
-Replace mock calls **inside stores** only. Contracts to borrow from v2:
+**Two modes.** `npm run dev` in a browser uses the sample world (`data/mock.ts`)
+and the simulated engine. Inside Tauri (`npm run desktop`), `backend/tauri.ts`
+reports `native` and the stores load from disk instead. Every desktop branch
+lives in `stores/native.ts`; app/session actions call it when `native` is true.
 
-- Sidecar + remote hosts: `cultforge/CONTEXT.md`
-- Client bridge: `cultforge/src/lib/client.ts`
-- Store / Modrinth: `cultforge/src/lib/modrinth.ts`
-- `stores/engine.ts` becomes the sidecar event subscription (job progress,
-  session logs/stats, server pings).
+**Rust backend** (`src-tauri/src`) is v2's, copied unchanged except `lib.rs`
+(no updater or `cultforge://` deep-link plugin yet, so it can't clash with an
+installed v2) and `paths.rs` (dev builds find `client.py`, `client.exe`,
+`scanner.exe` and `ctfgbroker.exe` in `../cultforge`; override with
+`CULTFORGE_V2_DIR`). Data lives in `%APPDATA%\CultForge`, shared with v2.
+
+How v2 models builds (Gen3 follows it):
+- A build = a Minecraft version profile in `.minecraft/versions/{id}`; its
+  instance folder is `%APPDATA%/CultForge/instances/{id}`; settings and
+  playtime in `{instance}/cultforge/config.json`, notes in `notes.md`.
+  Guild builds come from `list_managed_instances`.
+- New builds run `install_mojang_version` / `install_loader_build`; the
+  resulting version id is the build id. Gen3 keeps display names, colours and
+  favourites in `stores/local.ts` (v2 has none).
+- `download-progress` events drive Activity jobs. Modrinth jobs end with a
+  job-level `done`, or a per-item `error`/`cancelled` (no job-level event).
+- `stop_minecraft` emits no `minecraft-exit`, so Gen3 records playtime in its
+  stop path (v2 doesn't, which loses playtime on manual stops).
+
+Known gaps in desktop mode (each shows an honest toast):
+- Delete build, duplicate build and remove content (no backend command yet;
+  "Open folder" instead). Packs/shaders are toggled in-game.
+- Restoring a worlds-only backup is blocked: `restore_build_backup` wipes the
+  whole instance before extracting.
+- Content shows file names; Modrinth metadata by hash (`content_hash_file`,
+  `cache_get_meta`) and update checks aren't wired yet.
+- RAM/FPS in the session dock are hidden (the game doesn't report them).
+- Running v2 and Gen3 together: each kills `client.exe`/`scanner.exe` by
+  image name on quit, so quitting one stops the other's helpers.
+
+**Next:** the `client.py` sidecar (`get_sidecar_info` → loopback HTTP) for
+auth, friends, guilds, guild sync and servers. Contracts: `cultforge/CONTEXT.md`,
+`cultforge/src/lib/client.ts`.
 
 ## Known lint warnings
 
 `npm run lint` reports 0 errors and some React Compiler hints (setState in
 effects for route→local state sync, `Date.now()` in render for mock times).
-They are harmless with mock data; clean them up while wiring real data.
+They are harmless; clean them up when touching those files.

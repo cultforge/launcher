@@ -6,10 +6,12 @@ import { Cover, Logo } from "@/components/ui/Art";
 import { Button, HoldButton } from "@/components/ui/Button";
 import { Avatar, Card, Chip, Row, Segmented, Slider, Switch } from "@/components/ui/kit";
 import { Kbd } from "@/components/ui/Tooltip";
-import { JAVA_RUNTIMES } from "@/data/mock";
+import { native } from "@/backend/tauri";
 import { copy } from "@/lib/actions";
 import { cn } from "@/lib/cn";
+import { useApp } from "@/stores/app";
 import { useJobs } from "@/stores/jobs";
+import { installJava } from "@/stores/native";
 import { useNav, type Route, type SettingsSection } from "@/stores/nav";
 import { useSocial } from "@/stores/social";
 import { ACCENTS, toast, useUi } from "@/stores/ui";
@@ -150,6 +152,12 @@ function Java() {
   const prefs = useUi((s) => s.prefs);
   const set = useUi((s) => s.setPref);
   const enqueue = useJobs((s) => s.enqueue);
+  const runtimes = useApp((s) => s.java);
+  const missing = [21, 17, 8].filter((m) => !runtimes.some((j) => j.major === m));
+  const getJava = (major: number) =>
+    native
+      ? void installJava(major)
+      : enqueue({ kind: "java", title: `Java ${major} runtime`, detail: "Eclipse Temurin · managed", totalMB: 190, rate: 0.2, doneMsg: `Java ${major} installed` });
   return (
     <Section title="Java" hint="Minecraft needs Java. CultForge picks the right version for each build.">
       <Row title="Download Java when a build needs it" hint="Installs Temurin runtimes into CultForge's own folder.">
@@ -170,7 +178,7 @@ function Java() {
       <div className="py-4">
         <div className="mb-2 text-[13px] font-medium">Installed runtimes</div>
         <div className="divide-y divide-line rounded-xl border border-line">
-          {JAVA_RUNTIMES.map((j) => (
+          {runtimes.map((j) => (
             <div key={j.path} className="flex items-center gap-3 px-3 py-2.5 text-[12.5px]">
               <Coffee className="size-4 text-fg-3" />
               <span className="w-20 font-medium">Java {j.major}</span>
@@ -182,14 +190,16 @@ function Java() {
             </div>
           ))}
         </div>
-        <Button
-          size="sm"
-          variant="secondary"
-          className="mt-3"
-          onClick={() => enqueue({ kind: "java", title: "Java 23 runtime", detail: "Temurin 23.0.1 · managed", totalMB: 200, rate: 0.2, doneMsg: "Java 23 installed" })}
-        >
-          Install another version
-        </Button>
+        {!runtimes.length && <div className="rounded-xl border border-line px-3 py-4 text-[12.5px] text-fg-3">No Java found yet. CultForge downloads one the first time you play.</div>}
+        {missing.length > 0 && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {missing.map((m) => (
+              <Button key={m} size="sm" variant="secondary" onClick={() => getJava(m)}>
+                Get Java {m}
+              </Button>
+            ))}
+          </div>
+        )}
       </div>
     </Section>
   );
@@ -316,7 +326,9 @@ function About() {
           <Logo className="size-14" />
           <div className="flex-1">
             <div className="text-[20px] font-semibold tracking-tight">CultForge</div>
-            <div className="text-[12.5px] text-fg-3">Gen3 preview · 0.1.0</div>
+            <div className="text-[12.5px] text-fg-3">
+              Gen3 preview · 0.1.0 · {native ? "desktop, reading builds from %APPDATA%\\CultForge" : "browser preview with sample builds"}
+            </div>
           </div>
           <Button
             variant="secondary"
