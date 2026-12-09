@@ -24,11 +24,20 @@ import {
   Trash,
   TriangleExclamationPoint,
 } from "lucide-react";
-import { GuildBadge, PlayButton, StatusChip } from "@/components/build/BuildBits";
+import { GuildBadge, GuildUpdateButton, GuildUpdateChip, PlayButton, StatusChip } from "@/components/build/BuildBits";
+import { native } from "@/backend/tauri";
+import { nb } from "@/backend/native";
+import { updateReason, useGuildUpdate } from "@/lib/guildBuild";
+import { openFolder } from "@/stores/native";
 import { Cover } from "@/components/ui/Art";
 import { Button, HoldButton, IconButton } from "@/components/ui/Button";
 import { Ring } from "@/components/ui/Charts";
-import { Card, Chip, Empty, Glyph, Input, Row, Segmented, SectionTitle, Slider, Stat, Switch, Tabs } from "@/components/ui/kit";
+import { Card, Chip, Empty, Glyph, Input, Segmented, SectionTitle, Stat, Switch, Tabs } from "@/components/ui/kit";
+import { GameSettings } from "@/components/build/GameSettings";
+import { addFiles, exportPack, importWorld, type ContentKind as FileKind } from "@/lib/instanceActions";
+
+const FILE_KIND: Record<string, FileKind> = { mod: "mods", resourcepack: "resourcepacks", shader: "shaderpacks", datapack: "datapacks" };
+import { HostedBadge, HostWorldButton } from "@/components/build/HostWorld";
 import { Menu } from "@/components/ui/Overlay";
 import { Kbd } from "@/components/ui/Tooltip";
 import type { Build, ContentItem, ContentKind, World } from "@/data/types";
@@ -102,6 +111,8 @@ function Header({ build }: { build: Build }) {
         <div className="mb-2 flex items-center gap-2">
           <StatusChip build={build} />
           <GuildBadge build={build} />
+          <GuildUpdateChip build={build} />
+          <HostedBadge buildId={build.id} />
         </div>
         <div className="flex items-end justify-between gap-6">
           <div className="min-w-0">
@@ -127,10 +138,15 @@ function Header({ build }: { build: Build }) {
                 </IconButton>
               )}
               items={[
-                { label: "Open folder", icon: <FolderOpen />, onSelect: () => toast({ title: "Opened instance folder" }) },
+                { label: "Open folder", icon: <FolderOpen />, onSelect: () => (native && build.location ? void openFolder(build.location) : toast({ title: "Opened instance folder" })) },
                 { label: "Back up now", icon: <Archive />, onSelect: () => app.createBackup(build.id, "full") },
                 { label: "Duplicate", icon: <Copy />, hint: build.kind === "guild" ? "Makes a personal copy you can edit" : undefined, onSelect: () => app.duplicateBuild(build.id) },
-                { label: "Export as .mrpack", icon: <ArrowUpRight />, onSelect: () => toast({ title: `Exported ${build.name}.mrpack`, tone: "ok" }) },
+                { label: "Export as .zip", hint: "Mods and settings", icon: <ArrowUpRight />, onSelect: () => void exportPack(build, { mods: true, config: true, worlds: false }) },
+                { label: "Export with worlds", hint: "Mods, settings and saves", icon: <ArrowUpRight />, onSelect: () => void exportPack(build, { mods: true, config: true, worlds: true }) },
+                "sep",
+                ...(build.kind === "guild" ? [] : [{ label: "Add mods from disk…", icon: <Plus />, onSelect: () => void addFiles(build, "mods") }]),
+                { label: "Add resource packs…", icon: <Plus />, onSelect: () => void addFiles(build, "resourcepacks") },
+                { label: "Add shader packs…", icon: <Plus />, onSelect: () => void addFiles(build, "shaderpacks") },
                 ...(build.kind === "guild" ? [{ label: "Sync with guild", icon: <RefreshCw />, onSelect: () => app.syncBuild(build.id) }] : []),
                 "sep",
                 {
@@ -155,22 +171,32 @@ function ManagedNotice({ build }: { build: Build }) {
   const guild = useGuilds((s) => s.guilds.find((g) => g.id === build.guildId));
   const sync = useApp((s) => s.syncBuild);
   const duplicate = useApp((s) => s.duplicateBuild);
+  const u = useGuildUpdate(build);
   if (build.kind !== "guild") return null;
   return (
-    <div className="mb-6 flex items-center gap-4 rounded-2xl border border-line bg-ink-1 p-4">
-      <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent/10 text-accent">
-        <Shield className="size-5" />
+    <div className={cn("mb-6 flex items-center gap-4 rounded-2xl border p-4", u.needed ? "border-info/30 bg-info/[0.06]" : "border-line bg-ink-1")}>
+      <span className={cn("grid size-10 shrink-0 place-items-center rounded-xl", u.needed ? "bg-info/15 text-info" : "bg-accent/10 text-accent")}>
+        {u.needed ? <RefreshCw className="size-5" /> : <Shield className="size-5" />}
       </span>
       <div className="min-w-0 flex-1">
-        <div className="text-[13px] font-semibold">Managed by {guild?.name ?? "your guild"}</div>
-        <div className="text-[12.5px] text-fg-3">Mods and packs follow the guild's release, so they're locked here. Launch settings are still yours.</div>
+        <div className="flex items-center gap-2 text-[13px] font-semibold">
+          Managed by {guild?.name ?? "your guild"} <Lock className="size-3 text-fg-3" />
+          {build.releaseVersion && <span className="font-mono text-[11.5px] font-normal text-fg-3">release {build.releaseVersion}</span>}
+        </div>
+        <div className="text-[12.5px] text-fg-3">
+          {u.needed ? `${updateReason(u)}. Updating fetches only what changed; your worlds and settings stay.` : "Mods and packs follow the guild's release, so you can't add or remove them here. Launch settings are still yours."}
+        </div>
       </div>
       <Button size="sm" variant="ghost" icon={<Copy className="size-3.5" />} onClick={() => duplicate(build.id)}>
         Make a personal copy
       </Button>
-      <Button size="sm" variant="secondary" icon={<RefreshCw className="size-3.5" />} onClick={() => sync(build.id)} disabled={build.status === "syncing"}>
-        Check & repair
-      </Button>
+      {u.needed ? (
+        <GuildUpdateButton build={build} size="sm" className="min-w-0" />
+      ) : (
+        <Button size="sm" variant="secondary" icon={<RefreshCw className="size-3.5" />} onClick={() => sync(build.id)} disabled={build.status === "syncing"}>
+          Check & repair
+        </Button>
+      )}
     </div>
   );
 }
@@ -346,13 +372,13 @@ function ContentRow({ item, locked }: { item: ContentItem; locked: boolean }) {
           <Menu
             width={180}
             trigger={({ toggle: t, open }) => (
-              <IconButton label="More" size="sm" onClick={t} active={open} className="opacity-0 group-hover:opacity-100 data-[open=true]:opacity-100">
+              <IconButton label="More" size="sm" onClick={t} active={open} className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [[data-open=true]>&]:opacity-100">
                 <Ellipsis className="size-4" />
               </IconButton>
             )}
             items={[
               { label: "View in Store", icon: <ArrowUpRight />, disabled: !item.projectId, onSelect: () => go({ to: "store", q: item.name }) },
-              { label: "Show file", icon: <FolderOpen />, onSelect: () => toast({ title: `${item.name} file revealed` }) },
+              { label: "Show in folder", icon: <FolderOpen />, onSelect: () => (native ? void nb.openSubdir(item.buildId, FILE_KIND[item.kind]).catch(() => {}) : toast({ title: `${item.name} file revealed` })) },
               "sep",
               { label: "Remove", icon: <Trash />, danger: true, onSelect: () => remove(item.id) },
             ]}
@@ -417,6 +443,11 @@ function ContentTab({ build, initialKind, initialFilter, initialQuery }: { build
         {!locked && updates.length > 0 && (
           <Button size="sm" variant="secondary" icon={<RefreshCw className="size-3.5" />} onClick={() => update(updates.map((u) => u.id))}>
             Update all
+          </Button>
+        )}
+        {(!locked || kind === "resourcepack" || kind === "shader") && (
+          <Button size="sm" variant="ghost" icon={<FolderOpen className="size-3.5" />} onClick={() => void addFiles(build, FILE_KIND[kind === "all" ? "mod" : kind] ?? "mods")}>
+            From file
           </Button>
         )}
         {!locked && (
@@ -495,9 +526,10 @@ function WorldCard({ w, build }: { w: World; build: Build }) {
           <Button size="xs" variant="ghost" icon={<Archive className="size-3" />} onClick={() => backup(build.id, "worlds")}>
             Back up
           </Button>
-          <Button size="xs" variant="ghost" icon={<FolderOpen className="size-3" />} onClick={() => toast({ title: `Opened saves/${w.name}` })}>
+          <Button size="xs" variant="ghost" icon={<FolderOpen className="size-3" />} onClick={() => (native ? void nb.openSubdir(build.id, "saves").catch(() => {}) : toast({ title: `Opened saves/${w.name}` }))}>
             Folder
           </Button>
+          <HostWorldButton build={build} world={w} />
         </div>
       </div>
     </Card>
@@ -513,9 +545,18 @@ function WorldsTab({ build }: { build: Build }) {
         title={plural(mine.length, "world")}
         hint="Worlds stay on your PC. They're never uploaded."
         action={
-          <Button size="sm" variant="secondary" icon={<Plus className="size-3.5" />} onClick={() => toast({ title: "Pick a world folder or .zip to import" })}>
-            Import world
-          </Button>
+          <Menu
+            align="end"
+            trigger={({ toggle }) => (
+              <Button size="sm" variant="secondary" icon={<Plus className="size-3.5" />} onClick={toggle}>
+                Import world
+              </Button>
+            )}
+            items={[
+              { label: "From a folder…", icon: <FolderOpen />, onSelect: () => void importWorld(build, "folder") },
+              { label: "From a .zip…", icon: <Archive />, onSelect: () => void importWorld(build, "zip") },
+            ]}
+          />
         }
       />
       {mine.length ? (
@@ -535,142 +576,8 @@ function WorldsTab({ build }: { build: Build }) {
 
 /* ------------------------------------------------------------------ settings */
 
-const RESOLUTIONS = ["1280x720", "1600x900", "1920x1080", "2560x1440", "3440x1440"];
-
 function SettingsTab({ build }: { build: Build }) {
-  const patch = useApp((s) => s.patchBuild);
-  const setOption = useApp((s) => s.setOption);
-  const javaRuntimes = useApp((s) => s.java);
-  const [advanced, setAdvanced] = useState(false);
-  const saved = useSavedFlash(JSON.stringify([build.memoryMB, build.java, build.resolution, build.fullscreen, build.afterLaunch, build.jvmArgs, build.options]));
-  const set = (p: Partial<Build>) => patch(build.id, p);
-  const mods = useApp((s) => s.content.filter((c) => c.buildId === build.id && c.kind === "mod").length);
-  const recommended: [number, number] = [Math.max(2048, Math.round((3 + mods * 0.1) * 2) * 512), Math.max(4096, Math.round((5 + mods * 0.16) * 2) * 512)];
-
-  return (
-    <div className="grid grid-cols-12 gap-5">
-      <div className="col-span-12 space-y-5 xl:col-span-8">
-        <Card className="px-5 py-1">
-          <Row title="Memory" hint={`The green band is what we'd suggest for ${plural(mods, "mod")}.`}>
-            <div className="w-[320px]">
-              <div className="mb-1 text-right text-[13px] font-semibold tabular">{build.memoryMB / 1024} GB</div>
-              <Slider
-                value={build.memoryMB}
-                min={2048}
-                max={24576}
-                step={512}
-                band={recommended}
-                onChange={(v) => set({ memoryMB: v })}
-                marks={[2048, 8192, 16384, 24576]}
-                format={(v) => `${v / 1024}G`}
-              />
-            </div>
-          </Row>
-          <Row title="Java" hint="Managed runtimes are downloaded and updated for you.">
-            <Segmented
-              size="sm"
-              value={String(build.java)}
-              onChange={(v) => set({ java: Number(v) })}
-              options={[...new Map(javaRuntimes.map((j) => [j.major, j])).values()].map((j) => ({ value: String(j.major), label: `Java ${j.major}` }))}
-            />
-          </Row>
-          <Row title="Window size">
-            <Segmented
-              size="sm"
-              value={build.resolution}
-              onChange={(v) => set({ resolution: v })}
-              options={RESOLUTIONS.map((r) => ({ value: r, label: r.replace("x", "×") }))}
-            />
-          </Row>
-          <Row title="Fullscreen">
-            <Switch checked={build.fullscreen} onChange={(v) => set({ fullscreen: v })} />
-          </Row>
-          <Row title="While you play" hint="What CultForge does after the game window opens.">
-            <Segmented
-              size="sm"
-              value={build.afterLaunch}
-              onChange={(v) => set({ afterLaunch: v })}
-              options={[
-                { value: "hide", label: "Hide to tray" },
-                { value: "minimize", label: "Minimize" },
-                { value: "keep", label: "Stay open" },
-              ]}
-            />
-          </Row>
-        </Card>
-
-        <Card className="overflow-hidden">
-          <button type="button" onClick={() => setAdvanced((a) => !a)} className="flex w-full items-center justify-between px-5 py-4 text-left">
-            <div>
-              <div className="text-[13px] font-medium">Advanced</div>
-              <div className="text-[12px] text-fg-3">JVM arguments and the game's options.txt</div>
-            </div>
-            <ChevronDown className={cn("size-4 text-fg-3 transition-transform", advanced && "rotate-180")} />
-          </button>
-          <AnimatePresence initial={false}>
-            {advanced && (
-              <motion.div initial={{ height: 0 }} animate={{ height: "auto" }} exit={{ height: 0 }} className="overflow-hidden">
-                <div className="space-y-5 border-t border-line px-5 py-5">
-                  <label className="block">
-                    <span className="mb-1.5 block text-[12px] font-medium text-fg-2">JVM arguments</span>
-                    <textarea
-                      value={build.jvmArgs}
-                      onChange={(e) => set({ jvmArgs: e.target.value })}
-                      rows={2}
-                      spellCheck={false}
-                      className="w-full resize-none rounded-[10px] border border-line bg-ink-2 px-3 py-2 font-mono text-[12px] outline-none focus:border-accent/60"
-                    />
-                  </label>
-                  <div>
-                    <div className="mb-1.5 text-[12px] font-medium text-fg-2">options.txt</div>
-                    <div className="divide-y divide-line rounded-[10px] border border-line">
-                      {Object.entries(build.options).map(([k, v]) => (
-                        <div key={k} className="flex items-center gap-3 px-3 py-1.5">
-                          <span className="w-48 font-mono text-[12px] text-fg-3">{k}</span>
-                          {v === "true" || v === "false" ? (
-                            <Switch checked={v === "true"} onChange={(nv) => setOption(build.id, k, String(nv))} label={k} />
-                          ) : (
-                            <input
-                              value={v}
-                              onChange={(e) => setOption(build.id, k, e.target.value)}
-                              spellCheck={false}
-                              className="h-7 flex-1 rounded-md bg-transparent px-2 font-mono text-[12px] outline-none focus:bg-ink-2"
-                            />
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </Card>
-      </div>
-      <div className="col-span-12 xl:col-span-4">
-        <Card className="sticky top-16 p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-[12px] font-semibold uppercase tracking-[0.08em] text-fg-3">Launch preview</span>
-            <AnimatePresence>
-              {saved && (
-                <motion.span initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-1 text-[11.5px] text-ok">
-                  <Check className="size-3" /> Saved
-                </motion.span>
-              )}
-            </AnimatePresence>
-          </div>
-          <pre className="selectable mt-3 whitespace-pre-wrap break-all rounded-lg border border-line bg-ink-2 p-3 font-mono text-[11px] leading-relaxed text-fg-2">
-            java{build.java} -Xmx{build.memoryMB}M {build.jvmArgs}
-            {"\n"}--width {build.resolution.split("x")[0]} --height {build.resolution.split("x")[1]}
-            {build.fullscreen ? " --fullscreen" : ""}
-            {"\n"}--version {build.mc}
-            {build.loader !== "vanilla" ? `-${build.loader}-${build.loaderVersion}` : ""}
-          </pre>
-          <p className="mt-3 text-[12px] leading-relaxed text-fg-3">Changes save as you make them and apply the next time you press Play.</p>
-        </Card>
-      </div>
-    </div>
-  );
+  return <GameSettings build={build} />;
 }
 
 /* ------------------------------------------------------------------- backups */

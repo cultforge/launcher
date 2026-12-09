@@ -32,6 +32,10 @@ export interface Build {
   location?: string;
   /** Desktop only: Minecraft version profile folder (.minecraft/versions/{id}). */
   versionPath?: string;
+  /** Guild builds: the guild release version that is installed. */
+  releaseVersion?: string;
+  /** Guild builds: what the last file check against the guild release found. */
+  guildSync?: { missing: number; changed: number; checkedAt: number };
 }
 
 export interface ContentItem {
@@ -263,6 +267,10 @@ export interface Guild {
   /** Guild icon/banner images (desktop; proxied through the helper). */
   icon?: string;
   banner?: string;
+  /** Discord server linked by the guild (id or widget link). */
+  discordSource?: string;
+  /** Channel topics, by channel name. */
+  topics?: Record<string, string>;
 }
 
 export interface GuildPost {

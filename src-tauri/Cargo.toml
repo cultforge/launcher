@@ -38,3 +38,4 @@ uuid = { version = "1", features = ["v4"] }
 url = "2"
 rfd = "0.17.2"
 fastnbt = "2"
+sysinfo = { version = "0.33", default-features = false, features = ["system", "disk"] }

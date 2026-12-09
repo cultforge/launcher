@@ -1,4 +1,4 @@
-import { forwardRef, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { forwardRef, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type Ref } from "react";
 import { cn } from "@/lib/cn";
 import { Tooltip } from "./Tooltip";
 
@@ -70,6 +70,7 @@ interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   badge?: number | boolean;
   active?: boolean;
   size?: "sm" | "md";
+  ref?: Ref<HTMLButtonElement>;
 }
 
 export function IconButton({ label, kbd, side = "bottom", badge, active, size = "md", className, children, ...rest }: IconButtonProps) {

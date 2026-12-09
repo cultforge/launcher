@@ -25,7 +25,27 @@ interface GuildState {
   openChannel: (guildId: string, channel: string) => void;
   /** Make an invite link for the guild. */
   invite: (guildId: string) => Promise<string | null>;
+  /** Last time each channel (guildId/channel) was read, for unread badges. */
+  lastRead: Record<string, number>;
+  markRead: (guildId: string, channel: string) => void;
 }
+
+const READ_KEY = "cf-gen3-guild-read";
+const loadRead = (): Record<string, number> => {
+  try {
+    return JSON.parse(localStorage.getItem(READ_KEY) ?? "{}");
+  } catch {
+    return {};
+  }
+};
+/** Unread messages in a channel (not your own). */
+export function unreadIn(chat: ChatMsg[], lastRead: Record<string, number>, guildId: string, channel: string): number {
+  const since = lastRead[`${guildId}/${channel}`] ?? STARTED - 30 * 60_000;
+  let n = 0;
+  for (const m of chat) if (m.guildId === guildId && m.channel === channel && !m.mine && m.at > since) n++;
+  return n;
+}
+const STARTED = Date.now();
 
 export const useGuilds = create<GuildState>()((set, get) => ({
   guilds: native ? [] : mock.guilds,
@@ -35,6 +55,13 @@ export const useGuilds = create<GuildState>()((set, get) => ({
   chat: native ? [] : mock.chat,
   releases: native ? [] : mock.releases,
   loading: false,
+  lastRead: typeof localStorage === "undefined" ? {} : loadRead(),
+  markRead: (guildId, channel) =>
+    set((s) => {
+      const lastRead = { ...s.lastRead, [`${guildId}/${channel}`]: Date.now() };
+      localStorage.setItem(READ_KEY, JSON.stringify(lastRead));
+      return { lastRead };
+    }),
 
   openChannel: (guildId, channel) => {
     if (native) void live.openChannel(guildId, channel);

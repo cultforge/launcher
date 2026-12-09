@@ -1,0 +1,59 @@
+[[permission]]
+identifier = "allow-host-prepare"
+description = "Download or install the dedicated server runtime for a build"
+commands.allow = ["host_prepare"]
+
+[[permission]]
+identifier = "allow-host-mods"
+description = "List a build's mods and which ones are client-only"
+commands.allow = ["host_mods"]
+
+[[permission]]
+identifier = "allow-host-start"
+description = "Start a dedicated server for a world in a build instance"
+commands.allow = ["host_start"]
+
+[[permission]]
+identifier = "allow-host-send-command"
+description = "Send a console command to a hosted server"
+commands.allow = ["host_send_command"]
+
+[[permission]]
+identifier = "allow-host-stop"
+description = "Stop a hosted server (save, then kill after a timeout)"
+commands.allow = ["host_stop"]
+
+[[permission]]
+identifier = "allow-host-status"
+description = "List hosted servers and their state"
+commands.allow = ["host_status"]
+
+[[permission]]
+identifier = "allow-host-logs"
+description = "Read the recent console lines of a hosted server"
+commands.allow = ["host_logs"]
+
+[[permission]]
+identifier = "allow-host-free-port"
+description = "Find a free TCP port for a hosted server"
+commands.allow = ["host_free_port"]
+
+[[permission]]
+identifier = "allow-host-lan-addresses"
+description = "List this PC's LAN and Tailscale IPv4 addresses"
+commands.allow = ["host_lan_addresses"]
+
+[[set]]
+identifier = "world-host"
+description = "Host a build's world as a local dedicated server"
+permissions = [
+  "allow-host-prepare",
+  "allow-host-mods",
+  "allow-host-start",
+  "allow-host-send-command",
+  "allow-host-stop",
+  "allow-host-status",
+  "allow-host-logs",
+  "allow-host-free-port",
+  "allow-host-lan-addresses",
+]

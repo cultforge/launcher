@@ -278,7 +278,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input({ i
       )}
     >
       {icon && <span className="shrink-0 text-fg-3">{icon}</span>}
-      <input ref={ref} className={cn("min-w-0 flex-1 bg-transparent text-[13px] text-fg outline-none placeholder:text-fg-4", className)} {...rest} />
+      <input ref={ref} autoComplete="off" spellCheck={false} className={cn("min-w-0 flex-1 bg-transparent text-[13px] text-fg outline-none placeholder:text-fg-4", className)} {...rest} />
       {right}
     </label>
   );

@@ -123,6 +123,11 @@ identifier = "allow-list-display-resolutions"
 description = "List resolution presets up to the primary monitor size"
 commands.allow = ["list_display_resolutions"]
 
+[[permission]]
+identifier = "allow-import-world"
+description = "Import a world folder or zip into an instance saves folder"
+commands.allow = ["import_world"]
+
 [[set]]
 identifier = "minecraft-options"
 description = "Minecraft options.txt, mod enable/disable, and build instances"
@@ -138,6 +143,7 @@ permissions = [
   "allow-open-instance-subdir",
   "allow-pick-content-files",
   "allow-import-instance-files",
+  "allow-import-world",
   "allow-duplicate-build-instance",
   "allow-export-build-pack",
   "allow-read-build-notes",

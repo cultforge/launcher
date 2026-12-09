@@ -2,22 +2,24 @@ import { create } from "zustand";
 import type { ContentKind, ProjectKind } from "@/data/types";
 
 export type BuildTab = "overview" | "content" | "worlds" | "settings" | "backups";
-export type GuildTab = "home" | "chat" | "builds" | "servers" | "members" | "rankings" | "manage";
+export type GuildTab = "home" | "chat" | "events" | "builds" | "servers" | "members" | "rankings" | "discord" | "manage";
 export type FriendsTab = "online" | "all" | "requests";
-export type SettingsSection = "appearance" | "game" | "java" | "storage" | "notifications" | "account" | "shortcuts" | "about";
+export type SettingsSection = "appearance" | "game" | "java" | "storage" | "notifications" | "account" | "backup" | "shortcuts" | "about";
 
 export type Route =
+  | { to: "home" }
   | { to: "play" }
+  | { to: "space"; userId?: string }
   | { to: "build"; id: string; tab?: BuildTab; contentKind?: ContentKind | "all"; filter?: "updates"; /** Prefill the content search. */ q?: string }
   | { to: "store"; q?: string; kind?: ProjectKind; target?: string; /** Project id or slug to open. */ project?: string }
-  | { to: "guilds"; tab?: GuildTab; guildId?: string }
+  | { to: "guilds"; tab?: GuildTab; guildId?: string; channel?: string }
   | { to: "servers" }
   | { to: "friends"; tab?: FriendsTab }
   | { to: "settings"; section?: SettingsSection };
 
-export type Area = "play" | "store" | "guilds" | "servers" | "friends" | "settings";
+export type Area = "home" | "play" | "store" | "guilds" | "servers" | "friends" | "settings";
 
-export const areaOf = (r: Route): Area => (r.to === "build" ? "play" : r.to);
+export const areaOf = (r: Route): Area => (r.to === "build" ? "play" : r.to === "space" ? "settings" : r.to);
 
 /** Pages keep their state while only sub-tabs change, so the key ignores tabs. */
 export function routeKey(r: Route): string {
@@ -34,7 +36,11 @@ export function routeFromHash(hash: string): Route {
       if (parts[1] === "p" && parts[2]) return { to: "store", project: decodeURIComponent(parts[2]) };
       return { to: "store", q: parts[1] ? decodeURIComponent(parts[1]) : undefined };
     case "guilds":
-      return { to: "guilds", tab: parts[1] as GuildTab | undefined };
+      return { to: "guilds", tab: parts[1] as GuildTab | undefined, channel: parts[2] ? decodeURIComponent(parts[2]) : undefined };
+    case "play":
+      return { to: "play" };
+    case "space":
+      return { to: "space", userId: parts[1] };
     case "servers":
       return { to: "servers" };
     case "friends":
@@ -42,7 +48,7 @@ export function routeFromHash(hash: string): Route {
     case "settings":
       return { to: "settings", section: parts[1] as SettingsSection | undefined };
     default:
-      return { to: "play" };
+      return { to: "home" };
   }
 }
 
@@ -55,7 +61,7 @@ interface NavState {
 }
 
 export const useNav = create<NavState>()((set) => ({
-  route: typeof window === "undefined" ? { to: "play" } : routeFromHash(window.location.hash),
+  route: typeof window === "undefined" ? { to: "home" } : routeFromHash(window.location.hash),
   stack: [],
   go: (r) =>
     set((s) => {

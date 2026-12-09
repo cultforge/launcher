@@ -42,6 +42,14 @@ export interface Prefs {
   notifyGuild: boolean;
   osNotifications: boolean;
   telemetry: boolean;
+  /** Tenor API key for the GIF picker (empty = GIF search off). */
+  tenorKey: string;
+  /** Discord server shown on Home (id or widget link). */
+  discordSource: string;
+  /** Splash screen on start. */
+  splash: boolean;
+  /** Bottom-right status tray. */
+  tray: boolean;
 }
 
 const DEFAULT_PREFS: Prefs = {
@@ -62,6 +70,10 @@ const DEFAULT_PREFS: Prefs = {
   notifyGuild: true,
   osNotifications: false,
   telemetry: false,
+  tenorKey: "",
+  discordSource: "",
+  splash: true,
+  tray: true,
 };
 
 interface UiState {

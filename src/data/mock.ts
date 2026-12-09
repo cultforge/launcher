@@ -115,14 +115,14 @@ export const builds: Build[] = [
     id: "b-iron", name: "Iron & Steam", mc: "1.20.1", loader: "forge", loaderVersion: "47.3.0", kind: "guild", guildId: "g-ash",
     status: "ready", hues: [32, 195], sizeMB: 6820, playtimeMin: 12960, lastPlayed: NOW - 26 * H, createdAt: NOW - 140 * D,
     memoryMB: 10240, java: 17, resolution: "2560x1440", fullscreen: true, jvmArgs: "-XX:+UseZGC",
-    afterLaunch: "hide", favorite: true, tags: ["Guild", "Industry"], notes: "",
+    afterLaunch: "hide", favorite: true, tags: ["Guild", "Industry"], notes: "", releaseVersion: "4.1.3", guildSync: { missing: 3, changed: 1, checkedAt: NOW - 10 * 60_000 },
     description: "The Ashen Order's main industrial pack.", options: OPTIONS("0.3", "12"),
   },
   {
     id: "b-hard", name: "Hardcore S3", mc: "1.21.1", loader: "neoforge", loaderVersion: "21.1.77", kind: "guild", guildId: "g-ash",
     status: "syncing", hues: [355, 268], sizeMB: 3900, playtimeMin: 1840, lastPlayed: NOW - 5 * D, createdAt: NOW - 30 * D,
     memoryMB: 8192, java: 21, resolution: "1920x1080", fullscreen: true, jvmArgs: "-XX:+UseG1GC",
-    afterLaunch: "hide", favorite: false, tags: ["Guild", "Hardcore"], notes: "",
+    afterLaunch: "hide", favorite: false, tags: ["Guild", "Hardcore"], notes: "", releaseVersion: "3.0.4",
     description: "One life. Season 3 of the Ashen hardcore server.", options: OPTIONS("0.25", "10"),
   },
   {
@@ -407,6 +407,8 @@ export const guilds: Guild[] = [
   {
     id: "g-ash", name: "Ashen Order", tag: "ASH", motto: "Build loud. Raid louder.", level: 14, xp: 68_400, xpNext: 80_000,
     members: 128, online: 23, hues: [16, 270], role: "Officer", founded: NOW - 410 * D, channels: ["general", "builds", "raids", "trading", "screenshots"],
+    discordSource: "112233445566778899",
+    topics: { general: "Say hi, plan raids, share wins.", builds: "Show off what you made. Screenshots welcome.", raids: "Friday 20:00 UTC. Sign up in the event.", trading: "Diamonds for brass. No scams." },
   },
   {
     id: "g-tide", name: "Tidewardens", tag: "TDE", motto: "Ocean monuments, one sponge at a time.", level: 6, xp: 9_100, xpNext: 15_000,

@@ -339,7 +339,15 @@ export const useApp = create<AppState>()((set, get) => ({
       case "build-ready":
         set((s) => ({
           builds: s.builds.map((b) =>
-            b.id === effect.buildId ? { ...b, status: "ready", sizeMB: b.sizeMB || Math.round(380 + Math.random() * 400) } : b,
+            b.id === effect.buildId
+              ? {
+                  ...b,
+                  status: "ready",
+                  sizeMB: b.sizeMB || Math.round(380 + Math.random() * 400),
+                  releaseVersion: b.kind === "guild" ? (useGuilds.getState().releases.find((r) => r.buildId === b.id)?.version ?? b.releaseVersion) : b.releaseVersion,
+                  guildSync: undefined,
+                }
+              : b,
           ),
         }));
         break;

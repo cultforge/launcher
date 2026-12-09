@@ -1,6 +1,12 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Bell, Coffee, FolderOpen, Gamepad2, HardDrive, Info, Keyboard, LogOut, Palette, Sparkles, Trash, User } from "lucide-react";
+import { Bell, Box, CloudUpload, Coffee, FolderOpen, Gamepad2, HardDrive, Info, Keyboard, Layers, LogOut, Palette, Sparkles, Trash, User } from "lucide-react";
+import { DiscordWidget } from "@/components/discord/DiscordWidget";
+import { CloudBackup } from "@/components/settings/CloudBackup";
+import { RankBadge, RankLadder } from "@/components/ui/Rank";
+import { Modal, ModalHeader } from "@/components/ui/Overlay";
+import { dataDirLabel, platformName } from "@/lib/platform";
+import { useMyRank } from "@/stores/profile";
 import { SHORTCUTS } from "@/components/shell/GlobalModals";
 import { Cover, Logo } from "@/components/ui/Art";
 import { Button, HoldButton } from "@/components/ui/Button";
@@ -26,6 +32,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
   { id: "storage", label: "Storage", icon: <HardDrive className="size-4" /> },
   { id: "notifications", label: "Notifications", icon: <Bell className="size-4" /> },
   { id: "account", label: "Account", icon: <User className="size-4" /> },
+  { id: "backup", label: "Backup", icon: <CloudUpload className="size-4" /> },
   { id: "shortcuts", label: "Shortcuts", icon: <Keyboard className="size-4" /> },
   { id: "about", label: "About", icon: <Info className="size-4" /> },
 ];
@@ -107,6 +114,12 @@ function Appearance() {
         </Row>
         <Row title="Lobby music" hint="Plays quietly in the launcher, stops when the game starts.">
           <Switch checked={prefs.music} onChange={(v) => set("music", v)} />
+        </Row>
+        <Row title="Splash screen" hint="The CultForge intro while the launcher starts its services.">
+          <Switch checked={prefs.splash} onChange={(v) => set("splash", v)} />
+        </Row>
+        <Row title="Status tray" hint="The small always-on bar at the bottom right: connection, downloads, friends, Discord, memory.">
+          <Switch checked={prefs.tray} onChange={(v) => set("tray", v)} />
         </Row>
       </Section>
     </>
@@ -210,9 +223,9 @@ function Storage() {
   return (
     <Section title="Storage" hint="Where builds and downloads live.">
       {[
-        ["Builds", "%APPDATA%\\CultForge\\instances", "9.8 GB"],
-        ["Shared cache", "%APPDATA%\\CultForge\\cache", "2.1 GB"],
-        ["Java runtimes", "%APPDATA%\\CultForge\\runtimes", "640 MB"],
+        ["Builds", `${dataDirLabel}/instances`, "9.8 GB"],
+        ["Shared cache", `${dataDirLabel}/cache`, "2.1 GB"],
+        ["Java runtimes", `${dataDirLabel}/runtimes`, "640 MB"],
       ].map(([label, path, used]) => (
         <Row key={label} title={label} hint={<span className="font-mono text-[11.5px]">{path}</span>}>
           <span className="text-[12.5px] text-fg-3 tabular">{used}</span>
@@ -244,7 +257,7 @@ function Notifications() {
       <Row title="Guild news and events" hint="Pinned posts and event reminders.">
         <Switch checked={prefs.notifyGuild} onChange={(v) => set("notifyGuild", v)} />
       </Row>
-      <Row title="Windows notifications" hint="Show them even while CultForge is in the tray.">
+      <Row title={`${platformName} notifications`} hint="Show them even while CultForge is in the tray.">
         <Switch checked={prefs.osNotifications} onChange={(v) => set("osNotifications", v)} />
       </Row>
     </Section>
@@ -253,6 +266,10 @@ function Notifications() {
 
 function Account() {
   const me = useSocial((s) => s.me);
+  const rank = useMyRank();
+  const prefs = useUi((s) => s.prefs);
+  const set = useUi((s) => s.setPref);
+  const [ladder, setLadder] = useState(false);
   const providers: [string, boolean][] = [
     ["Google", true],
     ["GitHub", true],
@@ -274,9 +291,52 @@ function Account() {
             <Button size="sm" variant="secondary" onClick={() => copy(`cultforge.com/u/${me.handle}`, "Profile link copied")}>
               Copy profile link
             </Button>
+            <Button size="sm" variant="primary" icon={<Box className="size-3.5" />} onClick={() => useNav.getState().go({ to: "space" })}>
+              Enter your space
+            </Button>
           </div>
         </Card>
       </section>
+      <section className="mb-8">
+        <h2 className="text-[20px] font-semibold tracking-tight">Rank</h2>
+        <p className="mt-1 text-[13px] text-fg-3">XP comes from playtime, sessions, builds and your CultForge score. Thirty ranks in six tiers.</p>
+        <Card className="mt-4 flex items-center gap-4 p-5">
+          <RankBadge p={rank} />
+          <div className="flex-1" />
+          <Button size="sm" variant="secondary" icon={<Layers className="size-3.5" />} onClick={() => setLadder(true)}>
+            All ranks
+          </Button>
+        </Card>
+        <Modal open={ladder} onClose={() => setLadder(false)} label="Ranks" className="w-[min(760px,calc(100vw-48px))]">
+          <ModalHeader title="Ranks" sub="Six tiers, five levels each." onClose={() => setLadder(false)} />
+          <div className="max-h-[70vh] overflow-y-auto px-6 pb-6">
+            <RankLadder current={rank.rank.level} />
+          </div>
+        </Modal>
+      </section>
+      <section className="mb-8">
+        <h2 className="text-[20px] font-semibold tracking-tight">Discord</h2>
+        <p className="mt-1 text-[13px] text-fg-3">
+          Show a Discord server on Home and in the status tray: who's online, who's playing, who's in voice. Paste the server ID or its widget link. The server needs Server Settings → Widget → Enable Server Widget.
+        </p>
+        <DiscordWidget className="mt-4" source={prefs.discordSource} onSource={(v) => set("discordSource", v)} title="Your Discord" />
+        {prefs.discordSource && (
+          <Button className="mt-2" size="sm" variant="ghost" onClick={() => set("discordSource", "")}>
+            Disconnect
+          </Button>
+        )}
+      </section>
+      <Section title="Chat" hint="GIF search in guild chat uses Tenor. Pasted GIF and image links always show inline.">
+        <Row title="Tenor API key" hint={prefs.tenorKey ? "GIF search is on. The key stays on this PC and is left out of backups." : "Add a free key from the GIF button in any guild chat."}>
+          {prefs.tenorKey ? (
+            <Button size="sm" variant="ghost" onClick={() => set("tenorKey", "")}>
+              Remove key
+            </Button>
+          ) : (
+            <Chip>Off</Chip>
+          )}
+        </Row>
+      </Section>
       {!native && <Section title="Sign-in methods" hint="Use any linked account to sign in.">
         {providers.map(([p, linked]) => (
           <Row key={p} title={p} hint={linked ? "Linked" : "Not linked"}>
@@ -333,7 +393,7 @@ function About() {
           <div className="flex-1">
             <div className="text-[20px] font-semibold tracking-tight">CultForge</div>
             <div className="text-[12.5px] text-fg-3">
-              Gen3 preview · 0.1.0 · {native ? "desktop, reading builds from %APPDATA%\\CultForge" : "browser preview with sample builds"}
+              Gen3 preview · 0.1.0 · {native ? `${platformName} · reading builds from ${dataDirLabel}` : "browser preview with sample builds"}
             </div>
           </div>
           <Button
@@ -396,6 +456,7 @@ export function SettingsPage({ route }: { route: SettingsRoute }) {
             {section === "storage" && <Storage />}
             {section === "notifications" && <Notifications />}
             {section === "account" && <Account />}
+            {section === "backup" && <CloudBackup />}
             {section === "shortcuts" && <Shortcuts />}
             {section === "about" && <About />}
           </motion.div>

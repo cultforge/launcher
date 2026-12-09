@@ -1,12 +1,15 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import { cn } from "@/lib/cn";
+import { Portal, useFloating, type Side } from "./Float";
 
-const POS = {
-  bottom: "top-full mt-2 left-1/2 -translate-x-1/2",
-  top: "bottom-full mb-2 left-1/2 -translate-x-1/2",
-  right: "left-full ml-3 top-1/2 -translate-y-1/2",
-  left: "right-full mr-2 top-1/2 -translate-y-1/2",
-};
+const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
+/** Shortcut label for this platform: "Ctrl K" reads "⌘ K" on macOS. */
+export function keyLabel(k: string): string {
+  if (!IS_MAC) return k;
+  return k.replace(/\bCtrl\b/g, "⌘").replace(/\bAlt\b/g, "⌥").replace(/\bShift\b/g, "⇧");
+}
 
 export function Kbd({ children, className }: { children: ReactNode; className?: string }) {
   return (
@@ -16,11 +19,15 @@ export function Kbd({ children, className }: { children: ReactNode; className?: 
         className,
       )}
     >
-      {children}
+      {typeof children === "string" ? keyLabel(children) : children}
     </kbd>
   );
 }
 
+/**
+ * Hover/focus label. Rendered in a portal so cards with `overflow: hidden`
+ * and the window edge never cut it off.
+ */
 export function Tooltip({
   label,
   kbd,
@@ -30,23 +37,46 @@ export function Tooltip({
 }: {
   label: ReactNode;
   kbd?: string;
-  side?: keyof typeof POS;
+  side?: Side;
   children: ReactNode;
   className?: string;
 }) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLSpanElement>(null);
+  const tip = useRef<HTMLSpanElement>(null);
+  const timer = useRef(0);
+  const { style } = useFloating(open, anchor, tip, { side, align: "center", offset: side === "right" ? 10 : 8 });
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const show = () => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setOpen(true), 320);
+  };
+  const hide = () => {
+    window.clearTimeout(timer.current);
+    setOpen(false);
+  };
   return (
-    <span className={cn("group/tt relative inline-flex", className)}>
+    <span ref={anchor} className={cn("relative inline-flex", className)} onPointerEnter={show} onPointerLeave={hide} onPointerDown={hide} onFocus={show} onBlur={hide}>
       {children}
-      <span
-        role="tooltip"
-        className={cn(
-          "pointer-events-none absolute z-[70] flex scale-95 items-center gap-2 whitespace-nowrap rounded-lg border border-line-2 bg-ink-3 px-2 py-1 text-[11.5px] font-medium text-fg opacity-0 shadow-2xl transition duration-150 group-hover/tt:scale-100 group-hover/tt:opacity-100 group-hover/tt:delay-300",
-          POS[side],
-        )}
-      >
-        {label}
-        {kbd && <Kbd>{kbd}</Kbd>}
-      </span>
+      <Portal>
+        <AnimatePresence>
+          {open && (
+            <motion.span
+              ref={tip}
+              role="tooltip"
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              transition={{ duration: 0.12 }}
+              style={style}
+              className="pointer-events-none z-[210] flex items-center gap-2 whitespace-nowrap rounded-lg border border-line-2 bg-ink-3 px-2 py-1 text-[11.5px] font-medium text-fg shadow-2xl"
+            >
+              {label}
+              {kbd && <Kbd>{kbd}</Kbd>}
+            </motion.span>
+          )}
+        </AnimatePresence>
+      </Portal>
     </span>
   );
 }

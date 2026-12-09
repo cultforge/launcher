@@ -1,18 +1,25 @@
 import { useEffect } from "react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { CommandPalette } from "@/components/shell/CommandPalette";
+import { ErrorBoundary } from "@/components/shell/ErrorBoundary";
 import { GlobalModals } from "@/components/shell/GlobalModals";
 import { OfflineBanner } from "@/components/shell/OfflineBanner";
 import { Panels } from "@/components/shell/Panels";
 import { Rail } from "@/components/shell/Rail";
 import { previewSignIn, SignInScreen } from "@/components/shell/SignIn";
 import { SessionDock } from "@/components/shell/SessionDock";
+import { Splash } from "@/components/shell/Splash";
+import { autoBackupOnStart } from "@/components/settings/CloudBackup";
+import { StatusTray } from "@/components/shell/StatusTray";
 import { TitleBar } from "@/components/shell/TitleBar";
 import { Toaster } from "@/components/shell/Toaster";
 import { useGlobalHotkeys } from "@/lib/useGlobalHotkeys";
+import { isLinux, isMac } from "@/lib/platform";
 import { BuildPage } from "@/pages/BuildPage";
 import { FriendsPage } from "@/pages/FriendsPage";
 import { GuildsPage } from "@/pages/GuildsPage";
+import { HomePage } from "@/pages/HomePage";
+import { SpacePage } from "@/pages/SpacePage";
 import { PlayPage } from "@/pages/PlayPage";
 import { ServersPage } from "@/pages/ServersPage";
 import { SettingsPage } from "@/pages/SettingsPage";
@@ -23,12 +30,17 @@ import { startAccount } from "@/stores/account";
 import { startNative } from "@/stores/native";
 import { startGuildsLive } from "@/stores/guildsLive";
 import { startSocialLive } from "@/stores/socialLive";
+import { startProfile } from "@/stores/profile";
 import { launch, useSession } from "@/stores/session";
 import { routeKey, useNav, type Route } from "@/stores/nav";
 import { useUi } from "@/stores/ui";
 
 function Page({ route }: { route: Route }) {
   switch (route.to) {
+    case "home":
+      return <HomePage />;
+    case "space":
+      return <SpacePage route={route} />;
     case "play":
       return <PlayPage />;
     case "build":
@@ -56,7 +68,9 @@ export default function App() {
     const el = document.documentElement;
     el.dataset.accent = accent;
     el.dataset.surface = surface;
-  }, [accent, surface]);
+    el.dataset.motion = motionPref;
+    el.dataset.platform = isMac ? "mac" : isLinux ? "linux" : "windows";
+  }, [accent, surface, motionPref]);
 
   useEffect(() => startEngine(), []);
   useEffect(() => {
@@ -64,6 +78,8 @@ export default function App() {
     startSocialLive();
     startGuildsLive();
     startAccount();
+    startProfile();
+    window.setTimeout(() => void autoBackupOnStart(), 20_000);
     previewSignIn();
   }, []);
   useGlobalHotkeys();
@@ -101,7 +117,9 @@ export default function App() {
                 transition={{ duration: 0.18, ease: [0.2, 0.9, 0.1, 1] }}
                 className="absolute inset-0 overflow-y-auto"
               >
-                <Page route={route} />
+                <ErrorBoundary resetKey={routeKey(route)} label={route.to}>
+                  <Page route={route} />
+                </ErrorBoundary>
               </motion.div>
             </AnimatePresence>
             <SessionDock />
@@ -110,7 +128,9 @@ export default function App() {
         <Panels />
         <CommandPalette />
         <GlobalModals />
+        <StatusTray />
         <Toaster />
+        <Splash />
       </div>
     </MotionConfig>
   );
