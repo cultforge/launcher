@@ -11,6 +11,7 @@ import { useJobs } from "@/stores/jobs";
 import { go, useNav, type Route } from "@/stores/nav";
 import { useSocial } from "@/stores/social";
 import { useUi } from "@/stores/ui";
+import { useAccount } from "@/stores/account";
 
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 const win = () => (isTauri ? getCurrentWindow() : null);
@@ -94,6 +95,7 @@ export function TitleBar() {
   const panel = useUi((s) => s.panel);
   const togglePanel = useUi((s) => s.togglePanel);
   const connection = useUi((s) => s.connection);
+  const signedIn = useAccount((s) => s.status === "signed-in" || s.status === "preview");
   const unread = useSocial((s) => s.notices.reduce((a, n) => a + (n.read ? 0 : 1), 0));
   const dmUnread = useSocial((s) => s.threads.reduce((a, t) => a + t.unread, 0));
   const me = useSocial((s) => s.me);
@@ -145,9 +147,14 @@ export function TitleBar() {
         <IconButton label="Messages" kbd="Ctrl M" badge={dmUnread} active={panel === "messages"} onClick={() => togglePanel("messages")}>
           <MessagesSquare className="size-[17px]" />
         </IconButton>
-        <Tooltip label={`${me.name} · @${me.handle}`}>
-          <button type="button" aria-label="Account" className="ml-1 rounded-full" onClick={() => go({ to: "settings", section: "account" })}>
-            <Avatar name={me.name} hue={me.hue} size={26} presence={connection === "online" ? "online" : "offline"} />
+        <Tooltip label={signedIn ? `${me.name} · @${me.handle}` : "Sign in"}>
+          <button
+            type="button"
+            aria-label={signedIn ? "Account" : "Sign in"}
+            className="ml-1 rounded-full"
+            onClick={() => (signedIn ? go({ to: "settings", section: "account" }) : useAccount.getState().showSignIn())}
+          >
+            <Avatar name={me.name} hue={me.hue} src={me.avatar} size={26} presence={connection === "online" ? "online" : "offline"} />
           </button>
         </Tooltip>
         <WindowControls />

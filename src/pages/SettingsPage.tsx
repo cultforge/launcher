@@ -15,6 +15,7 @@ import { installJava } from "@/stores/native";
 import { useNav, type Route, type SettingsSection } from "@/stores/nav";
 import { useSocial } from "@/stores/social";
 import { ACCENTS, toast, useUi } from "@/stores/ui";
+import { useAccount } from "@/stores/account";
 
 type SettingsRoute = Extract<Route, { to: "settings" }>;
 
@@ -265,10 +266,10 @@ function Account() {
         <Card className="mt-4 overflow-hidden">
           <Cover hues={[me.hue, (me.hue + 60) % 360]} seed={me.handle} className="h-24" markClassName="h-[120%] right-[4%]" />
           <div className="flex items-end gap-4 px-5 pb-5">
-            <Avatar name={me.name} hue={me.hue} size={72} className="-mt-9 ring-4 ring-ink-1" />
+            <Avatar name={me.name} hue={me.hue} src={me.avatar} size={72} className="-mt-9 ring-4 ring-ink-1" />
             <div className="min-w-0 flex-1 pb-1">
               <div className="text-[18px] font-semibold">{me.name}</div>
-              <div className="text-[12.5px] text-fg-3">@{me.handle} · in-game name {me.name}</div>
+              <div className="text-[12.5px] text-fg-3">@{me.handle} · in-game name {me.name}{me.email ? ` · ${me.email}` : ""}</div>
             </div>
             <Button size="sm" variant="secondary" onClick={() => copy(`cultforge.com/u/${me.handle}`, "Profile link copied")}>
               Copy profile link
@@ -276,7 +277,7 @@ function Account() {
           </div>
         </Card>
       </section>
-      <Section title="Sign-in methods" hint="Use any linked account to sign in.">
+      {!native && <Section title="Sign-in methods" hint="Use any linked account to sign in.">
         {providers.map(([p, linked]) => (
           <Row key={p} title={p} hint={linked ? "Linked" : "Not linked"}>
             <Button size="sm" variant={linked ? "ghost" : "secondary"} onClick={() => toast({ title: linked ? `${p} unlinked` : `Finish linking ${p} in your browser` })}>
@@ -284,18 +285,23 @@ function Account() {
             </Button>
           </Row>
         ))}
-      </Section>
+      </Section>}
       <Section title="Session">
         <Row title="Sign out" hint="Local builds stay on this PC.">
-          <Button size="sm" variant="secondary" icon={<LogOut className="size-3.5" />} onClick={() => toast({ title: "Signed out" })}>
+          <Button
+            size="sm"
+            variant="secondary"
+            icon={<LogOut className="size-3.5" />}
+            onClick={() => (native ? void useAccount.getState().signOut() : toast({ title: "Signed out" }))}
+          >
             Sign out
           </Button>
         </Row>
-        <Row title="Delete account" hint="Removes your profile, friends and guild memberships. Builds on this PC are not deleted.">
+        {!native && <Row title="Delete account" hint="Removes your profile, friends and guild memberships. Builds on this PC are not deleted.">
           <HoldButton size="sm" duration={1600} icon={<Trash className="size-3.5" />} onConfirm={() => toast({ title: "Account deletion requested", body: "Check your email to confirm.", tone: "warn" })}>
             Hold to delete
           </HoldButton>
-        </Row>
+        </Row>}
       </Section>
     </>
   );

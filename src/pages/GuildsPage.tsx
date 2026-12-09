@@ -35,6 +35,7 @@ import { useBuildJob } from "@/stores/jobs";
 import { go, useNav, type GuildTab, type Route } from "@/stores/nav";
 import { useServers } from "@/stores/servers";
 import { useUi } from "@/stores/ui";
+import { AccountGate } from "@/components/shell/SignIn";
 
 type GuildRoute = Extract<Route, { to: "guilds" }>;
 
@@ -222,7 +223,7 @@ function HomeTab({ guild }: { guild: Guild }) {
           <div className="space-y-2">
             {online.slice(0, 8).map((m) => (
               <div key={m.id} className="flex items-center gap-2.5">
-                <Avatar name={m.name} hue={m.hue} size={28} presence={m.presence} />
+                <Avatar name={m.name} hue={m.hue} src={m.avatar} size={28} presence={m.presence} />
                 <span className="flex-1 text-[13px]">
                   {m.name}
                   {m.me && <span className="text-fg-3"> (you)</span>}
@@ -350,7 +351,7 @@ function ChatTab({ guild }: { guild: Guild }) {
         <div className="space-y-1.5">
           {online.map((m) => (
             <div key={m.id} className="flex items-center gap-2 text-[12.5px] text-fg-2">
-              <Avatar name={m.name} hue={m.hue} size={24} presence={m.presence} />
+              <Avatar name={m.name} hue={m.hue} src={m.avatar} size={24} presence={m.presence} />
               <span className="truncate">{m.name}</span>
             </div>
           ))}
@@ -461,7 +462,7 @@ function MembersTab({ guild }: { guild: Guild }) {
       <Card className="divide-y divide-line">
         {list.map((m) => (
           <div key={m.id} className="flex items-center gap-4 px-4 py-2.5">
-            <Avatar name={m.name} hue={m.hue} size={34} presence={m.presence} />
+            <Avatar name={m.name} hue={m.hue} src={m.avatar} size={34} presence={m.presence} />
             <div className="min-w-0 flex-1">
               <div className="text-[13.5px] font-medium">
                 {m.name}
@@ -509,7 +510,7 @@ function RankingsTab({ guild }: { guild: Guild }) {
           return (
             <Card key={m.id} className={cn("flex flex-col items-center p-5 text-center", place === 1 && "border-accent/40 bg-accent/[0.05] pb-8")}>
               <div className="relative">
-                <Avatar name={m.name} hue={m.hue} size={place === 1 ? 64 : 52} />
+                <Avatar name={m.name} hue={m.hue} src={m.avatar} size={place === 1 ? 64 : 52} />
                 <span className={cn("absolute -bottom-1 -right-1 grid size-6 place-items-center rounded-full text-[11px] font-bold ring-4 ring-ink-1", place === 1 ? "bg-accent text-accent-ink" : "bg-ink-4 text-fg")}>{place}</span>
               </div>
               <div className="mt-3 text-[14px] font-semibold">{m.name}</div>
@@ -523,7 +524,7 @@ function RankingsTab({ guild }: { guild: Guild }) {
         {ranked.slice(3).map((m, i) => (
           <div key={m.id} className={cn("flex items-center gap-4 px-4 py-2.5", m.me && "bg-accent/[0.06]")}>
             <span className="w-6 text-right text-[12.5px] text-fg-3 tabular">{i + 4}</span>
-            <Avatar name={m.name} hue={m.hue} size={28} />
+            <Avatar name={m.name} hue={m.hue} src={m.avatar} size={28} />
             <span className="flex-1 text-[13px]">
               {m.name}
               {m.me && <span className="text-fg-3"> (you)</span>}
@@ -632,6 +633,14 @@ function ManageTab({ guild }: { guild: Guild }) {
 /* ---------------------------------------------------------------------- page */
 
 export function GuildsPage({ route }: { route: GuildRoute }) {
+  return (
+    <AccountGate icon={<Shield className="size-5" />} what="your guilds">
+      <Guilds route={route} />
+    </AccountGate>
+  );
+}
+
+function Guilds({ route }: { route: GuildRoute }) {
   const guild = useGuilds((s) => s.guilds.find((g) => g.id === s.activeId));
   const servers = useServers((s) => s.servers);
   const replace = useNav((s) => s.replace);

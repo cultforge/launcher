@@ -13,6 +13,7 @@ import { useNow } from "@/lib/hooks";
 import { useApp } from "@/stores/app";
 import { useNav, type FriendsTab, type Route } from "@/stores/nav";
 import { useSocial } from "@/stores/social";
+import { AccountGate } from "@/components/shell/SignIn";
 
 type FriendsRoute = Extract<Route, { to: "friends" }>;
 
@@ -24,7 +25,7 @@ function PlayingCard({ f }: { f: Friend }) {
     <Card className="overflow-hidden">
       <Cover hues={build?.hues ?? [f.hue, (f.hue + 60) % 360]} seed={build?.id ?? f.id} className="h-24" markClassName="h-[120%] right-[3%]">
         <div className="flex h-full items-end gap-3 p-4">
-          <Avatar name={f.name} hue={f.hue} size={44} presence={f.presence} className="ring-4 ring-black" />
+          <Avatar name={f.name} hue={f.hue} src={f.avatar} size={44} presence={f.presence} className="ring-4 ring-black" />
           <div className="min-w-0 pb-0.5">
             <div className="text-[15px] font-semibold">{f.name}</div>
             <div className="text-[11.5px] text-fg-2">@{f.handle}</div>
@@ -63,7 +64,7 @@ function FriendRow({ f }: { f: Friend }) {
   const status = f.presence === "playing" ? `Playing ${f.activity?.buildName}` : f.presence === "online" ? "Online" : f.presence === "away" ? "Away" : `Last seen ${ago(f.lastSeen).toLowerCase()}`;
   return (
     <motion.div layout className="group flex items-center gap-3.5 rounded-xl px-3 py-2.5 hover:bg-white/[0.03]">
-      <Avatar name={f.name} hue={f.hue} size={36} presence={f.presence} />
+      <Avatar name={f.name} hue={f.hue} src={f.avatar} size={36} presence={f.presence} />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <span className="text-[13.5px] font-medium">{f.name}</span>
@@ -100,6 +101,14 @@ function FriendRow({ f }: { f: Friend }) {
 }
 
 export function FriendsPage({ route }: { route: FriendsRoute }) {
+  return (
+    <AccountGate icon={<Users className="size-5" />} what="your friends">
+      <Friends route={route} />
+    </AccountGate>
+  );
+}
+
+function Friends({ route }: { route: FriendsRoute }) {
   const friends = useSocial((s) => s.friends);
   const requests = useSocial((s) => s.requests);
   const accept = useSocial((s) => s.accept);
@@ -195,7 +204,7 @@ export function FriendsPage({ route }: { route: FriendsRoute }) {
                 <Card className="p-1.5">
                   {incoming.map((r) => (
                     <div key={r.id} className="flex items-center gap-3.5 rounded-xl px-3 py-3">
-                      <Avatar name={r.name} hue={r.hue} size={40} />
+                      <Avatar name={r.name} hue={r.hue} src={r.avatar} size={40} />
                       <div className="min-w-0 flex-1">
                         <div className="text-[13.5px] font-medium">
                           {r.name} <span className="text-[12px] font-normal text-fg-4">@{r.handle}</span>
@@ -222,7 +231,7 @@ export function FriendsPage({ route }: { route: FriendsRoute }) {
                   {outgoing.length ? (
                     outgoing.map((r) => (
                       <div key={r.id} className="flex items-center gap-3 py-1.5">
-                        <Avatar name={r.name} hue={r.hue} size={28} />
+                        <Avatar name={r.name} hue={r.hue} src={r.avatar} size={28} />
                         <span className="flex-1 text-[13px]">@{r.handle}</span>
                         <Button size="xs" variant="ghost" onClick={() => decline(r.id)}>
                           Cancel

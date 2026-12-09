@@ -1,6 +1,8 @@
 import { AnimatePresence, motion } from "motion/react";
 import { CloudOff, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { native } from "@/backend/tauri";
+import { useAccount } from "@/stores/account";
 import { toast, useUi } from "@/stores/ui";
 
 export function OfflineBanner() {
@@ -20,6 +22,7 @@ export function OfflineBanner() {
               variant="ghost"
               icon={<RefreshCw className="size-3" />}
               onClick={() => {
+                if (native) return void useAccount.getState().start();
                 setConnection("online");
                 toast({ title: "Back online", tone: "ok" });
               }}

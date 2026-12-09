@@ -99,7 +99,7 @@ function useCommands(open: boolean): Cmd[] {
         group: "Friends",
         label: `Message ${f.name}`,
         hint: f.activity ? `Playing ${f.activity.buildName}` : f.presence === "away" ? "Away" : "Online",
-        icon: <Avatar name={f.name} hue={f.hue} size={22} presence={f.presence} />,
+        icon: <Avatar name={f.name} hue={f.hue} src={f.avatar} size={22} presence={f.presence} />,
         keywords: f.handle,
         run: () => openThread(f.id),
       });

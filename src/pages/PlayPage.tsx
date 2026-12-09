@@ -273,7 +273,7 @@ function FriendsWidget() {
       <div className="-mx-2 space-y-0.5">
         {active.map((f) => (
           <div key={f.id} className="group flex items-center gap-3 rounded-xl px-2 py-1.5 hover:bg-white/[0.03]">
-            <Avatar name={f.name} hue={f.hue} size={32} presence={f.presence} />
+            <Avatar name={f.name} hue={f.hue} src={f.avatar} size={32} presence={f.presence} />
             <div className="min-w-0 flex-1">
               <div className="text-[13px] font-medium">{f.name}</div>
               <div className="truncate text-[11.5px] text-fg-3">

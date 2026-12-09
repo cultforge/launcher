@@ -179,6 +179,15 @@ export type NewContent = Omit<ContentItem, "id" | "buildId" | "enabled">;
 
 export type Presence = "playing" | "online" | "away" | "offline";
 
+export interface Me {
+  id: string;
+  name: string;
+  handle: string;
+  hue: number;
+  avatar?: string;
+  email?: string;
+}
+
 export interface Friend {
   id: string;
   name: string;
@@ -188,6 +197,7 @@ export interface Friend {
   activity?: { buildName: string; server?: string; serverId?: string; since: number };
   lastSeen?: number;
   guildTag?: string;
+  avatar?: string;
 }
 
 export interface FriendRequest {
@@ -198,6 +208,9 @@ export interface FriendRequest {
   direction: "in" | "out";
   at: number;
   mutual?: number;
+  avatar?: string;
+  /** The other person's user id (desktop). */
+  peerId?: string;
 }
 
 export interface NoticeCta {
@@ -221,6 +234,8 @@ export interface DmMessage {
   from: "me" | "them";
   text: string;
   at: number;
+  /** Shown before the server confirms it. */
+  pending?: boolean;
 }
 
 export interface DmThread {
@@ -272,6 +287,8 @@ export interface GuildMember {
   xp: number;
   joinedAt: number;
   me?: boolean;
+  avatar?: string;
+  userId?: string;
 }
 
 export interface ChatMsg {
