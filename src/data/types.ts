@@ -36,6 +36,29 @@ export interface Build {
   releaseVersion?: string;
   /** Guild builds: what the last file check against the guild release found. */
   guildSync?: { missing: number; changed: number; checkedAt: number };
+  /** Guild builds: what the last install/repair did (kept until the next one). */
+  guildReport?: GuildSyncReport;
+}
+
+/** One guild-build file that isn't installed and verified, and why. */
+export interface FileIssue {
+  path: string;
+  name: string;
+  reason: string;
+}
+
+/** Result of a guild build install or repair. Every file is counted once. */
+export interface GuildSyncReport {
+  at: number;
+  total: number;
+  inPlace: number;
+  added: number;
+  repaired: number;
+  removed: number;
+  downloadedBytes: number;
+  failed: FileIssue[];
+  /** Mods the guild lists but its server couldn't resolve to a download. */
+  unavailable: string[];
 }
 
 export interface ContentItem {
@@ -85,7 +108,7 @@ export interface Session {
   server?: string;
 }
 
-export type JobKind = "install" | "sync" | "java" | "update" | "backup" | "create" | "restore" | "launcher";
+export type JobKind = "install" | "sync" | "java" | "update" | "backup" | "create" | "restore" | "launcher" | "publish";
 export type JobState = "queued" | "running" | "paused" | "done" | "failed";
 
 export type JobEffect =
@@ -271,6 +294,10 @@ export interface Guild {
   discordSource?: string;
   /** Channel topics, by channel name. */
   topics?: Record<string, string>;
+  /** May publish guild build releases (owner, guild.edit, or a guild.builds.publish role permission). */
+  canPublish?: boolean;
+  /** May also list a build in the public catalog (owner or build.publish_public). */
+  canPublishPublic?: boolean;
 }
 
 export interface GuildPost {
@@ -326,6 +353,36 @@ export interface GuildRelease {
   changelog: string[];
   mods: number;
   hues: [number, number];
+  /** Build icon and banner (the server calls the banner "cover"). Optional; images can fail to load. */
+  icon?: string;
+  banner?: string;
+  tagline?: string;
+  /** Unpublished: only people who can publish see it. */
+  draft?: boolean;
+  /** From the install manifest, once loaded: download size is known, files counted. */
+  sizeKnown?: boolean;
+  files?: number;
+  /** The server couldn't make a file list (nothing installable yet). */
+  installable?: boolean;
+  /** What the release ships, for the release studio's diff. */
+  content?: ReleaseRef[];
+}
+
+export type ReleaseRefKind = "mod" | "shader" | "resourcepack";
+
+/** One project in a guild build release (server: required_mods / shaders / resource_packs entries). */
+export interface ReleaseRef {
+  kind: ReleaseRefKind;
+  name: string;
+  /** Modrinth slug or project id; the diff key. */
+  slug?: string;
+  projectId?: string;
+  versionId?: string;
+  version?: string;
+  sha512?: string;
+  sizeBytes?: number;
+  url?: string;
+  env?: "client" | "server" | "both";
 }
 
 export interface Server {

@@ -50,6 +50,8 @@ interface AccountState {
   cancel: () => void;
   completeProfile: (username: string, handle: string) => Promise<void>;
   signOut: () => Promise<void>;
+  /** Re-read "me" (after a handle or avatar change). */
+  refresh: () => Promise<void>;
   skip: () => void;
   /** Show the sign-in screen again (after "Play offline"). */
   showSignIn: () => void;
@@ -232,6 +234,18 @@ export const useAccount = create<AccountState>()((set, get) => {
       localStorage.removeItem(CACHE_KEY);
       set({ status: "signed-out", skipped: false, draft: undefined, error: undefined });
       onSignedOut();
+    },
+
+    refresh: async () => {
+      if (!native || get().status !== "signed-in") return;
+      try {
+        const me = mapProfile(await sc.send("api", "get_my_profile"));
+        if (!me) return;
+        localStorage.setItem(CACHE_KEY, JSON.stringify({ ...me, avatar: undefined }));
+        useSocial.setState({ me });
+      } catch {
+        /* keep the current profile */
+      }
     },
 
     skip: () => set({ skipped: true }),

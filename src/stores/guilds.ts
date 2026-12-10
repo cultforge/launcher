@@ -4,6 +4,7 @@ import type { ChatMsg, Guild, GuildMember, GuildPost, GuildRelease } from "@/dat
 import * as mock from "@/data/mock";
 import { uid } from "@/lib/rng";
 import { useApp } from "./app";
+import { simulateGuildSync } from "./guildMock";
 import * as live from "./guildsLive";
 import { toast } from "./ui";
 
@@ -20,7 +21,8 @@ interface GuildState {
   sendChat: (guildId: string, channel: string, text: string) => void;
   publish: (guildId: string, post: Pick<GuildPost, "kind" | "title" | "body" | "startsAt" | "tag">) => void;
   joinWithCode: (code: string) => boolean;
-  installRelease: (releaseId: string) => string | null;
+  /** Install, update, or (reinstall) check every file and repair what's wrong. Returns the build id at once. */
+  installRelease: (releaseId: string, opts?: { reinstall?: boolean }) => string | null;
   /** Load a channel's history (desktop; the preview has it all in memory). */
   openChannel: (guildId: string, channel: string) => void;
   /** Make an invite link for the guild. */
@@ -123,23 +125,14 @@ export const useGuilds = create<GuildState>()((set, get) => ({
     return true;
   },
 
-  installRelease: (releaseId) => {
-    if (native) return live.installRelease(releaseId);
+  installRelease: (releaseId, opts) => {
+    if (native) return live.installRelease(releaseId, opts);
     const r = get().releases.find((x) => x.id === releaseId);
     if (!r) return null;
-    if (r.buildId && useApp.getState().builds.some((b) => b.id === r.buildId)) return r.buildId;
-    const id = useApp.getState().createBuild({
-      name: r.name,
-      mc: r.mc,
-      loader: r.loader,
-      loaderVersion: mock.loaderVersions(r.loader, r.mc).recommended,
-      memoryMB: 8192,
-      kind: "guild",
-      guildId: r.guildId,
-      hues: r.hues,
-      sizeMB: r.sizeMB,
-    });
-    set((s) => ({ releases: s.releases.map((x) => (x.id === releaseId ? { ...x, buildId: id } : x)) }));
+    const existing = r.buildId && useApp.getState().builds.some((b) => b.id === r.buildId) ? r.buildId : undefined;
+    const id = existing ?? `b-${r.id}`;
+    simulateGuildSync(r, id, opts);
+    if (!existing) set((s) => ({ releases: s.releases.map((x) => (x.id === releaseId ? { ...x, buildId: id } : x)) }));
     return id;
   },
 }));

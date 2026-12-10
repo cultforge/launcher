@@ -98,13 +98,16 @@ export async function request<T>(path: string, init: { method?: string; query?: 
   return body as T;
 }
 
+/** Some server command ids contain "/", "'" or brackets; encode them as one path segment (the helper's route accepts slashes). */
+const sendPath = (module: string, command: string) => `/send/${encodeURIComponent(module)}/${encodeURIComponent(command)}`;
+
 /** GET a remote command; params go in the query string. */
 export const send = <T>(module: string, command: string, params?: Record<string, unknown>, signal?: AbortSignal) =>
-  request<T>(`/send/${module}/${command}`, { query: params, signal });
+  request<T>(sendPath(module, command), { query: params, signal });
 
 /** Change something remotely. DELETE params go in the query (the helper ignores DELETE bodies). */
 export const mutate = <T>(module: string, command: string, body: Record<string, unknown> = {}, method: "POST" | "PUT" | "PATCH" | "DELETE" = "POST") =>
-  method === "DELETE" ? request<T>(`/send/${module}/${command}`, { method, query: body }) : request<T>(`/send/${module}/${command}`, { method, body });
+  method === "DELETE" ? request<T>(sendPath(module, command), { method, query: body }) : request<T>(sendPath(module, command), { method, body });
 
 export interface Health {
   local: boolean;

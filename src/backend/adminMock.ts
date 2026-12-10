@@ -99,6 +99,7 @@ const guilds: Rec[] = GUILDS.map((name, i) => ({
   is_featured: i === 0 || i === 2,
   is_verified: i < 3,
   reports_open: i === 6 ? 3 : i === 4 ? 1 : 0,
+  reported_at: i === 6 ? iso(NOW - 50 * MIN) : i === 4 ? iso(NOW - 9 * HOUR) : undefined,
   created_at: iso(NOW - int(20, 380) * DAY),
 }));
 
@@ -124,7 +125,7 @@ const ACTIONS: [string, (t: Rec) => string][] = [
   ["user.unban", (t) => `Unbanned ${t.handle_name}`],
   ["user.sessions.revoke_all", (t) => `Signed ${t.handle_name} out everywhere`],
   ["roles.grant_admin", (t) => `Granted platform admin to ${t.handle_name}`],
-  ["guild.unlist", () => `Unlisted ${pick(GUILDS)} from discovery`],
+  ["guild.unlist", (t) => `Unlisted ${t.name} from discovery`],
   ["invite.revoke", () => `Revoked invite DEMO-${int(1000, 9999)}`],
   ["ratelimit.create", () => "Capped /v1/guilds/search at 30 req / 60 s"],
   ["notification.send", () => "Broadcast: scheduled maintenance (sample)"],
@@ -136,7 +137,7 @@ let auditAt = NOW - 4 * MIN;
 let audit: Rec[] = Array.from({ length: 42 }, (_, i) => {
   const [action, summary] = ACTIONS[i % ACTIONS.length];
   auditAt -= int(15, 150) * MIN;
-  const target = users[int(1, users.length - 1)];
+  const target = action.startsWith("guild") ? guilds[int(0, guilds.length - 1)] : users[int(1, users.length - 1)];
   const actor = users[pick([0, 3])];
   return {
     id: `aud_sample_${1000 - i}`,
@@ -149,6 +150,14 @@ let audit: Rec[] = Array.from({ length: 42 }, (_, i) => {
     ip: `198.51.100.${int(2, 250)}`,
   };
 });
+
+// A little history for the reported guilds, so their pages have something to read.
+audit.push(
+  { id: "aud_sample_g1", created_at: iso(NOW - 26 * HOUR), action: "guild.flags", actor_id: users[3].id, actor_name: users[3].handle_name, target_id: guilds[6].id, summary: `${guilds[6].name}: is_featured=false (sample: reports under review)`, ip: "198.51.100.40" },
+  { id: "aud_sample_g2", created_at: iso(NOW - 3 * DAY), action: "invite.revoke", actor_id: users[0].id, actor_name: users[0].handle_name, target_id: guilds[6].id, summary: `Revoked an invite of ${guilds[6].name} posted on a spam forum (sample)`, ip: "198.51.100.41" },
+  { id: "aud_sample_g3", created_at: iso(NOW - 5 * HOUR), action: "guild.flags", actor_id: users[0].id, actor_name: users[0].handle_name, target_id: guilds[4].id, summary: `${guilds[4].name}: is_listed=false (sample)`, ip: "198.51.100.42" },
+);
+audit.sort((a, b) => Date.parse(String(b.created_at)) - Date.parse(String(a.created_at)));
 
 function logAudit(action: string, summary: string, target?: string) {
   const me = useSocial.getState().me;

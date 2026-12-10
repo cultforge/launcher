@@ -18,8 +18,9 @@ import {
   type LocalBuild,
 } from "@/backend/native";
 import { call, native } from "@/backend/tauri";
-import type { Build, GuildRelease, Job, Loader, PlanItem } from "@/data/types";
+import type { Build, FileIssue, GuildRelease, GuildSyncReport, Job, Loader, PlanItem } from "@/data/types";
 import { LOADER_LABEL, plural } from "@/lib/format";
+import { reportLine } from "@/lib/guildBuild";
 import { uid } from "@/lib/rng";
 import { useApp } from "./app";
 import { useGuilds } from "./guilds";
@@ -79,13 +80,22 @@ export async function hydrate(): Promise<void> {
         overrides[m.instanceId],
         { afterLaunch },
       );
-      b.status = m.syncStatus === "synced" ? "ready" : m.syncStatus === "syncing" ? "syncing" : "drift";
+      // "partial" (some files failed) and an interrupted "syncing" both need a repair.
+      b.status = m.syncStatus === "synced" ? "ready" : "drift";
       b.releaseVersion = m.version || undefined;
-      // Keep the last file check across reloads; a finished sync clears it.
-      const prevSync = useApp.getState().builds.find((x) => x.id === m.instanceId)?.guildSync;
-      if (prevSync && !syncedNow.has(m.instanceId)) b.guildSync = prevSync;
+      // Keep the last file check and report across reloads; a finished sync clears the check.
+      const prev = useApp.getState().builds.find((x) => x.id === m.instanceId);
+      if (prev?.guildSync && !syncedNow.has(m.instanceId)) b.guildSync = prev.guildSync;
+      if (prev?.guildReport) b.guildReport = prev.guildReport;
+      // A sync running right now owns the status until it settles.
+      if (activeGuildJob(m.instanceId) && (prev?.status === "syncing" || prev?.status === "installing")) b.status = prev.status;
       b.tags = [...new Set([...b.tags, "Guild"])];
       builds.push(b);
+    }
+
+    // Guild builds still downloading their first files aren't on disk yet: keep their placeholders.
+    for (const b of useApp.getState().builds) {
+      if (b.kind === "guild" && b.status === "installing" && activeGuildJob(b.id) && !builds.some((x) => x.id === b.id)) builds.unshift(b);
     }
 
     const scans = await Promise.all(builds.map((b) => (b.location ? nb.listContent(b.location).then((lc) => toContent(b.id, lc)).catch(() => null) : null)));
@@ -171,6 +181,8 @@ function onProgress(p: DownloadProgress) {
     nativeWaiters.delete(p.jobId);
     w(p.phase === "done" ? null : p.phase === "cancelled" ? "Cancelled" : p.error || "Sync failed");
   }
+  const guild = guildJobs.get(p.jobId);
+  if (guild) return onGuildProgress(p, guild);
   const jobs = useJobs.getState().jobs;
   let job = jobs.find((j) => j.nativeId === p.jobId && j.state === "running");
   const adopted = !job;
@@ -604,8 +616,65 @@ export interface GuildSyncFile {
   url: string;
   sizeBytes: number;
   sha512: string;
+  sha256: string;
   environment: string;
 }
+
+/** The guild's file list, ready for the Rust sync. */
+export interface GuildFileList {
+  files: GuildSyncFile[];
+  excludes: string[];
+  manifestJson: string;
+  generatedAt: string;
+  /** Mods the guild lists that its server couldn't resolve to a download. */
+  unavailable: string[];
+}
+
+interface RustReport {
+  jobId: string;
+  total: number;
+  inPlace: number;
+  added: number;
+  repaired: number;
+  removed: number;
+  downloadedBytes: number;
+  failed: FileIssue[];
+  cancelled: boolean;
+}
+
+/** Backend guild-sync job id → the Gen3 job showing it. */
+const guildJobs = new Map<string, { id: string }>();
+
+function activeGuildJob(buildId: string): boolean {
+  return useJobs.getState().jobs.some((j) => j.buildId === buildId && j.kind === "sync" && (j.state === "running" || j.state === "queued"));
+}
+
+/**
+ * One bar for the whole job: checking files fills the first 30 %, downloads
+ * the next 65 %, removing dropped files and the runtime check the rest.
+ */
+function onGuildProgress(p: DownloadProgress, g: { id: string }) {
+  if (p.itemId !== "job") return;
+  const frac = p.totalBytes > 1 ? Math.min(1, p.downloadedBytes / p.totalBytes) : 0;
+  const patch: Partial<Job> = { indeterminate: false };
+  if (p.phase === "verifying") {
+    patch.progress = 0.02 + 0.28 * frac;
+    patch.detail = `Checking files on this PC · ${Math.round(frac * 100)}%`;
+  } else if (p.phase === "downloading") {
+    patch.progress = 0.3 + 0.65 * frac;
+    patch.totalMB = p.totalBytes / 1_048_576;
+    patch.detail = p.name ? `Downloading · ${p.name}` : "Downloading what's missing";
+  } else if (p.phase === "installing") {
+    patch.progress = 0.96;
+    patch.detail = "Removing files the guild dropped";
+  } else {
+    return;
+  }
+  useJobs.getState().patch(g.id, patch);
+}
+
+const toReport = (r: RustReport | null, unavailable: string[]): GuildSyncReport | null =>
+  r ? { at: Date.now(), total: r.total, inPlace: r.inPlace, added: r.added, repaired: r.repaired, removed: r.removed, downloadedBytes: r.downloadedBytes, failed: r.failed, unavailable } : null;
 
 /** Make sure Minecraft and the build's loader are installed (guild builds don't bring them). */
 async function ensureRuntime(mc: string, loader: Loader) {
@@ -621,29 +690,41 @@ async function ensureRuntime(mc: string, loader: Loader) {
   await nb.installLoader(mc, loader, v.version);
 }
 
-/** Install or update a guild build: hash-check, download what's missing, then the runtime. */
-export async function installGuildBuild(a: { instanceId: string; release: GuildRelease; files: GuildSyncFile[]; excludes: string[]; manifestJson: string; generatedAt: string }) {
+/**
+ * Install, update or repair a guild build. The build (or a placeholder) and its
+ * Activity job appear at once; then the file list loads, Rust checks every file,
+ * downloads only what's missing or wrong, verifies each copy, removes what the
+ * guild dropped and reports what it did. Resolves true when every file is in place.
+ */
+export async function installGuildBuild(a: { instanceId: string; release: GuildRelease; reinstall?: boolean; load: () => Promise<GuildFileList> }): Promise<boolean> {
   const r = a.release;
-  const existed = useApp.getState().builds.some((b) => b.id === a.instanceId);
-  if (!existed) {
+  if (activeGuildJob(a.instanceId)) {
+    toast({ title: `${r.name} is already being worked on`, body: "Its progress is in Activity (Ctrl+J)." });
+    return false;
+  }
+  const before = useApp.getState().builds.find((b) => b.id === a.instanceId);
+  const existed = !!before && before.status !== "installing";
+  if (!before) {
     const placeholder: Build = {
       ...toBuild({ id: a.instanceId, mc: r.mc, loader: r.loader, kind: "guild", guildId: r.guildId, name: r.name }, null, "", { hues: r.hues }, { afterLaunch: useUi.getState().prefs.afterLaunch }),
       status: "installing",
     };
     useApp.setState((s) => ({ builds: [placeholder, ...s.builds] }));
   } else {
-    useApp.getState().patchBuild(a.instanceId, { status: "syncing" });
+    useApp.getState().patchBuild(a.instanceId, { status: existed ? "syncing" : "installing" });
   }
+  const verb = !existed ? "Installing" : a.reinstall ? "Checking" : "Updating";
   const nativeId = crypto.randomUUID();
-  const id = startJob(
-    { kind: "sync", title: `${existed ? "Updating" : "Installing"} ${r.name}`, detail: `${r.version} · Minecraft ${r.mc}`, totalMB: r.sizeMB, buildId: a.instanceId, nativeId, doneMsg: `${r.name} is ready to play` },
-    ["mojang-", "loader-", "java-runtime-"],
-  );
+  const id = startJob({ kind: "sync", title: `${verb} ${r.name}`, detail: "Getting the guild's file list", totalMB: 0, buildId: a.instanceId, nativeId, indeterminate: true, doneMsg: `${r.name} is ready to play` });
   manualFinish.add(id);
-  retryHandlers.set(id, () => void installGuildBuild(a));
+  guildJobs.set(nativeId, { id });
+  retryHandlers.set(id, () => void installGuildBuild({ ...a, reinstall: true }));
+  let ranSync = false;
   try {
+    const list = await a.load();
     const loader = fromLoader(r.loader);
     const inst = await nb.ensureInstance(a.instanceId, loader);
+    useJobs.getState().patch(id, { detail: "Checking files on this PC", indeterminate: false, progress: 0.02 });
     const plan = {
       jobId: nativeId,
       instanceId: a.instanceId,
@@ -657,39 +738,52 @@ export async function installGuildBuild(a: { instanceId: string; release: GuildR
       mc: r.mc,
       version: r.version,
       java: String(javaForMc(r.mc)),
-      image: null,
-      manifestGeneratedAt: a.generatedAt,
-      excludes: a.excludes,
-      files: a.files,
-      manifestJson: a.manifestJson,
+      image: r.icon ?? null,
+      manifestGeneratedAt: list.generatedAt,
+      excludes: list.excludes,
+      files: list.files,
+      manifestJson: list.manifestJson,
       syncMode: "full",
-      onlyPaths: null as string[] | null,
+      onlyPaths: null,
     };
-    const check = await call<{ synced: boolean; missing: string[]; mismatched: string[] }>("check_guild_manifest_sync", {
-      buildLocation: inst.path,
-      files: a.files,
-      excludes: a.excludes,
-      syncMode: "full",
-    });
-    const need = [...check.missing, ...check.mismatched];
-    if (!check.synced && need.length) {
-      const done = new Promise<string | null>((res) => nativeWaiters.set(nativeId, res));
-      await call("start_guild_manifest_sync", { plan: { ...plan, onlyPaths: need } });
-      const err = await done;
-      if (err) throw new Error(err);
-    }
-    await call("mark_guild_instance_synced", { plan });
+    // Rust checks every file itself, so a retry fetches only what is still missing or wrong.
+    const done = new Promise<string | null>((res) => nativeWaiters.set(nativeId, res));
+    await call("start_guild_manifest_sync", { plan });
+    ranSync = true;
+    const err = await done;
+    const report = toReport(await call<RustReport | null>("take_guild_sync_report", { jobId: nativeId }).catch(() => null), list.unavailable);
+    if (report) useApp.getState().patchBuild(a.instanceId, { guildReport: report });
+    if (err) throw new Error(err);
     syncedNow.add(a.instanceId);
-    useJobs.getState().patch(id, { detail: `Installing Minecraft ${r.mc} · ${LOADER_LABEL[r.loader]}`, indeterminate: true });
+    useJobs.getState().patch(id, { detail: `Checking Minecraft ${r.mc} · ${LOADER_LABEL[r.loader]}`, indeterminate: true });
     await ensureRuntime(r.mc, r.loader);
-    useApp.setState((s) => ({ builds: s.builds.filter((b) => !(b.id === a.instanceId && b.status === "installing")) }));
+    useApp.setState((s) => ({ builds: s.builds.map((b) => (b.id === a.instanceId ? { ...b, status: "ready", releaseVersion: r.version, guildSync: undefined } : b)) }));
+    guildJobs.delete(nativeId);
+    finish(id, { ok: true, msg: report ? `${r.name} · ${reportLine(report)}` : undefined });
     await hydrate();
     syncedNow.delete(a.instanceId);
-    finish(id, { ok: true });
+    if (report?.unavailable.length) {
+      toast({
+        title: `${report.unavailable.length} ${report.unavailable.length === 1 ? "mod isn't" : "mods aren't"} available from ${r.name}`,
+        body: `The guild lists ${report.unavailable.slice(0, 3).join(", ")}${report.unavailable.length > 3 ? "…" : ""}, but its server couldn't find a download. Tell an officer.`,
+        tone: "warn",
+        image: r.icon,
+      });
+    }
+    return true;
   } catch (e) {
     nativeWaiters.delete(nativeId);
+    guildJobs.delete(nativeId);
+    if (ranSync) {
+      // Some files are on disk now: show the build as needing a repair, with the report.
+      useApp.setState((s) => ({ builds: s.builds.map((b) => (b.id === a.instanceId ? { ...b, status: "drift" } : b)) }));
+      finish(id, { ok: false, error: errMsg(e) });
+      await hydrate();
+      return false;
+    }
     if (!existed) useApp.setState((s) => ({ builds: s.builds.filter((b) => b.id !== a.instanceId) }));
-    else useApp.getState().patchBuild(a.instanceId, { status: "drift" });
+    else useApp.getState().patchBuild(a.instanceId, { status: before?.status === "update" ? "update" : "drift" });
     finish(id, { ok: false, error: errMsg(e) });
+    return false;
   }
 }

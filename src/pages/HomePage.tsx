@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight, Clock, ExternalLink, Flame, Gamepad2, Megaphone, Newspaper, Play, Plus, RefreshCw, Shield, Sparkles, Users } from "lucide-react";
+import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight, Clock, Flame, Gamepad2, Megaphone, Newspaper, Play, Plus, RefreshCw, Shield, Sparkles, Users } from "lucide-react";
 import { Nameplate } from "@/components/achievements/Achievements";
 import { MyHeadFace } from "@/components/head/MyHead";
 import { HeatmapWidget, NextMedalsWidget, RecordsWidget, useStreak } from "@/components/home/MoreWidgets";
 import { ChallengeStrip, QuickActions, RecentDownloadsWidget } from "@/components/home/Mx03Widgets";
 import { LobbyWidget } from "@/components/lobby/LobbyWidget";
+import { HotfixBanner, NewsCard, openUpdate, UpdateDetail } from "@/components/home/CfNews";
 import { GuildBadge, GuildUpdateButton, PlayButton } from "@/components/build/BuildBits";
 import { DiscordWidget } from "@/components/discord/DiscordWidget";
 import { openLink } from "@/components/guilds/RichText";
@@ -15,14 +16,13 @@ import { Button } from "@/components/ui/Button";
 import { SpotlightCard } from "@/components/ui/fx";
 import { Card, SectionTitle } from "@/components/ui/kit";
 import type { Build } from "@/data/types";
-import { cn } from "@/lib/cn";
 import { ago, greeting, hours, LOADER_LABEL } from "@/lib/format";
 import { useNow } from "@/lib/hooks";
 import { guildUpdateOf, updateReason } from "@/lib/guildBuild";
 import { useApp } from "@/stores/app";
 import { useGuilds } from "@/stores/guilds";
 import { go } from "@/stores/nav";
-import { useNews, type NewsItem } from "@/stores/news";
+import { useCfNews, useNews } from "@/stores/news";
 import { useAchievementSummary, useEquippedTitle, useMyRank } from "@/stores/achievements";
 import { launch } from "@/stores/session";
 import { useSocial } from "@/stores/social";
@@ -280,6 +280,7 @@ function useSlides(): Slide[] {
   const posts = useGuilds((s) => s.posts);
   const guilds = useGuilds((s) => s.guilds);
   const news = useNews((s) => s.items);
+  const feed = useCfNews((s) => s.feed);
   return useMemo(() => {
     const out: Slide[] = [];
     const now = Date.now();
@@ -299,6 +300,20 @@ function useSlides(): Slide[] {
         at: p.pinned ? now : p.at,
       });
     }
+    // CultForge-wide updates and announcements (guild news is already above, from your guilds).
+    for (const c of feed.filter((x) => x.kind === "global").slice(0, 3)) {
+      out.push({
+        id: `cf-${c.id}`,
+        kicker: `CultForge · ${c.channel === "hotfix" ? "Hotfix" : c.channel === "announcement" ? "Announcement" : "Update"}`,
+        title: c.title,
+        body: c.tagline || c.preview,
+        image: c.cover,
+        hues: [28, 330],
+        icon: <Megaphone className="size-3.5" />,
+        cta: useCfNews.getState().updates.some((u) => u.id === c.id) ? { label: "Read", run: () => openUpdate(c.id) } : undefined,
+        at: c.pinned ? now : c.at,
+      });
+    }
     for (const n of news.slice(0, 5)) {
       out.push({
         id: `mc-${n.id}`,
@@ -313,7 +328,7 @@ function useSlides(): Slide[] {
       });
     }
     return out.sort((a, b) => b.at - a.at).slice(0, 8);
-  }, [posts, guilds, news]);
+  }, [posts, guilds, news, feed]);
 }
 
 function Carousel() {
@@ -419,43 +434,6 @@ function RecentBuilds() {
   );
 }
 
-/* ------------------------------------------------------------- mc news */
-
-function NewsList() {
-  const items = useNews((s) => s.items);
-  const status = useNews((s) => s.status);
-  const load = useNews((s) => s.load);
-  return (
-    <Card className="flex flex-col p-5">
-      <div className="mb-3 flex items-center gap-2">
-        <Newspaper className="size-3.5 text-fg-3" />
-        <span className="text-[12px] font-semibold uppercase tracking-[0.08em] text-fg-3">Minecraft news</span>
-        <div className="flex-1" />
-        <button type="button" aria-label="Refresh" onClick={() => void load(true)} className="text-fg-4 hover:text-fg-2">
-          <RefreshCw className={cn("size-3.5", status === "loading" && "animate-spin")} />
-        </button>
-      </div>
-      {items.length ? (
-        <div className="space-y-1">
-          {items.slice(0, 5).map((n: NewsItem) => (
-            <button key={n.id} type="button" onClick={() => n.link && openLink(n.link)} className="group flex w-full gap-3 rounded-xl p-2 text-left hover:bg-white/[0.04]">
-              <div className="h-12 w-20 shrink-0 overflow-hidden rounded-lg bg-ink-3">{n.image && <img src={n.image} alt="" loading="lazy" className="size-full object-cover" />}</div>
-              <div className="min-w-0 flex-1">
-                <div className="line-clamp-2 text-[12.5px] font-medium leading-snug group-hover:text-fg">{n.title}</div>
-                <div className="mt-0.5 flex items-center gap-1 text-[11px] text-fg-4">
-                  {ago(n.date)} {n.link && <ExternalLink className="size-2.5" />}
-                </div>
-              </div>
-            </button>
-          ))}
-        </div>
-      ) : (
-        <div className="py-6 text-center text-[12.5px] text-fg-3">{status === "loading" ? "Loading news…" : "News couldn't load. Check your connection."}</div>
-      )}
-    </Card>
-  );
-}
-
 /* -------------------------------------------------------------------- page */
 
 /**
@@ -472,6 +450,7 @@ export function HomePage() {
   return (
     <div className="mx-auto grid max-w-[2200px] gap-6 px-8 pb-28 pt-6 min-[1700px]:grid-cols-[minmax(0,1fr)_340px]">
       <div className="min-w-0 space-y-6">
+        <HotfixBanner />
         <Hero />
         <Attention />
         <div className="grid grid-cols-12 gap-5">
@@ -479,7 +458,7 @@ export function HomePage() {
             <Carousel />
           </div>
           <div className="col-span-12 xl:col-span-4">
-            <NewsList />
+            <NewsCard />
           </div>
         </div>
         <RecentBuilds />
@@ -512,6 +491,7 @@ export function HomePage() {
           </Card>
         </div>
       </div>
+      <UpdateDetail />
       <aside className="hidden min-[1700px]:block">
         <div className="sticky top-6 space-y-4">
           <LobbyWidget />

@@ -1,21 +1,28 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowRight, Boxes, ChevronLeft, Clock3, Coffee, FileArchive, Hammer, Monitor, Search, Server as ServerIcon, Shield, Sparkles } from "lucide-react";
+import { ChloeDock } from "@/components/chloe/ChloeDock";
 import { Cover } from "@/components/ui/Art";
 import { Button } from "@/components/ui/Button";
 import { Combobox, type Suggestion } from "@/components/ui/Combobox";
 import { Chip, Input, Slider, Switch } from "@/components/ui/kit";
 import { Modal, ModalHeader } from "@/components/ui/Overlay";
 import { Kbd } from "@/components/ui/Tooltip";
-import { javaFor, loaderVersions, MC_RELEASES, MC_SNAPSHOTS } from "@/data/mock";
 import type { Loader } from "@/data/types";
 import { cn } from "@/lib/cn";
 import { LOADER_LABEL } from "@/lib/format";
+import { javaFor, useLoaderVersion, useMcVersions } from "@/lib/mcVersions";
 import { useApp } from "@/stores/app";
 import { useGuilds } from "@/stores/guilds";
 import { go } from "@/stores/nav";
 import { useServers } from "@/stores/servers";
-import { useUi } from "@/stores/ui";
+import { startAccountManage } from "@/stores/accountManage";
+import { startChloe } from "@/stores/chloe";
+import { startGlobalChat } from "@/stores/globalChat";
+import { startLauncherUpdates } from "@/stores/launcherUpdate";
+import { startCfNews } from "@/stores/news";
+import { startStanding } from "@/stores/standing";
+import { toast, useUi } from "@/stores/ui";
 import { native } from "@/backend/tauri";
 
 /* ----------------------------------------------------------------- new build */
@@ -51,15 +58,21 @@ function NewBuildModal() {
   const defaultMem = useUi((s) => s.prefs.defaultMemoryMB);
   const createBuild = useApp((s) => s.createBuild);
   const [step, setStep] = useState<"start" | "configure">("start");
-  const [mc, setMc] = useState(MC_RELEASES[0]);
+  const mcList = useMcVersions();
+  const [picked, setMc] = useState("");
+  // Until you pick one, the newest release.
+  const mc = picked || mcList.releases[0] || "";
   const [loader, setLoader] = useState<Loader>("fabric");
   const [name, setName] = useState("");
   const [snapshots, setSnapshots] = useState(false);
   const [q, setQ] = useState("");
   const [mem, setMem] = useState(defaultMem);
-  const lv = loaderVersions(loader, mc);
-  const java = javaFor(mc);
-  const versions = useMemo(() => (snapshots ? [...MC_SNAPSHOTS, ...MC_RELEASES] : MC_RELEASES).filter((v) => v.includes(q.trim())), [snapshots, q]);
+  const lv = useLoaderVersion(loader, mc);
+  const java = mc ? javaFor(mc) : null;
+  const versions = useMemo(() => (snapshots ? [...mcList.snapshots, ...mcList.releases] : mcList.releases).filter((v) => v.includes(q.trim())), [snapshots, q, mcList.releases, mcList.snapshots]);
+  const lvText = loader === "vanilla" ? "—" : lv.status === "loading" ? "Checking…" : lv.status === "error" ? "Couldn't check" : (lv.pick ?? "None yet");
+  // A loader with no release for this Minecraft version can't be installed.
+  const blocked = !mc || (loader !== "vanilla" && lv.status === "ready" && !lv.pick);
   const autoName = `${LOADER_LABEL[loader]} ${mc}`;
 
   const reset = () => {
@@ -72,7 +85,8 @@ function NewBuildModal() {
     window.setTimeout(reset, 200);
   };
   const create = () => {
-    const id = createBuild({ name: name.trim() || autoName, mc, loader, loaderVersion: lv.recommended, memoryMB: mem });
+    if (blocked) return;
+    const id = createBuild({ name: name.trim() || autoName, mc, loader, loaderVersion: lv.pick ?? "", memoryMB: mem });
     onClose();
     go({ to: "build", id });
   };
@@ -99,6 +113,11 @@ function NewBuildModal() {
                 title="Import"
                 body="A .mrpack, a CultForge export, or an existing instance folder."
                 onClick={() => {
+                  if (native) {
+                    // No importer in the desktop backend yet: don't create a stand-in build.
+                    toast({ title: "Importing packs isn't available yet", body: "Install modpacks from the Store, or start from scratch.", tone: "warn" });
+                    return;
+                  }
                   const id = createBuild({ name: "Imported pack", mc: "1.21.1", loader: "fabric", loaderVersion: "0.16.10", memoryMB: mem, sizeMB: 600 });
                   onClose();
                   go({ to: "build", id });
@@ -142,6 +161,16 @@ function NewBuildModal() {
                     </label>
                   </div>
                   <Input icon={<Search className="size-3.5" />} placeholder="Filter versions" value={q} onChange={(e) => setQ(e.target.value)} wrapClassName="mb-2 h-8" />
+                  {mcList.status !== "ready" && (
+                    <div className="mb-2 flex items-center gap-2 rounded-lg border border-line bg-ink-2/60 px-3 py-2 text-[12px] text-fg-3">
+                      {mcList.status === "loading" ? "Loading versions from Mojang…" : `Couldn't load versions: ${mcList.error ?? "unknown error"}`}
+                      {mcList.status === "error" && (
+                        <Button size="xs" variant="ghost" className="ml-auto" onClick={mcList.retry}>
+                          Retry
+                        </Button>
+                      )}
+                    </div>
+                  )}
                   <div className="grid max-h-[148px] grid-cols-5 gap-1.5 overflow-y-auto pr-1">
                     {versions.map((v) => (
                       <button
@@ -183,17 +212,18 @@ function NewBuildModal() {
                   </div>
                   <div className="flex justify-between">
                     <span className="text-fg-3">{LOADER_LABEL[loader]}</span>
-                    <span className="font-mono">{loader === "vanilla" ? "—" : lv.recommended}</span>
+                    <span className="font-mono" title={lv.error}>{lvText}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="flex items-center gap-1.5 text-fg-3">
                       <Coffee className="size-3" /> Java
                     </span>
-                    <span>{java} · managed</span>
+                    <span>{java ? `${java} · managed` : "—"}</span>
                   </div>
                 </div>
                 <div className="flex-1" />
-                <Button variant="primary" size="lg" className="mt-5 w-full" onClick={create} iconRight={<Kbd className="border-black/20 bg-black/10 text-accent-ink/70">↵</Kbd>}>
+                {blocked && mc && <div className="mt-3 text-[11.5px] text-warn">{LOADER_LABEL[loader]} has no release for Minecraft {mc} yet.</div>}
+                <Button variant="primary" size="lg" className="mt-5 w-full" disabled={blocked} onClick={create} iconRight={<Kbd className="border-black/20 bg-black/10 text-accent-ink/70">↵</Kbd>}>
                   Create build
                 </Button>
               </div>
@@ -431,9 +461,28 @@ function ShortcutsModal() {
   );
 }
 
+/**
+ * Starts the RX01 server wiring (standing, news, Chloe, global chat, account
+ * links, update check). Child effects run before App's, so these register
+ * their session handlers before the account check starts.
+ */
+function ServerWiring() {
+  useEffect(() => {
+    startStanding();
+    startCfNews();
+    startChloe();
+    startGlobalChat();
+    startAccountManage();
+    startLauncherUpdates();
+  }, []);
+  return null;
+}
+
 export function GlobalModals() {
   return (
     <>
+      <ServerWiring />
+      <ChloeDock />
       <NewBuildModal />
       <JoinGuildModal />
       <AddServerModal />

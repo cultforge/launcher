@@ -319,3 +319,55 @@ export async function project(idOrSlug: string, kind?: ProjectKind, signal?: Abo
   out.detailed = true;
   return out;
 }
+
+/* ---------------------------------------------------------- lookup by hash */
+
+export interface HashMatch {
+  projectId: string;
+  versionId: string;
+  versionNumber: string;
+  url: string;
+  filename: string;
+  sizeBytes: number;
+  sha512: string;
+}
+
+/** Which Modrinth version each file is (by SHA-512). Unknown files are simply absent. */
+export async function versionsByHash(hashes: string[], signal?: AbortSignal): Promise<Map<string, HashMatch>> {
+  const out = new Map<string, HashMatch>();
+  for (let i = 0; i < hashes.length; i += 200) {
+    const chunk = hashes.slice(i, i + 200);
+    let res: Response;
+    try {
+      res = await fetch(`${BASE}/version_files`, {
+        method: "POST",
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify({ hashes: chunk, algorithm: "sha512" }),
+        signal,
+      });
+    } catch (e) {
+      if ((e as Error).name === "AbortError") throw e;
+      throw new ModrinthError("Couldn't reach Modrinth");
+    }
+    if (res.status === 429) throw new ModrinthError("Modrinth is rate limiting us. Try again in a minute.", 429);
+    if (!res.ok) throw new ModrinthError(`Modrinth returned ${res.status}`, res.status);
+    const body = (await res.json()) as Record<string, { id: string; project_id: string; version_number: string; files: { url: string; filename: string; size: number; hashes: { sha512?: string }; primary?: boolean }[] }>;
+    for (const [hash, v] of Object.entries(body)) {
+      const file = v.files.find((f) => f.hashes.sha512?.toLowerCase() === hash.toLowerCase()) ?? v.files.find((f) => f.primary) ?? v.files[0];
+      if (!file) continue;
+      out.set(hash.toLowerCase(), { projectId: v.project_id, versionId: v.id, versionNumber: v.version_number, url: file.url, filename: file.filename, sizeBytes: file.size, sha512: hash.toLowerCase() });
+    }
+  }
+  return out;
+}
+
+/** Titles, slugs and sides for a set of project ids. */
+export async function projectsByIds(ids: string[], signal?: AbortSignal): Promise<Map<string, { title: string; slug: string; clientSide: string; serverSide: string; icon?: string }>> {
+  const out = new Map<string, { title: string; slug: string; clientSide: string; serverSide: string; icon?: string }>();
+  for (let i = 0; i < ids.length; i += 100) {
+    const chunk = ids.slice(i, i + 100);
+    const list = await get<{ id: string; slug: string; title: string; client_side: string; server_side: string; icon_url?: string | null }[]>(`/projects?ids=${encodeURIComponent(JSON.stringify(chunk))}`, signal);
+    for (const p of list) out.set(p.id, { title: p.title, slug: p.slug, clientSide: p.client_side, serverSide: p.server_side, icon: p.icon_url ?? undefined });
+  }
+  return out;
+}

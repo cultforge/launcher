@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as modrinth from "@/backend/modrinth";
+import { native } from "@/backend/tauri";
 import { projects as sampleProjects } from "@/data/mock";
 import type { Build, ProjectKind } from "@/data/types";
 import { loadCategories, useCatalog } from "@/stores/catalog";
@@ -78,6 +79,8 @@ export function useStoreSearch(query: StoreQuery, installed: Set<string>): Store
         });
       } catch (e) {
         if ((e as Error).name === "AbortError") return;
+        // The desktop app never shows sample projects as if they were real: it shows the error.
+        if (native) return setState({ ids: [], total: 0, hidden: 0, status: "error", source: "modrinth", error: (e as Error).message, loadingMore: false });
         const local = sampleSearch(queryRef.current, installedRef.current);
         setState({ ...local, status: "error", source: "sample", error: (e as Error).message, loadingMore: false });
       }
@@ -120,5 +123,5 @@ export function useCategories(kind: ProjectKind): string[] {
     loadCategories(kind).catch(() => setFailed(true));
   }, [kind, live]);
   if (live) return live;
-  return failed ? [...new Set(sampleProjects.filter((p) => p.kind === kind).flatMap((p) => p.categories))] : [];
+  return failed && !native ? [...new Set(sampleProjects.filter((p) => p.kind === kind).flatMap((p) => p.categories))] : [];
 }

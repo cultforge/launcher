@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { native } from "@/backend/tauri";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { ACHIEVEMENTS, achievementPoints, MEDALS, medalFor, progressOf, TITLES, type AchievementProgress, type Stats, type TitleDef } from "@/lib/achievements";
@@ -12,6 +13,7 @@ import { useGuilds } from "@/stores/guilds";
 import { useHost } from "@/stores/host";
 import { useProfile } from "@/stores/profile";
 import { useSocial } from "@/stores/social";
+import { titleRarity, useStanding } from "@/stores/standing";
 import { go } from "@/stores/nav";
 import { toast } from "@/stores/ui";
 
@@ -168,13 +170,30 @@ export function useMyRank(): RankProgress {
   );
 }
 
-/** The equipped title, falling back to Newcomer if it's no longer unlocked. */
-export function useEquippedTitle(): TitleState {
+/** Equipped values that mean "the active title on my CultForge card". */
+export const SERVER_TITLE = "cf:active";
+
+/**
+ * The title on your nameplate. On desktop the CultForge card is the source of
+ * truth: "Automatic" and "CultForge title" show the card's active title (what
+ * other players see) when it has one. A launcher title is shown on this PC
+ * only. Falls back to your rarest launcher title.
+ */
+export function useEquippedTitle(): TitleState & { source: "cultforge" | "launcher" } {
   const id = useAchievements((s) => s.equippedTitle);
   const { titles } = useAchievementSummary();
-  const order = ["common", "rare", "epic", "legendary", "mythic"];
-  const best = titles.filter((t) => t.unlocked).reduce((a, t) => (order.indexOf(t.rarity) >= order.indexOf(a.rarity) ? t : a), titles[0]);
-  return id === "auto" ? best : (titles.find((t) => t.id === id && t.unlocked) ?? best);
+  const active = useProfile((s) => s.card?.activeTitle ?? null);
+  const catalog = useStanding((s) => s.titles);
+  return useMemo(() => {
+    const order = ["common", "rare", "epic", "legendary", "mythic"];
+    const best = titles.filter((t) => t.unlocked).reduce((a, t) => (order.indexOf(t.rarity) >= order.indexOf(a.rarity) ? t : a), titles[0]);
+    if (active && (id === "auto" || id === SERVER_TITLE)) {
+      const t = catalog.find((x) => x.id === active);
+      return { id: SERVER_TITLE, name: t?.name ?? active.replace(/[_-]+/g, " "), rarity: titleRarity(t), how: t?.description ?? "Your CultForge title", unlocked: true, source: "cultforge" as const };
+    }
+    const local = id === "auto" || id === SERVER_TITLE ? best : (titles.find((t) => t.id === id && t.unlocked) ?? best);
+    return { ...local, source: "launcher" as const };
+  }, [id, titles, active, catalog]);
 }
 
 /* ---------------------------------------------------------------- watcher */
@@ -215,6 +234,8 @@ export function startAchievements() {
   const check = () => {
     window.clearTimeout(timer);
     timer = window.setTimeout(() => {
+      // Desktop: wait for the real builds, sessions and backups before judging anything.
+      if (native && (useApp.getState().source !== "disk" || useApp.getState().loading)) return;
       const st = useAchievements.getState();
       const sum = summarize(computeStats(), st);
       // Earned is for good: keep the highest step ever reached, and every title ever unlocked.

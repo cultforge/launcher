@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   Check,
   ChevronDown,
+  CircleCheck,
   Clock,
   Copy,
   Ellipsis,
@@ -27,12 +28,14 @@ import {
 import { GuildBadge, GuildUpdateButton, GuildUpdateChip, PlayButton, StatusChip } from "@/components/build/BuildBits";
 import { native } from "@/backend/tauri";
 import { nb } from "@/backend/native";
-import { updateReason, useGuildUpdate } from "@/lib/guildBuild";
+import { reportLine, updateReason, useGuildUpdate } from "@/lib/guildBuild";
+import { ReleaseIcon } from "@/components/guilds/ReleaseArt";
+import { useBuildJob } from "@/stores/jobs";
 import { openFolder } from "@/stores/native";
 import { Cover } from "@/components/ui/Art";
-import { Button, HoldButton, IconButton } from "@/components/ui/Button";
+import { Button, HoldButton, IconButton, Spinner } from "@/components/ui/Button";
 import { Ring } from "@/components/ui/Charts";
-import { Card, Chip, Empty, Glyph, Input, Segmented, SectionTitle, Stat, Switch, Tabs } from "@/components/ui/kit";
+import { Card, Chip, Empty, Glyph, Input, Progress, Segmented, SectionTitle, Stat, Switch, Tabs } from "@/components/ui/kit";
 import { GameSettings } from "@/components/build/GameSettings";
 import { addFiles, exportPack, importWorld, type ContentKind as FileKind } from "@/lib/instanceActions";
 
@@ -103,11 +106,26 @@ function EditableName({ build }: { build: Build }) {
   );
 }
 
+/** A guild build's banner from the server, laid over the generated cover; gone quietly if it fails. */
+function BannerLayer({ src }: { src: string }) {
+  const [broken, setBroken] = useState<string | null>(null);
+  if (broken === src) return null;
+  return (
+    <div className="pointer-events-none absolute inset-0">
+      <img src={src} alt="" draggable={false} onError={() => setBroken(src)} className="size-full object-cover opacity-45" />
+      <div className="absolute inset-0 bg-gradient-to-t from-black via-black/55 to-black/10" />
+      <div className="absolute inset-0 bg-gradient-to-r from-black/70 to-transparent" />
+    </div>
+  );
+}
+
 function Header({ build }: { build: Build }) {
   const app = useApp.getState();
+  const release = useGuildUpdate(build).release;
   return (
-    <Cover hues={build.hues} seed={build.id} className="h-[236px] border-b border-line" markClassName="h-[88%] right-[26%] opacity-90">
-      <div className="mx-auto flex h-full max-w-[1400px] flex-col justify-end px-8 pb-6">
+    <Cover hues={build.hues} seed={build.id} className="h-[236px] border-b border-line" markClassName="h-[88%] right-[26%] opacity-90" mark={!release?.banner}>
+      {release?.banner && <BannerLayer src={release.banner} />}
+      <div className="relative mx-auto flex h-full max-w-[1400px] flex-col justify-end px-8 pb-6">
         <div className="mb-2 flex items-center gap-2">
           <StatusChip build={build} />
           <GuildBadge build={build} />
@@ -115,7 +133,8 @@ function Header({ build }: { build: Build }) {
           <HostedBadge buildId={build.id} />
         </div>
         <div className="flex items-end justify-between gap-6">
-          <div className="min-w-0">
+          {release && <ReleaseIcon release={release} size={64} className="mb-1 shadow-[0_16px_40px_-12px_rgb(0_0_0/0.9)]" />}
+          <div className="min-w-0 flex-1">
             <EditableName build={build} />
             <div className="mt-1 flex items-center gap-3 text-[13px] text-fg-2">
               <span>
@@ -172,30 +191,98 @@ function ManagedNotice({ build }: { build: Build }) {
   const sync = useApp((s) => s.syncBuild);
   const duplicate = useApp((s) => s.duplicateBuild);
   const u = useGuildUpdate(build);
+  const job = useBuildJob(build.id);
+  const [showFiles, setShowFiles] = useState(false);
   if (build.kind !== "guild") return null;
+  const busy = !!job || build.status === "syncing" || build.status === "installing";
+  const report = build.guildReport;
+  const problems = (report?.failed.length ?? 0) + (report?.unavailable.length ?? 0);
   return (
-    <div className={cn("mb-6 flex items-center gap-4 rounded-2xl border p-4", u.needed ? "border-info/30 bg-info/[0.06]" : "border-line bg-ink-1")}>
-      <span className={cn("grid size-10 shrink-0 place-items-center rounded-xl", u.needed ? "bg-info/15 text-info" : "bg-accent/10 text-accent")}>
-        {u.needed ? <RefreshCw className="size-5" /> : <Shield className="size-5" />}
-      </span>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2 text-[13px] font-semibold">
-          Managed by {guild?.name ?? "your guild"} <Lock className="size-3 text-fg-3" />
-          {build.releaseVersion && <span className="font-mono text-[11.5px] font-normal text-fg-3">release {build.releaseVersion}</span>}
+    <div className={cn("mb-6 overflow-hidden rounded-2xl border", u.needed && !busy ? "border-info/30 bg-info/[0.06]" : "border-line bg-ink-1")}>
+      <div className="flex items-center gap-4 p-4">
+        <span className={cn("grid size-10 shrink-0 place-items-center rounded-xl", u.needed ? "bg-info/15 text-info" : "bg-accent/10 text-accent")}>
+          {u.needed ? <RefreshCw className="size-5" /> : <Shield className="size-5" />}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 text-[13px] font-semibold">
+            Managed by {guild?.name ?? "your guild"} <Lock className="size-3 text-fg-3" />
+            {build.releaseVersion && <span className="font-mono text-[11.5px] font-normal text-fg-3">release {build.releaseVersion}</span>}
+          </div>
+          <div className="text-[12.5px] text-fg-3">
+            {u.needed ? `${updateReason(u)}. Updating fetches only what changed; your worlds and settings stay.` : "Mods and packs follow the guild's release, so you can't add or remove them here. Launch settings are still yours."}
+          </div>
         </div>
-        <div className="text-[12.5px] text-fg-3">
-          {u.needed ? `${updateReason(u)}. Updating fetches only what changed; your worlds and settings stay.` : "Mods and packs follow the guild's release, so you can't add or remove them here. Launch settings are still yours."}
-        </div>
-      </div>
-      <Button size="sm" variant="ghost" icon={<Copy className="size-3.5" />} onClick={() => duplicate(build.id)}>
-        Make a personal copy
-      </Button>
-      {u.needed ? (
-        <GuildUpdateButton build={build} size="sm" className="min-w-0" />
-      ) : (
-        <Button size="sm" variant="secondary" icon={<RefreshCw className="size-3.5" />} onClick={() => sync(build.id)} disabled={build.status === "syncing"}>
-          Check & repair
+        <Button size="sm" variant="ghost" icon={<Copy className="size-3.5" />} onClick={() => duplicate(build.id)}>
+          Make a personal copy
         </Button>
+        {busy ? (
+          <Button size="sm" variant="secondary" disabled icon={<Spinner className="size-3.5" />}>
+            {build.status === "installing" ? "Installing" : "Working"}
+          </Button>
+        ) : u.needed ? (
+          <GuildUpdateButton build={build} size="sm" className="min-w-0" />
+        ) : (
+          <Button size="sm" variant="secondary" icon={<RefreshCw className="size-3.5" />} onClick={() => sync(build.id)} title="Hash every file, download anything missing or changed">
+            Check & repair
+          </Button>
+        )}
+      </div>
+
+      {job && (
+        <div className="border-t border-line px-4 py-3" aria-live="polite">
+          <div className="mb-2 flex items-center justify-between gap-3 text-[12px]">
+            <span className="truncate text-fg-2">{job.detail || "Working…"}</span>
+            <span className="shrink-0 font-mono text-fg-3 tabular">{Math.round(job.progress * 100)}%</span>
+          </div>
+          <Progress value={job.progress} indeterminate={job.indeterminate} />
+        </div>
+      )}
+
+      {!job && report && (
+        <div className="border-t border-line">
+          <button
+            type="button"
+            onClick={() => problems && setShowFiles((v) => !v)}
+            className={cn("flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-[12px]", problems ? "text-warn hover:bg-warn/[0.05]" : "cursor-default text-fg-3")}
+          >
+            {problems ? <TriangleExclamationPoint className="size-3.5 shrink-0" /> : <CircleCheck className="size-3.5 shrink-0 text-ok" />}
+            <span className="min-w-0 flex-1 truncate">
+              {reportLine(report)}
+              {report.unavailable.length > 0 && ` · ${report.unavailable.length} unavailable from the guild`}
+            </span>
+            <span className="shrink-0 text-fg-4">Last run {ago(report.at)}</span>
+            {problems > 0 && <ChevronDown className={cn("size-3.5 shrink-0 transition-transform", showFiles && "rotate-180")} />}
+          </button>
+          <AnimatePresence initial={false}>
+            {showFiles && problems > 0 && (
+              <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.2 }} className="overflow-hidden">
+                <ul className="max-h-[220px] space-y-1 overflow-y-auto px-4 pb-3">
+                  {report.failed.map((f) => (
+                    <li key={`${f.path}-${f.reason}`} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-3 rounded-lg bg-white/[0.03] px-2.5 py-1.5 text-[11.5px]">
+                      <span className="truncate font-mono text-fg-2" title={f.path}>
+                        {f.path || f.name}
+                      </span>
+                      <span className="text-fg-3">{f.reason}</span>
+                    </li>
+                  ))}
+                  {report.unavailable.map((n) => (
+                    <li key={`u-${n}`} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-3 rounded-lg bg-white/[0.03] px-2.5 py-1.5 text-[11.5px]">
+                      <span className="truncate text-fg-2">{n}</span>
+                      <span className="text-fg-3">The guild lists it, but its server found no download. Tell an officer.</span>
+                    </li>
+                  ))}
+                </ul>
+                {report.failed.length > 0 && (
+                  <div className="flex justify-end px-4 pb-3">
+                    <Button size="xs" variant="secondary" icon={<RefreshCw className="size-3" />} onClick={() => sync(build.id)}>
+                      Retry {report.failed.length === 1 ? "this file" : `these ${report.failed.length} files`}
+                    </Button>
+                  </div>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
       )}
     </div>
   );

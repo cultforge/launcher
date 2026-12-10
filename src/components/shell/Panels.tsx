@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import {
   Archive,
   ArrowDownToLine,
+  ArrowUpFromLine,
   Bell,
   ChevronLeft,
   Coffee,
@@ -58,6 +59,7 @@ const JOB_ICON: Record<JobKind, ReactNode> = {
   restore: <RotateCcw className="size-4" />,
   create: <Hammer className="size-4" />,
   launcher: <Sparkles className="size-4" />,
+  publish: <ArrowUpFromLine className="size-4" />,
 };
 
 function JobRow({ job }: { job: Job }) {

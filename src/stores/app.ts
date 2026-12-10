@@ -61,13 +61,14 @@ interface AppState {
 const enqueue = (...a: Parameters<ReturnType<typeof useJobs.getState>["enqueue"]>) => useJobs.getState().enqueue(...a);
 
 export const useApp = create<AppState>()((set, get) => ({
-  builds: mock.builds,
-  content: mock.content,
-  worlds: mock.worlds,
-  backups: mock.backups,
-  sessions: mock.sessions,
+  // Desktop starts empty and fills from disk (native.hydrate); only the preview shows the sample world.
+  builds: native ? [] : mock.builds,
+  content: native ? [] : mock.content,
+  worlds: native ? [] : mock.worlds,
+  backups: native ? [] : mock.backups,
+  sessions: native ? [] : mock.sessions,
   selectedId: native ? "" : "b-sky",
-  java: mock.JAVA_RUNTIMES,
+  java: native ? [] : mock.JAVA_RUNTIMES,
   source: "sample",
   loading: native,
 
@@ -209,26 +210,10 @@ export const useApp = create<AppState>()((set, get) => ({
   },
 
   syncBuild: (id) => {
-    if (native) {
-      const b = get().builds.find((x) => x.id === id);
-      const release = useGuilds.getState().releases.find((r) => guildInstanceId(r.guildId, r.id) === id && r.guildId === b?.guildId);
-      if (release) useGuilds.getState().installRelease(release.id);
-      else toast({ title: "This guild build isn't in your guilds' catalogs", body: "It may have been unpublished, or you left the guild.", tone: "warn" });
-      return;
-    }
     const b = get().builds.find((x) => x.id === id);
-    if (!b) return;
-    get().patchBuild(id, { status: "syncing" });
-    enqueue({
-      kind: "sync",
-      title: `Syncing ${b.name}`,
-      detail: "Checking files against the guild release",
-      totalMB: 180,
-      rate: 0.18,
-      buildId: id,
-      effect: { type: "build-ready", buildId: id },
-      doneMsg: `${b.name} is in sync`,
-    });
+    const release = useGuilds.getState().releases.find((r) => (native ? guildInstanceId(r.guildId, r.id) === id : r.buildId === id) && r.guildId === b?.guildId);
+    if (release) useGuilds.getState().installRelease(release.id, { reinstall: true });
+    else toast({ title: "This guild build isn't in your guilds' catalogs", body: "It may have been unpublished, or you left the guild.", tone: "warn" });
   },
 
   toggleContent: (itemId) => {
@@ -247,6 +232,8 @@ export const useApp = create<AppState>()((set, get) => ({
 
   updateContent: (itemIds) => {
     if (!itemIds.length) return;
+    // Desktop has no in-place content updater yet: say so instead of pretending.
+    if (native) return void toast({ title: "Updating mods in place isn't available yet", body: "Install the new version from the Store; the old file stays until you remove it.", tone: "warn" });
     const items = get().content.filter((c) => itemIds.includes(c.id));
     const build = get().builds.find((b) => b.id === items[0]?.buildId);
     enqueue({
