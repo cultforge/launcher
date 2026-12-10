@@ -1,23 +1,33 @@
-//! Guild manifest reconcile: verify hashes, download missing, prune extras.
+//! Guild manifest reconcile: plan, verify what's on disk, fetch what's missing or wrong, prune
+//! extras, then check the result.
+//!
+//! The contract: every in-scope manifest file ends up either installed and hash-verified, or listed
+//! in the job's report (`take_report`) with the reason it isn't. v2 could skip files silently:
+//! entries it couldn't use were dropped, files listed twice raced on one cache `.part`, a case
+//! difference between the manifest and the disk made the final prune delete a file it had just
+//! verified, and the first failed download aborted the rest. A retry here scans again and fetches
+//! only what is still missing or wrong.
 
 use super::fetch;
-use super::install::{self, resolve_manifest_path, MANAGED_TOP_DIRS};
+use super::install::{self, manifest_parts, resolve_manifest_path, MANAGED_TOP_DIRS};
 use super::plan::{
-    DownloadProgressEvent, GuildManifestSyncFile, GuildManifestSyncPlan, GuildSyncCheckResult,
-    ProgressThrottle,
+    DownloadProgressEvent, FileIssue, GuildManifestSyncFile, GuildManifestSyncPlan,
+    GuildSyncCheckResult, GuildSyncReport, ProgressThrottle,
 };
 use super::verify;
 use futures_util::stream::{self, StreamExt};
+use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::watch;
 
 const SCAN_CONCURRENCY: usize = 8;
 const DOWNLOAD_CONCURRENCY: usize = 6;
+const DOWNLOAD_ATTEMPTS: u32 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,6 +48,23 @@ pub struct ManagedInstanceMeta {
     pub sync_status: String,
 }
 
+/// Finished jobs' reports, collected by the frontend once the job's terminal event arrives.
+static REPORTS: Lazy<Mutex<HashMap<String, GuildSyncReport>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+
+pub fn take_report(job_id: &str) -> Option<GuildSyncReport> {
+    REPORTS.lock().ok().and_then(|mut r| r.remove(job_id))
+}
+
+fn store_report(report: GuildSyncReport) {
+    if let Ok(mut r) = REPORTS.lock() {
+        // Reports nobody collected (window reloaded mid-job) shouldn't pile up.
+        if r.len() > 32 {
+            r.clear();
+        }
+        r.insert(report.job_id.clone(), report);
+    }
+}
+
 fn cultforge_dir(root: &Path) -> PathBuf {
     root.join(".cultforge")
 }
@@ -54,17 +81,22 @@ fn normalize_rel(path: &str) -> String {
     path.trim().replace('\\', "/").trim_start_matches('/').to_string()
 }
 
-fn is_client_file(env: &str) -> bool {
-    let lower = env.trim().to_ascii_lowercase();
-    lower.is_empty() || lower == "client" || lower == "both"
+/// Windows and macOS file systems ignore case, so paths are compared case-insensitively.
+fn path_key(rel: &str) -> String {
+    normalize_rel(rel).to_lowercase()
+}
+
+/// Everything is a client file unless the manifest says it is for servers only. v2 only accepted
+/// "", "client" and "both", so entries marked e.g. "required" or "client_and_server" vanished.
+pub fn is_client_file(env: &str) -> bool {
+    let e = env.trim().to_ascii_lowercase().replace(['-', ' '], "_");
+    !matches!(e.as_str(), "server" | "server_only" | "serveronly" | "dedicated_server" | "unsupported")
 }
 
 /// Level-1 play sync: mods, resource packs, and datapacks are required for play.
 fn is_level1_path(rel: &str) -> bool {
     let norm = normalize_rel(rel).to_ascii_lowercase();
-    norm.starts_with("mods/")
-        || norm.starts_with("resourcepacks/")
-        || norm.starts_with("datapacks/")
+    norm.starts_with("mods/") || norm.starts_with("resourcepacks/") || norm.starts_with("datapacks/")
 }
 
 fn is_play_mode(mode: &str) -> bool {
@@ -104,76 +136,167 @@ fn path_excluded(rel: &str, excludes: &[String]) -> bool {
     false
 }
 
-fn client_files(files: &[GuildManifestSyncFile]) -> Vec<&GuildManifestSyncFile> {
-    files
-        .iter()
-        .filter(|f| is_client_file(&f.environment))
-        .filter(|f| !path_excluded(&f.path, &[]))
-        .collect()
+fn is_sha512_hex(s: &str) -> bool {
+    s.len() == 128 && s.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-async fn file_matches(
-    path: &Path,
-    expected_sha512: &str,
-    expected_size: u64,
-) -> Result<bool, String> {
-    if !path.is_file() {
-        return Ok(false);
-    }
-    if expected_sha512.trim().is_empty() {
-        return Ok(false);
-    }
-    if expected_size > 0 {
-        let meta = tokio::fs::metadata(path)
-            .await
-            .map_err(|e| format!("stat {}: {e}", path.display()))?;
-        if meta.len() != expected_size {
-            return Ok(false);
-        }
-    }
-    let actual = verify::sha512_file(path).await?;
-    Ok(verify::sha512_equal(&actual, expected_sha512))
+fn is_sha256_hex(s: &str) -> bool {
+    s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-fn list_level1_files(root: &Path) -> Vec<String> {
-    let mut out = Vec::new();
-    for top in ["mods", "resourcepacks"] {
-        let dir = root.join(top);
-        if dir.is_dir() {
-            walk_files(&dir, root, &mut out);
+/// The digest to verify a file against: SHA-512 when the manifest has one, else SHA-256.
+fn digest_of(f: &GuildManifestSyncFile) -> Option<String> {
+    let sha512 = verify::normalize_sha512(&f.sha512);
+    if is_sha512_hex(&sha512) {
+        return Some(sha512);
+    }
+    let sha256 = f.sha256.trim().trim_start_matches("sha256:").to_ascii_lowercase();
+    is_sha256_hex(&sha256).then_some(sha256)
+}
+
+fn display_name(file: &GuildManifestSyncFile, rel: &str) -> String {
+    let n = file.name.trim();
+    if !n.is_empty() {
+        return n.to_string();
+    }
+    rel.rsplit('/').next().unwrap_or(rel).to_string()
+}
+
+fn issue(path: &str, name: &str, reason: impl Into<String>) -> FileIssue {
+    FileIssue {
+        path: path.to_string(),
+        name: name.to_string(),
+        reason: reason.into(),
+    }
+}
+
+/* -------------------------------------------------------------- planning */
+
+#[derive(Debug, Clone)]
+pub struct PlannedFile {
+    pub rel: String,
+    pub key: String,
+    pub sha512: String,
+    pub file: GuildManifestSyncFile,
+}
+
+#[derive(Debug, Default)]
+pub struct ManifestPlan {
+    /// Files to have on disk, one per path.
+    pub files: Vec<PlannedFile>,
+    /// Entries that can't be installed as listed. Never silently dropped.
+    pub rejected: Vec<FileIssue>,
+    /// Lowercased paths the manifest owns (pruning keeps these, even rejected ones).
+    pub expected: HashSet<String>,
+}
+
+/// Decide what the manifest asks for on this PC. Server-only, excluded and (in play mode)
+/// non-play files are out of scope; everything else is planned or rejected with a reason.
+pub fn plan_manifest(files: &[GuildManifestSyncFile], excludes: &[String], sync_mode: &str) -> ManifestPlan {
+    let play = is_play_mode(sync_mode);
+    let mut out = ManifestPlan::default();
+    let mut seen: HashMap<String, String> = HashMap::new();
+    for f in files {
+        if !is_client_file(&f.environment) {
+            continue;
         }
+        let rel = normalize_rel(&f.path);
+        let name = display_name(f, &rel);
+        if rel.is_empty() {
+            out.rejected.push(issue(&f.path, &name, "The manifest entry has no path"));
+            continue;
+        }
+        if path_excluded(&rel, excludes) || (play && !is_level1_path(&rel)) {
+            continue;
+        }
+        if let Err(e) = manifest_parts(&rel) {
+            out.rejected.push(issue(&rel, &name, e));
+            continue;
+        }
+        let key = path_key(&rel);
+        out.expected.insert(key.clone());
+        if key.starts_with("_pack/") {
+            out.rejected.push(issue(&rel, &name, "This build is published as one packed archive, which this launcher can't unpack yet. Ask the guild to publish it as a mod list."));
+            continue;
+        }
+        let Some(sha) = digest_of(f) else {
+            out.rejected.push(issue(&rel, &name, "The manifest has no SHA-512 or SHA-256 hash for it, so it can't be verified"));
+            continue;
+        };
+        if f.url.trim().is_empty() {
+            out.rejected.push(issue(&rel, &name, "The manifest has no download link for it"));
+            continue;
+        }
+        if let Err(e) = fetch::assert_allowed_url(f.url.trim()) {
+            out.rejected.push(issue(&rel, &name, e));
+            continue;
+        }
+        match seen.get(&key) {
+            Some(prev) if *prev == sha => continue, // listed twice, same file
+            Some(_) => {
+                out.rejected.push(issue(&rel, &name, "Listed twice in the manifest with different contents"));
+                continue;
+            }
+            None => {}
+        }
+        seen.insert(key.clone(), sha.clone());
+        out.files.push(PlannedFile {
+            rel,
+            key,
+            sha512: sha,
+            file: f.clone(),
+        });
     }
     out
 }
 
-async fn prune_level1_extras(
-    build_location: &str,
-    expected: &HashSet<String>,
-    excludes: &[String],
-) -> Result<usize, String> {
-    let root = PathBuf::from(build_location);
-    let mut removed = 0usize;
-    for rel in list_level1_files(&root) {
-        if path_excluded(&rel, excludes) {
-            continue;
+/// Files that share one download (same bytes, same file name), keyed for the cache.
+pub fn group_downloads(files: Vec<PlannedFile>) -> Vec<Vec<PlannedFile>> {
+    let mut order: Vec<String> = Vec::new();
+    let mut groups: HashMap<String, Vec<PlannedFile>> = HashMap::new();
+    for f in files {
+        let fname = f.rel.rsplit('/').next().unwrap_or(&f.rel).to_lowercase();
+        let k = format!("{}/{}", f.sha512, fname);
+        if !groups.contains_key(&k) {
+            order.push(k.clone());
         }
-        if expected.contains(&rel) {
-            continue;
-        }
-        let mut path = root.clone();
-        for part in rel.split('/') {
-            if !part.is_empty() {
-                path = path.join(part);
-            }
-        }
-        if path.is_file() {
-            tokio::fs::remove_file(&path)
-                .await
-                .map_err(|e| format!("Failed to remove extra {}: {e}", path.display()))?;
-            removed += 1;
+        groups.entry(k).or_default().push(f);
+    }
+    order.into_iter().filter_map(|k| groups.remove(&k)).collect()
+}
+
+/// Files under managed folders that the manifest doesn't own (case-insensitive).
+pub fn extras_of(on_disk: &[String], expected: &HashSet<String>, excludes: &[String]) -> Vec<String> {
+    on_disk
+        .iter()
+        .filter(|rel| !path_excluded(rel, excludes) && !expected.contains(&path_key(rel)))
+        .cloned()
+        .collect()
+}
+
+/* ------------------------------------------------------------- disk scans */
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiskState {
+    Ok,
+    Missing,
+    Different,
+}
+
+async fn disk_state(path: &Path, expected_sha512: &str, expected_size: u64) -> DiskState {
+    if !path.is_file() {
+        return DiskState::Missing;
+    }
+    if expected_size > 0 {
+        match tokio::fs::metadata(path).await {
+            Ok(m) if m.len() == expected_size => {}
+            _ => return DiskState::Different,
         }
     }
-    Ok(removed)
+    match verify::file_matches_digest(path, expected_sha512).await {
+        Ok(true) => DiskState::Ok,
+        _ => DiskState::Different,
+    }
 }
 
 fn walk_files(dir: &Path, root: &Path, out: &mut Vec<String>) {
@@ -192,15 +315,23 @@ fn walk_files(dir: &Path, root: &Path, out: &mut Vec<String>) {
     }
 }
 
-fn list_managed_files(root: &Path) -> Vec<String> {
+fn list_files_under(root: &Path, tops: &[&str]) -> Vec<String> {
     let mut out = Vec::new();
-    for top in MANAGED_TOP_DIRS {
+    for top in tops {
         let dir = root.join(top);
         if dir.is_dir() {
             walk_files(&dir, root, &mut out);
         }
     }
     out
+}
+
+fn prune_tops(play: bool) -> &'static [&'static str] {
+    if play {
+        &["mods", "resourcepacks"]
+    } else {
+        MANAGED_TOP_DIRS
+    }
 }
 
 pub async fn check_sync(
@@ -213,103 +344,64 @@ pub async fn check_sync(
     if root.as_os_str().is_empty() {
         return Err("Build location is empty".into());
     }
-
-    let play = is_play_mode(sync_mode);
+    let plan = plan_manifest(files, excludes, sync_mode);
     let mut missing = Vec::new();
     let mut mismatched = Vec::new();
-    let mut expected = HashSet::new();
-
-    for file in client_files(files) {
-        let rel = normalize_rel(&file.path);
-        if path_excluded(&rel, excludes) {
-            continue;
+    let location = root.to_string_lossy().to_string();
+    let owned: Vec<(String, String, u64)> = plan.files.iter().map(|f| (f.rel.clone(), f.sha512.clone(), f.file.size_bytes)).collect();
+    let states: Vec<(String, DiskState)> = stream::iter(owned.into_iter().map(|(rel, sha, size)| {
+        let location = location.clone();
+        async move {
+            let dest = match resolve_manifest_path(&location, &rel) {
+                Ok(p) => p,
+                Err(_) => return (rel, DiskState::Missing),
+            };
+            let state = disk_state(&dest, &sha, size).await;
+            (rel, state)
         }
-        if play && !is_level1_path(&rel) {
-            continue;
-        }
-        expected.insert(rel.clone());
-        let dest = match resolve_manifest_path(build_location, &rel) {
-            Ok(p) => p,
-            Err(_) => {
-                missing.push(rel);
-                continue;
-            }
-        };
-        if !dest.is_file() {
-            missing.push(rel);
-            continue;
-        }
-        match file_matches(&dest, &file.sha512, file.size_bytes).await {
-            Ok(true) => {}
-            Ok(false) => mismatched.push(rel),
-            Err(_) => mismatched.push(rel),
+    }))
+    .buffer_unordered(SCAN_CONCURRENCY)
+    .collect()
+    .await;
+    for (rel, state) in states {
+        match state {
+            DiskState::Ok => {}
+            DiskState::Missing => missing.push(rel),
+            DiskState::Different => mismatched.push(rel),
         }
     }
-
-    let mut extras = Vec::new();
-    if play {
-        // Level-1: extras under mods/resourcepacks must be pruned for managed purity.
-        for rel in list_level1_files(&root) {
-            if path_excluded(&rel, excludes) {
-                continue;
-            }
-            if !expected.contains(&rel) {
-                extras.push(rel);
-            }
-        }
-    } else {
-        for rel in list_managed_files(&root) {
-            if path_excluded(&rel, excludes) {
-                continue;
-            }
-            if !expected.contains(&rel) {
-                extras.push(rel);
-            }
-        }
-    }
-
+    let on_disk = list_files_under(&root, prune_tops(is_play_mode(sync_mode)));
+    let extras = extras_of(&on_disk, &plan.expected, excludes);
     Ok(GuildSyncCheckResult {
-        synced: missing.is_empty() && mismatched.is_empty() && extras.is_empty(),
+        synced: missing.is_empty() && mismatched.is_empty() && extras.is_empty() && plan.rejected.is_empty(),
         missing,
         mismatched,
         extras,
+        rejected: plan.rejected,
     })
 }
 
-async fn prune_extras(
-    build_location: &str,
-    expected: &HashSet<String>,
-    excludes: &[String],
-) -> Result<usize, String> {
-    let root = PathBuf::from(build_location);
+async fn prune_extras(root: &Path, expected: &HashSet<String>, excludes: &[String], play: bool) -> Result<usize, String> {
+    let on_disk = list_files_under(root, prune_tops(play));
     let mut removed = 0usize;
-    for rel in list_managed_files(&root) {
-        if path_excluded(&rel, excludes) {
-            continue;
-        }
-        if expected.contains(&rel) {
-            continue;
-        }
-        let mut path = root.clone();
-        for part in rel.split('/') {
-            if !part.is_empty() {
-                path = path.join(part);
-            }
+    for rel in extras_of(&on_disk, expected, excludes) {
+        let mut path = root.to_path_buf();
+        for part in rel.split('/').filter(|p| !p.is_empty()) {
+            path = path.join(part);
         }
         if path.is_file() {
             tokio::fs::remove_file(&path)
                 .await
-                .map_err(|e| format!("Failed to remove extra {}: {e}", path.display()))?;
+                .map_err(|e| format!("Couldn't remove {rel}, which the guild no longer ships: {e}"))?;
             removed += 1;
         }
     }
     Ok(removed)
 }
 
-pub async fn persist_managed_meta(
-    plan: &GuildManifestSyncPlan,
-    sync_status: &str,
-) -> Result<(), String> {
+/* ------------------------------------------------------------ managed meta */
+
+pub async fn persist_managed_meta(plan: &GuildManifestSyncPlan, sync_status: &str) -> Result<(), String> {
     write_managed_meta(plan, sync_status).await
 }
 
@@ -336,8 +428,7 @@ async fn write_managed_meta(plan: &GuildManifestSyncPlan, sync_status: &str) -> 
         manifest_generated_at: Some(plan.manifest_generated_at.clone()),
         sync_status: sync_status.to_string(),
     };
-    let text = serde_json::to_string_pretty(&meta)
-        .map_err(|e| format!("Failed to serialize managed meta: {e}"))?;
+    let text = serde_json::to_string_pretty(&meta).map_err(|e| format!("Failed to serialize managed meta: {e}"))?;
     tokio::fs::write(managed_meta_path(&root), text)
         .await
         .map_err(|e| format!("Failed to write managed.json: {e}"))?;
@@ -373,219 +464,120 @@ pub fn list_managed_instances() -> Result<Vec<ManagedInstanceMeta>, String> {
         if !meta_path.is_file() {
             continue;
         }
-        let text = std::fs::read_to_string(&meta_path)
-            .map_err(|e| format!("Failed to read {}: {e}", meta_path.display()))?;
-        let mut meta: ManagedInstanceMeta = serde_json::from_str(&text)
-            .map_err(|e| format!("Invalid managed.json in {}: {e}", path.display()))?;
+        // One damaged managed.json shouldn't hide every other guild build.
+        let Ok(text) = std::fs::read_to_string(&meta_path) else {
+            continue;
+        };
+        let Ok(mut meta) = serde_json::from_str::<ManagedInstanceMeta>(&text) else {
+            continue;
+        };
         meta.path = path.to_string_lossy().to_string();
         if meta.instance_id.trim().is_empty() {
-            meta.instance_id = path
-                .file_name()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_default();
+            meta.instance_id = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         }
         out.push(meta);
     }
     Ok(out)
 }
 
+/* --------------------------------------------------------------- the job */
+
 fn emit(app: &AppHandle, event: DownloadProgressEvent) {
     let _ = app.emit("download-progress", event);
 }
 
-async fn sync_one_file(
+fn job_event(job_id: &str, name: &str, phase: &str, done: u64, total: u64, error: Option<String>) -> DownloadProgressEvent {
+    DownloadProgressEvent {
+        job_id: job_id.to_string(),
+        item_id: "job".into(),
+        name: name.to_string(),
+        phase: phase.into(),
+        downloaded_bytes: done,
+        total_bytes: total,
+        error,
+    }
+}
+
+/// Download one cache entry, verifying its hash; a bad or stale cached copy is thrown away and
+/// fetched again. Retries transient failures.
+async fn fetch_verified(
+    client: &reqwest::Client,
+    file: &PlannedFile,
+    cache_root: &str,
+    cancel_rx: &watch::Receiver<bool>,
+    abort: &AtomicBool,
+    mut on_bytes: impl FnMut(u64),
+) -> Result<PathBuf, String> {
+    let filename = file.rel.rsplit('/').next().unwrap_or(&file.rel).to_string();
+    let mut last = String::from("Download failed");
+    for attempt in 0..DOWNLOAD_ATTEMPTS {
+        let mut seen = 0u64;
+        let got = fetch::download_to_cache(
+            client,
+            file.file.url.trim(),
+            cache_root,
+            &file.sha512,
+            &filename,
+            file.file.size_bytes,
+            |d, _| {
+                if d > seen {
+                    on_bytes(d - seen);
+                    seen = d;
+                }
+            },
+            cancel_rx,
+            Some(abort),
+        )
+        .await;
+        match got {
+            Ok(path) => match verify::file_matches_digest(&path, &file.sha512).await {
+                Ok(true) => return Ok(path),
+                Ok(false) => {
+                    let _ = tokio::fs::remove_file(&path).await;
+                    last = "The downloaded file didn't match the guild's hash".into();
+                }
+                Err(e) => {
+                    let _ = tokio::fs::remove_file(&path).await;
+                    last = e;
+                }
+            },
+            Err(e) if e == "cancelled" => return Err(e),
+            Err(e) => last = e,
+        }
+        if *cancel_rx.borrow() || abort.load(Ordering::Relaxed) {
+            return Err("cancelled".into());
+        }
+        if attempt + 1 < DOWNLOAD_ATTEMPTS {
+            tokio::time::sleep(std::time::Duration::from_millis(600 * u64::from(attempt + 1))).await;
+        }
+    }
+    Err(last)
+}
+
+/// Copy a verified cache file to its place in the build and check the result.
+async fn place_verified(cached: &Path, build_location: &str, f: &PlannedFile) -> Result<(), String> {
+    let dest = install::install_cached_at_relative(cached, build_location, &f.rel).await?;
+    match disk_state(&dest, &f.sha512, f.file.size_bytes).await {
+        DiskState::Ok => Ok(()),
+        _ => Err("The file in the build doesn't match after copying (disk full or file locked?)".into()),
+    }
+}
+
+struct Shared {
     app: AppHandle,
-    client: reqwest::Client,
-    file: GuildManifestSyncFile,
     job_id: String,
-    build_location: String,
-    cache_root: String,
-    cancel_rx: watch::Receiver<bool>,
-    abort: Arc<AtomicBool>,
-) -> Result<(), String> {
-    if *cancel_rx.borrow() || abort.load(Ordering::Relaxed) {
-        return Err("cancelled".into());
-    }
+    fetch_total: u64,
+    fetched: AtomicU64,
+    gate: ProgressThrottle,
+}
 
-    let rel = normalize_rel(&file.path);
-    if file.url.trim().is_empty() {
-        emit(
-            &app,
-            DownloadProgressEvent {
-                job_id: job_id.clone(),
-                item_id: rel.clone(),
-                name: file.name.clone(),
-                phase: "error".into(),
-                downloaded_bytes: 0,
-                total_bytes: file.size_bytes,
-                error: Some("Manifest file has no download URL".into()),
-            },
-        );
-        return Err("Manifest file has no download URL".into());
-    }
-
-    let filename = Path::new(&rel)
-        .file_name()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| file.name.clone());
-
-    emit(
-        &app,
-        DownloadProgressEvent {
-            job_id: job_id.clone(),
-            item_id: rel.clone(),
-            name: file.name.clone(),
-            phase: "downloading".into(),
-            downloaded_bytes: 0,
-            total_bytes: file.size_bytes.max(1),
-            error: None,
-        },
-    );
-
-    let gate = ProgressThrottle::new(120);
-    let app_progress = app.clone();
-    let job_progress = job_id.clone();
-    let item_id = rel.clone();
-    let item_name = file.name.clone();
-    let download_result = fetch::download_to_cache(
-        &client,
-        &file.url,
-        &cache_root,
-        &file.sha512,
-        &filename,
-        file.size_bytes,
-        |downloaded, total| {
-            if gate.allow("downloading", downloaded >= total) {
-                emit(
-                    &app_progress,
-                    DownloadProgressEvent {
-                        job_id: job_progress.clone(),
-                        item_id: item_id.clone(),
-                        name: item_name.clone(),
-                        phase: "downloading".into(),
-                        downloaded_bytes: downloaded,
-                        total_bytes: total,
-                        error: None,
-                    },
-                );
-            }
-        },
-        &cancel_rx,
-        Some(&abort),
-    )
-    .await;
-
-    let cached = match download_result {
-        Ok(path) => path,
-        Err(err) if err == "cancelled" => return Err("cancelled".into()),
-        Err(err) => {
-            emit(
-                &app,
-                DownloadProgressEvent {
-                    job_id: job_id.clone(),
-                    item_id: rel.clone(),
-                    name: file.name.clone(),
-                    phase: "error".into(),
-                    downloaded_bytes: 0,
-                    total_bytes: file.size_bytes,
-                    error: Some(err.clone()),
-                },
-            );
-            return Err(err);
-        }
-    };
-
-    emit(
-        &app,
-        DownloadProgressEvent {
-            job_id: job_id.clone(),
-            item_id: rel.clone(),
-            name: file.name.clone(),
-            phase: "verifying".into(),
-            downloaded_bytes: file.size_bytes,
-            total_bytes: file.size_bytes.max(1),
-            error: None,
-        },
-    );
-
-    match verify::sha512_file(&cached).await {
-        Ok(actual) => {
-            if let Err(err) = verify::assert_sha512(&actual, &file.sha512) {
-                let _ = tokio::fs::remove_file(&cached).await;
-                emit(
-                    &app,
-                    DownloadProgressEvent {
-                        job_id: job_id.clone(),
-                        item_id: rel.clone(),
-                        name: file.name.clone(),
-                        phase: "error".into(),
-                        downloaded_bytes: 0,
-                        total_bytes: file.size_bytes,
-                        error: Some(err.clone()),
-                    },
-                );
-                return Err(err);
-            }
-        }
-        Err(err) => {
-            emit(
-                &app,
-                DownloadProgressEvent {
-                    job_id: job_id.clone(),
-                    item_id: rel.clone(),
-                    name: file.name.clone(),
-                    phase: "error".into(),
-                    downloaded_bytes: 0,
-                    total_bytes: file.size_bytes,
-                    error: Some(err.clone()),
-                },
-            );
-            return Err(err);
+impl Shared {
+    fn bytes(&self, n: u64, file: &str) {
+        let done = self.fetched.fetch_add(n, Ordering::Relaxed) + n;
+        if self.gate.allow("downloading", false) {
+            emit(&self.app, job_event(&self.job_id, file, "downloading", done.min(self.fetch_total), self.fetch_total, None));
         }
     }
-
-    emit(
-        &app,
-        DownloadProgressEvent {
-            job_id: job_id.clone(),
-            item_id: rel.clone(),
-            name: file.name.clone(),
-            phase: "installing".into(),
-            downloaded_bytes: file.size_bytes,
-            total_bytes: file.size_bytes.max(1),
-            error: None,
-        },
-    );
-
-    if let Err(err) = install::install_cached_at_relative(&cached, &build_location, &rel).await {
-        emit(
-            &app,
-            DownloadProgressEvent {
-                job_id: job_id.clone(),
-                item_id: rel.clone(),
-                name: file.name.clone(),
-                phase: "error".into(),
-                downloaded_bytes: file.size_bytes,
-                total_bytes: file.size_bytes.max(1),
-                error: Some(err.clone()),
-            },
-        );
-        return Err(err);
-    }
-
-    emit(
-        &app,
-        DownloadProgressEvent {
-            job_id: job_id.clone(),
-            item_id: rel,
-            name: file.name.clone(),
-            phase: "done".into(),
-            downloaded_bytes: file.size_bytes,
-            total_bytes: file.size_bytes.max(1),
-            error: None,
-        },
-    );
-    Ok(())
 }
 
 pub async fn run_guild_sync_job(
@@ -595,329 +587,340 @@ pub async fn run_guild_sync_job(
     set_phase: impl Fn(&str),
 ) {
     let job_id = plan.job_id.clone();
+    let mut report = GuildSyncReport {
+        job_id: job_id.clone(),
+        ..Default::default()
+    };
+    let fail = |report: GuildSyncReport, msg: String, done: u64, total: u64| {
+        store_report(report);
+        emit(&app, job_event(&job_id, &plan.name, "error", done, total, Some(msg)));
+        set_phase("error");
+    };
+
     let client = match reqwest::Client::builder()
-        .user_agent("CultForge/2.4.0 (launcher)")
+        .user_agent("CultForge/3 (launcher)")
         .pool_max_idle_per_host(DOWNLOAD_CONCURRENCY)
+        .connect_timeout(std::time::Duration::from_secs(20))
+        .read_timeout(std::time::Duration::from_secs(60))
         .build()
     {
         Ok(c) => c,
-        Err(err) => {
-            emit(
-                &app,
-                DownloadProgressEvent {
-                    job_id: job_id.clone(),
-                    item_id: "job".into(),
-                    name: "Guild sync".into(),
-                    phase: "error".into(),
-                    downloaded_bytes: 0,
-                    total_bytes: 0,
-                    error: Some(format!("Failed to create HTTP client: {err}")),
-                },
-            );
-            set_phase("error");
-            return;
-        }
+        Err(err) => return fail(report, format!("Failed to create HTTP client: {err}"), 0, 0),
     };
 
     let play = is_play_mode(&plan.sync_mode);
-    let skip_scan = plan.only_paths.is_some();
-    let only_set: HashSet<String> = plan
+    let manifest = plan_manifest(&plan.files, &plan.excludes, &plan.sync_mode);
+    report.total = manifest.files.len() + manifest.rejected.len();
+    report.failed = manifest.rejected.clone();
+
+    // `only_paths` narrows the scan to paths a previous check flagged; everything else in the
+    // manifest is still owned (never pruned), just not re-hashed.
+    let only: Option<HashSet<String>> = plan
         .only_paths
         .as_ref()
-        .map(|paths| {
-            paths
-                .iter()
-                .map(|p| normalize_rel(p))
-                .filter(|p| !p.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let files: Vec<GuildManifestSyncFile> = client_files(&plan.files)
+        .map(|paths| paths.iter().map(|p| path_key(p)).filter(|p| !p.is_empty()).collect());
+    let (to_scan, skipped): (Vec<PlannedFile>, Vec<PlannedFile>) = manifest
+        .files
         .into_iter()
-        .filter(|file| {
-            let rel = normalize_rel(&file.path);
-            if path_excluded(&rel, &plan.excludes) {
-                return false;
+        .partition(|f| only.as_ref().is_none_or(|set| set.contains(&f.key)));
+    report.in_place += skipped.len();
+
+    // 1. Verify what's on disk.
+    let scan_total: u64 = to_scan.iter().map(|f| f.file.size_bytes).sum::<u64>().max(1);
+    emit(&app, job_event(&job_id, &plan.name, "verifying", 0, scan_total, None));
+    set_phase("verifying");
+    let scan_gate = ProgressThrottle::new(100);
+    let mut scanned: u64 = 0;
+    let mut to_fetch: Vec<(PlannedFile, DiskState)> = Vec::new();
+    {
+        let location = plan.build_location.clone();
+        let mut scan = stream::iter(to_scan.into_iter().map(|f| {
+            let location = location.clone();
+            async move {
+                let state = match resolve_manifest_path(&location, &f.rel) {
+                    Ok(dest) => disk_state(&dest, &f.sha512, f.file.size_bytes).await,
+                    Err(_) => DiskState::Missing,
+                };
+                (f, state)
             }
-            if play && !is_level1_path(&rel) {
-                return false;
+        }))
+        .buffer_unordered(SCAN_CONCURRENCY);
+        while let Some((f, state)) = scan.next().await {
+            if *cancel_rx.borrow() {
+                report.cancelled = true;
+                store_report(report);
+                emit(&app, job_event(&job_id, &plan.name, "cancelled", scanned, scan_total, None));
+                set_phase("cancelled");
+                return;
             }
-            if skip_scan && !only_set.contains(&rel) {
-                return false;
-            }
-            true
-        })
-        .cloned()
-        .collect();
-
-    // Expected set always includes the full in-scope manifest (for prune), not just only_paths.
-    let mut expected = HashSet::new();
-    for file in client_files(&plan.files) {
-        let rel = normalize_rel(&file.path);
-        if path_excluded(&rel, &plan.excludes) {
-            continue;
-        }
-        if play && !is_level1_path(&rel) {
-            continue;
-        }
-        expected.insert(rel);
-    }
-
-    let mut to_fetch: Vec<GuildManifestSyncFile> = Vec::new();
-
-    if skip_scan {
-        to_fetch = files;
-        let fetch_total: u64 = to_fetch.iter().map(|f| f.size_bytes).sum::<u64>().max(1);
-        emit(
-            &app,
-            DownloadProgressEvent {
-                job_id: job_id.clone(),
-                item_id: "job".into(),
-                name: plan.name.clone(),
-                phase: if to_fetch.is_empty() {
-                    "installing".into()
-                } else {
-                    "downloading".into()
-                },
-                downloaded_bytes: 0,
-                total_bytes: fetch_total,
-                error: None,
-            },
-        );
-    } else {
-        let scan_total: u64 = files.iter().map(|f| f.size_bytes).sum::<u64>().max(1);
-        emit(
-            &app,
-            DownloadProgressEvent {
-                job_id: job_id.clone(),
-                item_id: "job".into(),
-                name: plan.name.clone(),
-                phase: "verifying".into(),
-                downloaded_bytes: 0,
-                total_bytes: scan_total,
-                error: None,
-            },
-        );
-        set_phase("verifying");
-
-        let build_location = plan.build_location.clone();
-        let scan_gate = Arc::new(ProgressThrottle::new(100));
-        let mut scanned_bytes: u64 = 0;
-
-        {
-            let mut scan = stream::iter(files.into_iter().map(|file| {
-                let build_location = build_location.clone();
-                async move {
-                    let rel = normalize_rel(&file.path);
-                    let dest = resolve_manifest_path(&build_location, &rel)?;
-                    let ok = file_matches(&dest, &file.sha512, file.size_bytes)
-                        .await
-                        .unwrap_or(false);
-                    Ok::<_, String>((file, rel, ok))
-                }
-            }))
-            .buffer_unordered(SCAN_CONCURRENCY);
-
-            while let Some(result) = scan.next().await {
-                if *cancel_rx.borrow() {
-                    emit(
-                        &app,
-                        DownloadProgressEvent {
-                            job_id: job_id.clone(),
-                            item_id: "job".into(),
-                            name: plan.name.clone(),
-                            phase: "cancelled".into(),
-                            downloaded_bytes: scanned_bytes,
-                            total_bytes: scan_total,
-                            error: None,
-                        },
-                    );
-                    set_phase("cancelled");
-                    return;
-                }
-
-                match result {
-                    Ok((file, _rel, true)) => {
-                        scanned_bytes = scanned_bytes.saturating_add(file.size_bytes);
-                    }
-                    Ok((file, _rel, false)) => {
-                        to_fetch.push(file);
-                    }
-                    Err(err) => {
-                        emit(
-                            &app,
-                            DownloadProgressEvent {
-                                job_id: job_id.clone(),
-                                item_id: "job".into(),
-                                name: plan.name.clone(),
-                                phase: "error".into(),
-                                downloaded_bytes: scanned_bytes,
-                                total_bytes: scan_total,
-                                error: Some(err),
-                            },
-                        );
-                        set_phase("error");
-                        return;
-                    }
-                }
-
-                if scan_gate.allow("downloading", false) {
-                    emit(
-                        &app,
-                        DownloadProgressEvent {
-                            job_id: job_id.clone(),
-                            item_id: "job".into(),
-                            name: plan.name.clone(),
-                            phase: "verifying".into(),
-                            downloaded_bytes: scanned_bytes.min(scan_total),
-                            total_bytes: scan_total,
-                            error: None,
-                        },
-                    );
-                }
-            }
-        }
-    }
-
-    let total_bytes: u64 = to_fetch.iter().map(|f| f.size_bytes).sum::<u64>().max(1);
-
-    emit(
-        &app,
-        DownloadProgressEvent {
-            job_id: job_id.clone(),
-            item_id: "job".into(),
-            name: plan.name.clone(),
-            phase: if to_fetch.is_empty() {
-                "installing".into()
+            scanned = scanned.saturating_add(f.file.size_bytes);
+            if state == DiskState::Ok {
+                report.in_place += 1;
             } else {
-                "downloading".into()
-            },
-            downloaded_bytes: 0,
-            total_bytes,
-            error: None,
-        },
-    );
+                to_fetch.push((f, state));
+            }
+            if scan_gate.allow("downloading", false) {
+                emit(&app, job_event(&job_id, &plan.name, "verifying", scanned.min(scan_total), scan_total, None));
+            }
+        }
+    }
 
+    // 2. Fetch what's missing or wrong: one download per distinct file, installed to every path
+    //    that lists it, each copy verified. A failure is recorded and the rest carry on.
+    let was_missing: HashSet<String> = to_fetch.iter().filter(|(_, s)| *s == DiskState::Missing).map(|(f, _)| f.key.clone()).collect();
+    let fetch_total: u64 = to_fetch.iter().map(|(f, _)| f.file.size_bytes).sum::<u64>().max(1);
+    emit(&app, job_event(&job_id, &plan.name, if to_fetch.is_empty() { "installing" } else { "downloading" }, 0, fetch_total, None));
     if !to_fetch.is_empty() {
         set_phase("downloading");
+        let shared = Arc::new(Shared {
+            app: app.clone(),
+            job_id: job_id.clone(),
+            fetch_total,
+            fetched: AtomicU64::new(0),
+            gate: ProgressThrottle::new(120),
+        });
         let abort = Arc::new(AtomicBool::new(false));
-        let mut downloads = stream::iter(to_fetch.into_iter().map(|file| {
-            let app = app.clone();
+        let groups = group_downloads(to_fetch.into_iter().map(|(f, _)| f).collect());
+        let mut downloads = stream::iter(groups.into_iter().map(|group| {
             let client = client.clone();
-            let job_id = job_id.clone();
-            let build_location = plan.build_location.clone();
-            let cache_root = plan.cache_root.clone();
             let cancel_rx = cancel_rx.clone();
             let abort = abort.clone();
+            let shared = shared.clone();
+            let cache_root = plan.cache_root.clone();
+            let location = plan.build_location.clone();
             async move {
-                sync_one_file(
-                    app,
-                    client,
-                    file,
-                    job_id,
-                    build_location,
-                    cache_root,
-                    cancel_rx,
-                    abort,
-                )
-                .await
+                let first = &group[0];
+                let label = display_name(&first.file, &first.rel);
+                let cached = fetch_verified(&client, first, &cache_root, &cancel_rx, &abort, |n| shared.bytes(n, &label)).await;
+                let mut results = Vec::with_capacity(group.len());
+                match cached {
+                    Ok(path) => {
+                        for f in &group {
+                            results.push((f.clone(), place_verified(&path, &location, f).await));
+                        }
+                    }
+                    Err(e) => {
+                        for f in &group {
+                            results.push((f.clone(), Err(e.clone())));
+                        }
+                    }
+                }
+                results
             }
         }))
         .buffer_unordered(DOWNLOAD_CONCURRENCY);
 
-        while let Some(result) = downloads.next().await {
-            match result {
-                Ok(()) => {}
-                Err(err) if err == "cancelled" => {
-                    abort.store(true, Ordering::Relaxed);
-                    emit(
-                        &app,
-                        DownloadProgressEvent {
-                            job_id: job_id.clone(),
-                            item_id: "job".into(),
-                            name: plan.name.clone(),
-                            phase: "cancelled".into(),
-                            downloaded_bytes: 0,
-                            total_bytes,
-                            error: None,
-                        },
-                    );
-                    set_phase("cancelled");
-                    return;
-                }
-                Err(err) => {
-                    abort.store(true, Ordering::Relaxed);
-                    emit(
-                        &app,
-                        DownloadProgressEvent {
-                            job_id: job_id.clone(),
-                            item_id: "job".into(),
-                            name: plan.name.clone(),
-                            phase: "error".into(),
-                            downloaded_bytes: 0,
-                            total_bytes,
-                            error: Some(err),
-                        },
-                    );
-                    set_phase("error");
-                    return;
+        while let Some(results) = downloads.next().await {
+            for (f, result) in results {
+                match result {
+                    Ok(()) => {
+                        if was_missing.contains(&f.key) {
+                            report.added += 1;
+                        } else {
+                            report.repaired += 1;
+                        }
+                    }
+                    Err(e) if e == "cancelled" => report.cancelled = true,
+                    Err(e) => report.failed.push(issue(&f.rel, &display_name(&f.file, &f.rel), e)),
                 }
             }
+            if *cancel_rx.borrow() {
+                report.cancelled = true;
+            }
+            if report.cancelled {
+                abort.store(true, Ordering::Relaxed);
+                break;
+            }
+        }
+        report.downloaded_bytes = shared.fetched.load(Ordering::Relaxed);
+    }
+    if report.cancelled {
+        store_report(report);
+        emit(&app, job_event(&job_id, &plan.name, "cancelled", 0, fetch_total, None));
+        set_phase("cancelled");
+        return;
+    }
+
+    // 3. Remove what the guild no longer ships (never a file the manifest owns, whatever its case).
+    set_phase("installing");
+    emit(&app, job_event(&job_id, &plan.name, "installing", fetch_total, fetch_total, None));
+    let root = PathBuf::from(&plan.build_location);
+    match prune_extras(&root, &manifest.expected, &plan.excludes, play).await {
+        Ok(n) => report.removed = n,
+        Err(e) => report.failed.push(issue("", "Old files", e)),
+    }
+
+    // 4. Record the result. Anything not installed and verified keeps the build in "needs repair".
+    let complete = report.failed.is_empty();
+    if let Err(err) = write_managed_meta(&plan, if complete { "synced" } else { "partial" }).await {
+        return fail(report, err, 0, 0);
+    }
+    if !complete {
+        let n = report.failed.len();
+        let first = report.failed[0].clone();
+        let msg = if n == 1 {
+            format!("{} wasn't installed: {}", first.name, first.reason)
+        } else {
+            format!("{n} files weren't installed (first: {}: {})", first.name, first.reason)
+        };
+        return fail(report, msg, fetch_total, fetch_total);
+    }
+    store_report(report);
+    emit(&app, job_event(&job_id, &plan.name, "done", fetch_total, fetch_total, None));
+    set_phase("done");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SHA_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const SHA_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    fn f(path: &str, sha: &str, env: &str) -> GuildManifestSyncFile {
+        GuildManifestSyncFile {
+            path: path.into(),
+            name: String::new(),
+            url: format!("https://cdn.modrinth.com/data/x/{}", path.rsplit('/').next().unwrap()),
+            size_bytes: 10,
+            sha512: sha.into(),
+            environment: env.into(),
+            sha256: String::new(),
         }
     }
 
-    set_phase("installing");
-    let prune_result = if play {
-        prune_level1_extras(&plan.build_location, &expected, &plan.excludes).await
-    } else {
-        prune_extras(&plan.build_location, &expected, &plan.excludes).await
-    };
-    if let Err(err) = prune_result {
-        emit(
-            &app,
-            DownloadProgressEvent {
-                job_id: job_id.clone(),
-                item_id: "job".into(),
-                name: "Guild sync".into(),
-                phase: "error".into(),
-                downloaded_bytes: 0,
-                total_bytes: 0,
-                error: Some(err),
-            },
-        );
-        set_phase("error");
-        return;
+    #[test]
+    fn environment_only_drops_server_files() {
+        for env in ["", "client", "both", "BOTH", "required", "optional", "client_and_server", "client-only"] {
+            assert!(is_client_file(env), "{env} should install");
+        }
+        for env in ["server", "server_only", "Server-Only", "dedicated_server"] {
+            assert!(!is_client_file(env), "{env} should not install");
+        }
     }
 
-    if let Err(err) = write_managed_meta(&plan, "synced").await {
-        emit(
-            &app,
-            DownloadProgressEvent {
-                job_id: job_id.clone(),
-                item_id: "job".into(),
-                name: "Guild sync".into(),
-                phase: "error".into(),
-                downloaded_bytes: 0,
-                total_bytes: 0,
-                error: Some(err),
-            },
-        );
-        set_phase("error");
-        return;
+    #[test]
+    fn every_entry_is_planned_or_rejected() {
+        let mut no_url = f("mods/nourl.jar", SHA_A, "both");
+        no_url.url = String::new();
+        let mut bad_host = f("mods/evil.jar", SHA_A, "both");
+        bad_host.url = "https://example.com/evil.jar".into();
+        let files = vec![
+            f("mods/a.jar", SHA_A, "both"),
+            f("mods/b.jar", "", "client"),
+            no_url,
+            bad_host,
+            f("../escape.jar", SHA_A, "both"),
+            f("saves/world/level.dat", SHA_A, "both"),
+            f("kubejs/startup_scripts/x.js", SHA_B, "client"),
+            f("options.txt", SHA_B, "both"),
+            f("mods/server.jar", SHA_A, "server"),
+        ];
+        let plan = plan_manifest(&files, &[], "full");
+        let planned: Vec<_> = plan.files.iter().map(|p| p.rel.as_str()).collect();
+        assert_eq!(planned, vec!["mods/a.jar", "kubejs/startup_scripts/x.js", "options.txt"]);
+        let rejected: Vec<_> = plan.rejected.iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(rejected, vec!["mods/b.jar", "mods/nourl.jar", "mods/evil.jar", "../escape.jar"]);
+        // saves/ is excluded on purpose, server files are out of scope: neither is an error.
+        assert!(!plan.expected.contains("saves/world/level.dat"));
+        // Rejected files that exist on disk are still owned, so pruning keeps them.
+        assert!(plan.expected.contains("mods/b.jar"));
     }
 
-    emit(
-        &app,
-        DownloadProgressEvent {
-            job_id: job_id.clone(),
-            item_id: "job".into(),
-            name: plan.name.clone(),
-            phase: "done".into(),
-            downloaded_bytes: total_bytes,
-            total_bytes,
-            error: None,
-        },
-    );
-    set_phase("done");
+    #[test]
+    fn duplicates_collapse_or_conflict() {
+        let files = vec![f("mods/A.jar", SHA_A, "both"), f("mods/a.jar", SHA_A, "both"), f("mods/c.jar", SHA_A, "both"), f("mods/C.JAR", SHA_B, "both")];
+        let plan = plan_manifest(&files, &[], "full");
+        assert_eq!(plan.files.len(), 2);
+        assert_eq!(plan.rejected.len(), 1);
+        assert_eq!(plan.rejected[0].path, "mods/C.JAR");
+    }
+
+    #[test]
+    fn hashes_accept_base64_and_prefix() {
+        use base64::Engine;
+        let bytes = hex::decode(SHA_A).unwrap();
+        let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let files = vec![f("mods/x.jar", &b64, "both"), f("mods/y.jar", &format!("sha512:{}", SHA_B.to_uppercase()), "both")];
+        let plan = plan_manifest(&files, &[], "full");
+        assert_eq!(plan.files.len(), 2);
+        assert_eq!(plan.files[0].sha512, SHA_A);
+        assert_eq!(plan.files[1].sha512, SHA_B);
+    }
+
+    #[test]
+    fn sha256_is_a_fallback_and_packs_are_flagged() {
+        let mut only256 = f("shaderpacks/s.zip", "", "both");
+        only256.sha256 = "c".repeat(64);
+        let pack = f("_pack/build.zip", SHA_A, "both");
+        let plan = plan_manifest(&[only256, pack], &[], "full");
+        assert_eq!(plan.files.len(), 1);
+        assert_eq!(plan.files[0].sha512, "c".repeat(64));
+        assert_eq!(plan.rejected.len(), 1);
+        assert!(plan.rejected[0].reason.contains("packed archive"));
+    }
+
+    #[test]
+    fn play_mode_keeps_play_files_only() {
+        let files = vec![f("mods/a.jar", SHA_A, "both"), f("config/a.toml", SHA_B, "both")];
+        let plan = plan_manifest(&files, &[], "play");
+        assert_eq!(plan.files.len(), 1);
+        assert!(plan.rejected.is_empty());
+    }
+
+    #[test]
+    fn same_bytes_download_once() {
+        let files = vec![f("mods/a.jar", SHA_A, "both"), f("resourcepacks/a.jar", SHA_A, "both"), f("mods/b.jar", SHA_A, "both")];
+        let plan = plan_manifest(&files, &[], "full");
+        let groups = group_downloads(plan.files);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].len(), 2);
+    }
+
+    #[test]
+    fn prune_ignores_case_and_excludes() {
+        let files = vec![f("mods/Sodium.jar", SHA_A, "both")];
+        let plan = plan_manifest(&files, &[], "full");
+        let on_disk = vec!["mods/sodium.jar".to_string(), "mods/old.jar".to_string(), "config/keep/me.toml".to_string()];
+        let extras = extras_of(&on_disk, &plan.expected, &["config/keep/**".to_string()]);
+        assert_eq!(extras, vec!["mods/old.jar".to_string()]);
+    }
+
+    #[test]
+    fn protected_and_traversal_paths_refused() {
+        assert!(manifest_parts("saves/x").is_err());
+        assert!(manifest_parts(".cultforge/managed.json").is_err());
+        assert!(manifest_parts("mods/../../x.jar").is_err());
+        assert!(manifest_parts("C:/Windows/x.dll").is_err());
+        assert!(manifest_parts("/mods/a.jar").is_ok());
+        assert_eq!(manifest_parts("Mods\\a.jar").unwrap(), vec!["Mods".to_string(), "a.jar".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn disk_state_detects_missing_changed_and_ok() {
+        use sha2::{Digest, Sha512};
+        let dir = std::env::temp_dir().join(format!("cf-gsync-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("mods")).unwrap();
+        let body = b"hello guild";
+        let sha = hex::encode(Sha512::digest(body));
+        let p = dir.join("mods").join("a.jar");
+        assert_eq!(disk_state(&p, &sha, body.len() as u64).await, DiskState::Missing);
+        std::fs::write(&p, b"hello guilD").unwrap();
+        assert_eq!(disk_state(&p, &sha, body.len() as u64).await, DiskState::Different);
+        std::fs::write(&p, body).unwrap();
+        assert_eq!(disk_state(&p, &sha, body.len() as u64).await, DiskState::Ok);
+        assert_eq!(disk_state(&p, &sha, 999).await, DiskState::Different);
+
+        let files = vec![
+            GuildManifestSyncFile { path: "mods/a.jar".into(), name: "A".into(), url: "https://cdn.modrinth.com/a.jar".into(), size_bytes: body.len() as u64, sha512: sha.clone(), environment: "both".into(), sha256: String::new() },
+            GuildManifestSyncFile { path: "mods/b.jar".into(), name: "B".into(), url: "https://cdn.modrinth.com/b.jar".into(), size_bytes: 3, sha512: sha.clone(), environment: "both".into(), sha256: String::new() },
+        ];
+        std::fs::write(dir.join("mods").join("extra.jar"), b"x").unwrap();
+        let check = check_sync(&dir.to_string_lossy(), &files, &[], "full").await.unwrap();
+        assert!(!check.synced);
+        assert_eq!(check.missing, vec!["mods/b.jar".to_string()]);
+        assert!(check.mismatched.is_empty());
+        assert_eq!(check.extras, vec!["mods/extra.jar".to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

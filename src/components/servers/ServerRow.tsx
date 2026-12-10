@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronDown, Copy, Play, Star, Trash } from "lucide-react";
+import { ChevronDown, Copy, Play, Settings2, Star, Trash } from "lucide-react";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Meter, PingBars, Sparkline } from "@/components/ui/Charts";
 import { Chip, Dot, Glyph } from "@/components/ui/kit";
@@ -12,8 +12,14 @@ import { useApp } from "@/stores/app";
 import { useGuilds } from "@/stores/guilds";
 import { useServers } from "@/stores/servers";
 import { useSession } from "@/stores/session";
+import { LiveStrip } from "./LiveShare";
 
-export function ServerRow({ server }: { server: Server }) {
+/**
+ * One server in the list. Personal servers (yours) get Manage and their live
+ * share; discovered community servers (Public) show their public live share
+ * and can't be starred or removed.
+ */
+export function ServerRow({ server, onManage, discovered }: { server: Server; onManage?: () => void; discovered?: boolean }) {
   const [open, setOpen] = useState(false);
   const build = useApp((s) => s.builds.find((b) => b.id === server.buildId));
   const release = useGuilds((s) => s.releases.find((r) => r.id === server.releaseId));
@@ -23,6 +29,8 @@ export function ServerRow({ server }: { server: Server }) {
   const sessionServer = useSession((s) => (s.phase !== "idle" ? s.server : null));
   const offline = server.status === "offline";
   const here = sessionServer === server.name;
+  const mine = server.scope === "personal";
+  const live = mine || !!discovered;
 
   let ready: { tone: "ok" | "warn" | "neutral"; label: string };
   if (build) ready = build.status === "ready" || build.status === "update" ? { tone: "ok", label: build.name } : { tone: "warn", label: `${build.name} · ${build.status}` };
@@ -70,17 +78,21 @@ export function ServerRow({ server }: { server: Server }) {
           <PingBars ping={server.ping} offline={offline} />
           {!offline && <span>{server.ping}</span>}
         </div>
-        <IconButton
-          label={server.favorite ? "Unfavorite" : "Favorite"}
-          size="sm"
-          className={server.favorite ? "text-accent" : ""}
-          onClick={(e) => {
-            e.stopPropagation();
-            toggleFavorite(server.id);
-          }}
-        >
-          <Star className={cn("size-4", server.favorite && "fill-current")} />
-        </IconButton>
+        {discovered ? (
+          <span className="size-7.5" />
+        ) : (
+          <IconButton
+            label={server.favorite ? "Unfavorite" : "Favorite"}
+            size="sm"
+            className={server.favorite ? "text-accent" : ""}
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleFavorite(server.id);
+            }}
+          >
+            <Star className={cn("size-4", server.favorite && "fill-current")} />
+          </IconButton>
+        )}
         <Button
           size="sm"
           variant={build && !offline ? "primary" : "secondary"}
@@ -123,13 +135,26 @@ export function ServerRow({ server }: { server: Server }) {
                     <Chip key={t}>{t}</Chip>
                   ))}
                 </div>
-                {server.scope === "personal" && (
-                  <Button size="xs" variant="ghost" className="mt-3 text-bad hover:text-bad" icon={<Trash className="size-3" />} onClick={() => remove(server.id)}>
-                    Remove
-                  </Button>
+                {mine && (
+                  <div className="mt-3 flex items-center gap-1.5">
+                    {onManage && (
+                      <Button size="xs" variant="outline" icon={<Settings2 className="size-3" />} onClick={onManage}>
+                        Manage
+                      </Button>
+                    )}
+                    <Button size="xs" variant="ghost" className="text-bad hover:text-bad" icon={<Trash className="size-3" />} onClick={() => remove(server.id)}>
+                      Remove
+                    </Button>
+                  </div>
                 )}
               </div>
             </div>
+            {live && (
+              <div className="border-t border-line px-4 py-3.5">
+                <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-fg-4">Live</div>
+                <LiveStrip server={server} owner={mine} />
+              </div>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

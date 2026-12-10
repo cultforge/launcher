@@ -41,6 +41,7 @@ function Toggle() {
 /** Replaces the breadcrumbs while the console is open. */
 export function AdminCrumb({ className }: { className?: string }) {
   const section = useAdmin((s) => s.section);
+  const entity = useAdmin((s) => s.entity);
   return (
     <span className={cn("flex items-center gap-1.5 text-[12.5px]", className)}>
       <span className="inline-flex h-5 items-center gap-1 rounded-full border border-accent/30 bg-accent/10 px-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-accent">
@@ -48,7 +49,13 @@ export function AdminCrumb({ className }: { className?: string }) {
         Admin
       </span>
       <span className="text-fg-4">/</span>
-      <span className="font-medium text-fg">{ADMIN_SECTION_LABEL[section]}</span>
+      <span className={entity ? "text-fg-3" : "font-medium text-fg"}>{ADMIN_SECTION_LABEL[section]}</span>
+      {entity && (
+        <>
+          <span className="text-fg-4">/</span>
+          <span className="max-w-[220px] truncate font-medium text-fg">{entity.label ?? entity.id}</span>
+        </>
+      )}
     </span>
   );
 }

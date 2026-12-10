@@ -20,6 +20,7 @@ import type {
   Loader,
   Notice,
   ProjectKind,
+  ReleaseRef,
   Server,
   Session,
   StoreProject,
@@ -126,6 +127,13 @@ export const builds: Build[] = [
     description: "One life. Season 3 of the Ashen hardcore server.", options: OPTIONS("0.25", "10"),
   },
   {
+    id: "b-iron-dev", name: "Iron & Steam · next", mc: "1.20.1", loader: "forge", loaderVersion: "47.3.0", kind: "local",
+    status: "ready", hues: [28, 205], sizeMB: 6910, playtimeMin: 340, lastPlayed: NOW - 4 * H, createdAt: NOW - 12 * D,
+    memoryMB: 10240, java: 17, resolution: "2560x1440", fullscreen: false, jvmArgs: "-XX:+UseZGC",
+    afterLaunch: "keep", favorite: false, tags: ["Testing"], notes: "Working copy for the next guild release.",
+    description: "Where the next Iron & Steam release gets tested.", options: OPTIONS("0.3", "12"),
+  },
+  {
     id: "b-van", name: "Vanilla+ Weekend", mc: "1.21.4", loader: "vanilla", loaderVersion: "1.21.4", kind: "local",
     status: "ready", hues: [150, 190], sizeMB: 940, playtimeMin: 2210, lastPlayed: NOW - 3 * D, createdAt: NOW - 90 * D,
     memoryMB: 4096, java: 21, resolution: "1920x1080", fullscreen: false, jvmArgs: "",
@@ -181,6 +189,7 @@ function genContent(): ContentItem[] {
   const out: ContentItem[] = [];
   for (const b of builds) {
     const plan = PLAN[b.id];
+    if (!plan) continue;
     const r = rng(b.id);
     const pools: [ContentKind, Seed[]][] = [["mod", MOD_POOL], ["resourcepack", PACK_POOL], ["shader", SHADER_POOL], ["datapack", DATA_POOL]];
     let updates = plan.updates;
@@ -209,7 +218,44 @@ function genContent(): ContentItem[] {
   return out;
 }
 
-export const content: ContentItem[] = genContent();
+/** The working copy starts as the guild build and drifts: a few updates, two new mods, one dropped. */
+function devCopy(items: ContentItem[]): ContentItem[] {
+  const base = items.filter((c) => c.buildId === "b-iron");
+  const out: ContentItem[] = base
+    .filter((_, i) => i !== 4)
+    .map((c, i) => ({ ...c, id: c.id.replace("b-iron", "b-iron-dev"), buildId: "b-iron-dev", version: i % 6 === 1 ? bump(c.version) : c.version, update: undefined }));
+  out.push(
+    { id: "b-iron-dev-mod-x1", buildId: "b-iron-dev", projectId: "p-createdeco", kind: "mod", name: "Create Deco", author: "talrey", version: "2.0.2", enabled: true, sizeKB: 4200, hue: 40 },
+    { id: "b-iron-dev-mod-x2", buildId: "b-iron-dev", kind: "mod", name: "steam-tweaks-local.jar", author: "", version: "0.1.0", enabled: true, sizeKB: 64, hue: 10 },
+    { id: "b-iron-dev-shader-x3", buildId: "b-iron-dev", projectId: "p-photon", kind: "shader", name: "Photon", author: "SixthSurge", version: "1.1.0", enabled: false, sizeKB: 820, hue: 260 },
+  );
+  return out;
+}
+
+const generated = genContent();
+export const content: ContentItem[] = [...generated, ...devCopy(generated)];
+
+/** Stand-in for a server-hosted build icon or banner (an SVG data URL). */
+function art(kind: "icon" | "banner", hues: [number, number], text: string): string {
+  const [w, h] = kind === "icon" ? [96, 96] : [640, 200];
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">` +
+    `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hues[0]} 80% 45%)"/><stop offset="1" stop-color="hsl(${hues[1]} 70% 18%)"/></linearGradient></defs>` +
+    `<rect width="100%" height="100%" fill="url(#g)"/>` +
+    (kind === "icon"
+      ? `<path d="M48 14l28 16v32L48 78 20 62V30z" fill="none" stroke="rgba(255,255,255,.85)" stroke-width="5"/><text x="48" y="56" text-anchor="middle" font-family="Geist,Arial" font-weight="700" font-size="22" fill="#fff">${text}</text>`
+      : Array.from({ length: 14 }, (_, i) => `<rect x="${40 + i * 44}" y="${120 - ((i * 37) % 70)}" width="30" height="${80 + ((i * 37) % 70)}" fill="rgba(0,0,0,${0.25 + (i % 3) * 0.12})"/>`).join("") +
+        `<circle cx="520" cy="60" r="26" fill="rgba(255,220,160,.55)"/>`) +
+    "</svg>";
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+/** What a release ships, as the server lists it (for the Release studio diff). */
+export function releaseContentOf(buildId: string): ReleaseRef[] {
+  return content
+    .filter((c) => c.buildId === buildId && c.kind !== "datapack" && c.projectId && c.enabled)
+    .map((c) => ({ kind: c.kind === "shader" ? "shader" : c.kind === "resourcepack" ? "resourcepack" : "mod", name: c.name, slug: c.projectId ?? c.name.toLowerCase().replace(/[^a-z0-9]+/g, "-"), projectId: c.projectId, version: c.version, versionId: `v-${c.projectId ?? c.name}-${c.version}`, sizeBytes: c.sizeKB * 1024 }));
+}
 
 export const worlds: World[] = [
   { id: "w-1", buildId: "b-sky", name: "Skyforge Isles", mode: "Survival", difficulty: "Hard", seed: "-4172093381208815720", sizeMB: 612, lastPlayed: NOW - 2 * H, version: "1.21.4", hue: 20 },
@@ -407,6 +453,7 @@ export const guilds: Guild[] = [
   {
     id: "g-ash", name: "Ashen Order", tag: "ASH", motto: "Build loud. Raid louder.", level: 14, xp: 68_400, xpNext: 80_000,
     members: 128, online: 23, hues: [16, 270], role: "Officer", founded: NOW - 410 * D, channels: ["general", "builds", "raids", "trading", "screenshots"],
+    canPublish: true, canPublishPublic: false,
     discordSource: "112233445566778899",
     topics: { general: "Say hi, plan raids, share wins.", builds: "Show off what you made. Screenshots welcome.", raids: "Friday 20:00 UTC. Sign up in the event.", trading: "Diamonds for brass. No scams." },
   },
@@ -477,10 +524,10 @@ export const chat: ChatMsg[] = [
 ];
 
 export const releases: GuildRelease[] = [
-  { id: "gr-iron", guildId: "g-ash", buildId: "b-iron", name: "Iron & Steam", version: "4.2.0", mc: "1.20.1", loader: "forge", sizeMB: 6820, publishedAt: NOW - 5 * H, mods: 214, hues: [32, 195], changelog: ["New brass tier with faster belts", "Fixed train desync on chunk borders", "Updated Create to 0.5.1j"] },
-  { id: "gr-hard", guildId: "g-ash", buildId: "b-hard", name: "Hardcore S3", version: "3.0.4", mc: "1.21.1", loader: "neoforge", sizeMB: 3900, publishedAt: NOW - 2 * H, mods: 154, hues: [355, 268], changelog: ["Nether difficulty rebalance", "Added a graves mod", "Removed two client-side lag sources"] },
-  { id: "gr-sky", guildId: "g-ash", name: "Skyblock Trials", version: "1.1.0", mc: "1.21.1", loader: "fabric", sizeMB: 640, publishedAt: NOW - 12 * D, mods: 48, hues: [190, 40], changelog: ["Trial chambers in the void", "New quest book"] },
-  { id: "gr-tide", guildId: "g-tide", name: "Tidewarden Pack", version: "2.0.0", mc: "1.21.4", loader: "fabric", sizeMB: 1120, publishedAt: NOW - 6 * D, mods: 61, hues: [190, 230], changelog: ["Ocean worldgen overhaul", "Boats with storage"] },
+  { id: "gr-iron", guildId: "g-ash", buildId: "b-iron", name: "Iron & Steam", version: "4.2.0", mc: "1.20.1", loader: "forge", sizeMB: 6820, publishedAt: NOW - 5 * H, mods: 214, files: 236, hues: [32, 195], changelog: ["New brass tier with faster belts", "Fixed train desync on chunk borders", "Updated Create to 0.5.1j"], icon: art("icon", [32, 195], "IS"), banner: art("banner", [32, 195], ""), tagline: "The Ashen Order's industrial pack", content: releaseContentOf("b-iron") },
+  { id: "gr-hard", guildId: "g-ash", buildId: "b-hard", name: "Hardcore S3", version: "3.0.4", mc: "1.21.1", loader: "neoforge", sizeMB: 3900, publishedAt: NOW - 2 * H, mods: 154, files: 171, hues: [355, 268], changelog: ["Nether difficulty rebalance", "Added a graves mod", "Removed two client-side lag sources"], icon: art("icon", [355, 268], "H3"), banner: art("banner", [355, 268], ""), content: releaseContentOf("b-hard") },
+  { id: "gr-sky", guildId: "g-ash", name: "Skyblock Trials", version: "1.1.0", mc: "1.21.1", loader: "fabric", sizeMB: 640, publishedAt: NOW - 12 * D, mods: 48, files: 55, hues: [190, 40], changelog: ["Trial chambers in the void", "New quest book"], icon: art("icon", [190, 40], "ST") },
+  { id: "gr-tide", guildId: "g-tide", name: "Tidewarden Pack", version: "2.0.0", mc: "1.21.4", loader: "fabric", sizeMB: 1120, publishedAt: NOW - 6 * D, mods: 61, files: 70, hues: [190, 230], changelog: ["Ocean worldgen overhaul", "Boats with storage"], icon: "https://cdn.invalid/tidewarden/icon.png" },
 ];
 
 /* ------------------------------------------------------------------- servers */

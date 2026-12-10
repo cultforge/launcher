@@ -360,6 +360,7 @@ pub fn run() {
             downloads::start_guild_manifest_sync,
             downloads::check_guild_manifest_sync,
             downloads::mark_guild_instance_synced,
+            downloads::take_guild_sync_report,
             downloads::list_managed_instances,
             downloads::cancel_download,
             downloads::list_download_jobs,

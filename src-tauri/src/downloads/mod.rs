@@ -18,6 +18,8 @@ struct JobHandle {
     cancel_tx: watch::Sender<bool>,
     phase: String,
     item_count: usize,
+    /// What the job writes into (guild syncs: the instance), so two jobs can't race on it.
+    scope: Option<String>,
 }
 
 static JOBS: Lazy<Mutex<HashMap<String, JobHandle>>> =
@@ -334,6 +336,7 @@ pub async fn start_modrinth_install(
                 cancel_tx,
                 phase: "queued".into(),
                 item_count: plan.items.len(),
+                scope: None,
             },
         );
     }
@@ -387,16 +390,18 @@ pub async fn start_guild_manifest_sync(
     let item_count = plan
         .files
         .iter()
-        .filter(|f| {
-            let e = f.environment.trim().to_ascii_lowercase();
-            e.is_empty() || e == "client" || e == "both"
-        })
+        .filter(|f| guild_sync::is_client_file(&f.environment))
         .count();
 
     {
         let mut jobs = JOBS.lock().map_err(|_| "Job registry poisoned".to_string())?;
         if jobs.contains_key(&job_id) {
             return Err(format!("Job {job_id} already running"));
+        }
+        // Two syncs into one build would race on the same files.
+        let scope = format!("guild:{}", plan.instance_id.trim().to_ascii_lowercase());
+        if jobs.values().any(|j| j.scope.as_deref() == Some(scope.as_str())) {
+            return Err(format!("{} is already being installed or repaired", plan.name));
         }
         let (cancel_tx, _) = watch::channel(false);
         jobs.insert(
@@ -405,6 +410,7 @@ pub async fn start_guild_manifest_sync(
                 cancel_tx,
                 phase: "queued".into(),
                 item_count,
+                scope: Some(scope),
             },
         );
     }
@@ -458,6 +464,13 @@ pub async fn check_guild_manifest_sync(
 #[tauri::command]
 pub async fn mark_guild_instance_synced(plan: GuildManifestSyncPlan) -> Result<(), String> {
     guild_sync::persist_managed_meta(&plan, "synced").await
+}
+
+/// What a finished guild sync did (counts, and every file that isn't installed with the reason).
+/// Each report can be taken once.
+#[tauri::command]
+pub fn take_guild_sync_report(job_id: String) -> Option<plan::GuildSyncReport> {
+    guild_sync::take_report(&job_id)
 }
 
 #[tauri::command]

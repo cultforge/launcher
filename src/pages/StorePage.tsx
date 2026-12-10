@@ -581,11 +581,11 @@ export function StorePage({ route }: { route: StoreRoute }) {
         </div>
       </div>
 
-      {res.source === "sample" && (
+      {res.status === "error" && (
         <div className="mt-5 flex items-center gap-3 rounded-xl border border-warn/30 bg-warn/[0.06] px-4 py-3 text-[12.5px]">
           <CloudOff className="size-4 shrink-0 text-warn" />
           <span className="flex-1 text-fg-2">
-            <span className="font-medium text-fg">{res.error ?? "Couldn't reach Modrinth"}.</span> Showing the sample catalog for now.
+            <span className="font-medium text-fg">{res.error ?? "Couldn't reach Modrinth"}.</span> {res.source === "sample" ? "Showing the sample catalog for now." : "Check your connection and try again."}
           </span>
           <Button size="xs" variant="secondary" icon={<RotateCw className="size-3" />} onClick={res.retry}>
             Retry

@@ -1,4 +1,4 @@
-import type { Build, GuildRelease } from "@/data/types";
+import type { Build, GuildRelease, GuildSyncReport } from "@/data/types";
 import { useGuilds } from "@/stores/guilds";
 
 export interface GuildUpdate {
@@ -43,4 +43,17 @@ export function updateReason(u: GuildUpdate): string {
   if (u.changed) parts.push(`${u.changed} changed`);
   if (!parts.length && u.needed) parts.push("Files need a repair");
   return parts.join(" · ");
+}
+
+const n = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
+/** What an install or repair did, in one line: "3 files repaired, 1 added · 214 verified". */
+export function reportLine(r: GuildSyncReport): string {
+  if (r.failed.length) return `${n(r.failed.length, "file")} couldn't be installed`;
+  const parts: string[] = [];
+  if (r.repaired) parts.push(`${n(r.repaired, "file")} repaired`);
+  if (r.added) parts.push(`${parts.length ? r.added : n(r.added, "file")} added`);
+  if (r.removed) parts.push(`${parts.length ? r.removed : n(r.removed, "old file")} removed`);
+  if (!parts.length) return `Everything was already in place · ${n(r.total, "file")} verified`;
+  return `${parts.join(", ")} · ${r.total} verified`;
 }

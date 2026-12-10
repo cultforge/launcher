@@ -66,6 +66,9 @@ pub struct GuildManifestSyncFile {
     pub size_bytes: u64,
     pub sha512: String,
     pub environment: String,
+    /// Used when the manifest has no SHA-512 (the server only hashes some files with SHA-256).
+    #[serde(default)]
+    pub sha256: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -109,6 +112,39 @@ pub struct GuildSyncCheckResult {
     pub missing: Vec<String>,
     pub mismatched: Vec<String>,
     pub extras: Vec<String>,
+    /// Manifest entries that can never be installed as listed (no hash, no link, bad path...).
+    #[serde(default)]
+    pub rejected: Vec<FileIssue>,
+}
+
+/// One manifest file that is not installed and verified, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileIssue {
+    pub path: String,
+    pub name: String,
+    pub reason: String,
+}
+
+/// What a guild sync job did. Every in-scope manifest file is counted in exactly one of
+/// `in_place`, `added`, `repaired` or `failed`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuildSyncReport {
+    pub job_id: String,
+    /// Files in the manifest that belong on this PC.
+    pub total: usize,
+    /// Already correct before the job started.
+    pub in_place: usize,
+    /// Were missing; now installed and verified.
+    pub added: usize,
+    /// Were different or damaged; now replaced and verified.
+    pub repaired: usize,
+    /// Files the guild no longer ships, removed from managed folders.
+    pub removed: usize,
+    pub downloaded_bytes: u64,
+    pub failed: Vec<FileIssue>,
+    pub cancelled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

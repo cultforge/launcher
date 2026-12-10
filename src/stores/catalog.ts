@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import * as modrinth from "@/backend/modrinth";
+import { native } from "@/backend/tauri";
 import { projects as sampleProjects } from "@/data/mock";
 import type { Build, PlanItem, ProjectKind, StoreProject } from "@/data/types";
 import { isInstalled, versionFits } from "@/lib/compat";
@@ -7,7 +8,8 @@ import { LOADER_LABEL } from "@/lib/format";
 
 /**
  * Every Store project the launcher has seen, keyed by id. Live Modrinth results
- * land here; the bundled sample catalog is used when Modrinth can't be reached.
+ * land here. The browser preview also starts with the bundled sample catalog;
+ * the desktop app only ever holds real Modrinth projects.
  */
 interface CatalogState {
   byId: Record<string, StoreProject>;
@@ -16,7 +18,7 @@ interface CatalogState {
 }
 
 export const useCatalog = create<CatalogState>()((set) => ({
-  byId: Object.fromEntries(sampleProjects.map((p) => [p.id, { ...p, source: "sample" as const, detailed: true }])),
+  byId: native ? {} : Object.fromEntries(sampleProjects.map((p) => [p.id, { ...p, source: "sample" as const, detailed: true }])),
   categories: {},
   put: (ps) =>
     set((s) => {

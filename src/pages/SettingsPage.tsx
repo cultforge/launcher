@@ -1,15 +1,20 @@
 import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Bell, Box, CloudUpload, Coffee, FolderOpen, Gamepad2, HardDrive, Info, Keyboard, Layers, LogOut, Palette, Sparkles, Trash, User } from "lucide-react";
+import { Bell, Box, CloudUpload, Coffee, FolderOpen, Gamepad2, HardDrive, Info, Keyboard, Layers, Palette, Trash, User } from "lucide-react";
 import { DiscordWidget } from "@/components/discord/DiscordWidget";
 import { CloudBackup } from "@/components/settings/CloudBackup";
+import { PasswordSection, ProfileIdentity, SessionSection, SignInMethods } from "@/components/settings/AccountManage";
+import { UpdateCard } from "@/components/settings/UpdateCard";
+import { useProfileLink } from "@/components/friends/FindPeople";
+import { RankingsCard, StandingCard } from "@/components/standing/Standing";
+import { useProfile } from "@/stores/profile";
 import { RankBadge, RankLadder } from "@/components/ui/Rank";
 import { Modal, ModalHeader } from "@/components/ui/Overlay";
 import { dataDirLabel, platformName } from "@/lib/platform";
 import { useAchievements, useMyRank } from "@/stores/achievements";
 import { AchievementsPanel } from "@/components/achievements/Achievements";
 import { SHORTCUTS } from "@/components/shell/GlobalModals";
-import { Cover, Logo } from "@/components/ui/Art";
+import { Cover } from "@/components/ui/Art";
 import { Button, HoldButton } from "@/components/ui/Button";
 import { Avatar, Card, Chip, Row, Segmented, Slider, Switch } from "@/components/ui/kit";
 import { Kbd } from "@/components/ui/Tooltip";
@@ -22,7 +27,6 @@ import { installJava } from "@/stores/native";
 import { useNav, type Route, type SettingsSection } from "@/stores/nav";
 import { useSocial } from "@/stores/social";
 import { ACCENTS, toast, useUi } from "@/stores/ui";
-import { useAccount } from "@/stores/account";
 
 type SettingsRoute = Extract<Route, { to: "settings" }>;
 
@@ -271,12 +275,8 @@ function Account() {
   const prefs = useUi((s) => s.prefs);
   const set = useUi((s) => s.setPref);
   const [ladder, setLadder] = useState(false);
-  const providers: [string, boolean][] = [
-    ["Google", true],
-    ["GitHub", true],
-    ["Discord", false],
-    ["Microsoft", false],
-  ];
+  const link = useProfileLink();
+  const card = useProfile((s) => s.card);
   return (
     <>
       <section className="mb-8">
@@ -289,18 +289,31 @@ function Account() {
               <div className="text-[18px] font-semibold">{me.name}</div>
               <div className="text-[12.5px] text-fg-3">@{me.handle} · in-game name {me.name}{me.email ? ` · ${me.email}` : ""}</div>
             </div>
-            <Button size="sm" variant="secondary" onClick={() => copy(`cultforge.com/u/${me.handle}`, "Profile link copied")}>
-              Copy profile link
-            </Button>
+            {link && (
+              <Button size="sm" variant="secondary" onClick={() => copy(link, "Profile link copied")}>
+                Copy profile link
+              </Button>
+            )}
             <Button size="sm" variant="primary" icon={<Box className="size-3.5" />} onClick={() => useNav.getState().go({ to: "space" })}>
               Enter your space
             </Button>
           </div>
         </Card>
       </section>
+      <ProfileIdentity />
+      {(card || !native) && (
+        <section className="mb-8">
+          <h2 className="text-[20px] font-semibold tracking-tight">CultForge standing</h2>
+          <p className="mt-1 text-[13px] text-fg-3">Your score, worldwide rank and tier, from verified play on CultForge servers. Pick your title and featured achievements in your space.</p>
+          <div className="mt-4 grid gap-4 lg:grid-cols-2">
+            {card && <StandingCard card={card} mine />}
+            <RankingsCard limit={6} />
+          </div>
+        </section>
+      )}
       <section className="mb-8">
-        <h2 className="text-[20px] font-semibold tracking-tight">Rank</h2>
-        <p className="mt-1 text-[13px] text-fg-3">XP comes from playtime, sessions, builds, achievement points and your CultForge score. 100 levels in ten tiers.</p>
+        <h2 className="text-[20px] font-semibold tracking-tight">Launcher rank</h2>
+        <p className="mt-1 text-[13px] text-fg-3">Kept by this launcher on this PC. XP comes from playtime, sessions, builds, achievement points and your CultForge score. 100 levels in ten tiers.</p>
         <Card className="mt-4 flex items-center gap-4 p-5">
           <RankBadge p={rank} />
           <div className="flex-1" />
@@ -316,8 +329,8 @@ function Account() {
         </Modal>
       </section>
       <section className="mb-8">
-        <h2 className="text-[20px] font-semibold tracking-tight">Achievements &amp; titles</h2>
-        <p className="mt-1 text-[13px] text-fg-3">Medals from Bronze to Diamond for what you do in the launcher. Equip a title and pin up to three medals; they show in your space and on your nameplate.</p>
+        <h2 className="text-[20px] font-semibold tracking-tight">Launcher medals &amp; titles</h2>
+        <p className="mt-1 text-[13px] text-fg-3">Medals from Bronze to Diamond for what you do in the launcher on this PC. Equip a title and pin up to three medals; they show in your space and on your nameplate. CultForge titles and achievements are in your space.</p>
         <div className="mt-4 rounded-2xl border border-line bg-ink-1 px-4">
           <Row title="Unlock pop-ups" hint="One short note when you earn something. Several unlocks share one pop-up, at most every 90 seconds.">
             <AchToastSwitch />
@@ -350,32 +363,9 @@ function Account() {
           )}
         </Row>
       </Section>
-      {!native && <Section title="Sign-in methods" hint="Use any linked account to sign in.">
-        {providers.map(([p, linked]) => (
-          <Row key={p} title={p} hint={linked ? "Linked" : "Not linked"}>
-            <Button size="sm" variant={linked ? "ghost" : "secondary"} onClick={() => toast({ title: linked ? `${p} unlinked` : `Finish linking ${p} in your browser` })}>
-              {linked ? "Unlink" : "Link"}
-            </Button>
-          </Row>
-        ))}
-      </Section>}
-      <Section title="Session">
-        <Row title="Sign out" hint="Local builds stay on this PC.">
-          <Button
-            size="sm"
-            variant="secondary"
-            icon={<LogOut className="size-3.5" />}
-            onClick={() => (native ? void useAccount.getState().signOut() : toast({ title: "Signed out" }))}
-          >
-            Sign out
-          </Button>
-        </Row>
-        {!native && <Row title="Delete account" hint="Removes your profile, friends and guild memberships. Builds on this PC are not deleted.">
-          <HoldButton size="sm" duration={1600} icon={<Trash className="size-3.5" />} onConfirm={() => toast({ title: "Account deletion requested", body: "Check your email to confirm.", tone: "warn" })}>
-            Hold to delete
-          </HoldButton>
-        </Row>}
-      </Section>
+      <SignInMethods />
+      <PasswordSection />
+      <SessionSection />
     </>
   );
 }
@@ -397,29 +387,13 @@ function Shortcuts() {
 function About() {
   const prefs = useUi((s) => s.prefs);
   const set = useUi((s) => s.setPref);
-  const enqueue = useJobs((s) => s.enqueue);
   return (
     <>
       <section className="mb-8">
-        <Card className="flex items-center gap-5 p-6">
-          <Logo className="size-14" />
-          <div className="flex-1">
-            <div className="text-[20px] font-semibold tracking-tight">CultForge</div>
-            <div className="text-[12.5px] text-fg-3">
-              Gen3 preview · 0.1.0 · {native ? `${platformName} · reading builds from ${dataDirLabel}` : "browser preview with sample builds"}
-            </div>
-          </div>
-          <Button
-            variant="secondary"
-            icon={<Sparkles className="size-4" />}
-            onClick={() => enqueue({ kind: "launcher", title: "Checking for updates", detail: "Stable channel", totalMB: 1, rate: 0.9, doneMsg: "You're on the latest version" })}
-          >
-            Check for updates
-          </Button>
-        </Card>
+        <UpdateCard />
       </section>
       <Section title="Updates and privacy">
-        <Row title="Update CultForge automatically" hint="Downloads in the background and installs on next start.">
+        <Row title="Check for updates on start" hint="A minute after CultForge opens, it checks for a new release and lets you know. Installing is up to you.">
           <Switch checked={prefs.autoUpdate} onChange={(v) => set("autoUpdate", v)} />
         </Row>
         <Row title="Share anonymous usage data" hint="Crash counts and which pages are used. Never your worlds or files.">

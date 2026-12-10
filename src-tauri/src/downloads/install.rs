@@ -57,17 +57,28 @@ pub fn install_path(build_location: &str, dest_kind: &str, filename: &str) -> Re
     Ok(root.join(kind).join(safe_name))
 }
 
-/// Resolve a manifest-relative path under the instance root (e.g. `mods/foo.jar`).
-pub fn resolve_manifest_path(build_location: &str, relative: &str) -> Result<PathBuf, String> {
-    let root = PathBuf::from(build_location);
-    if root.as_os_str().is_empty() {
-        return Err("Build location is empty".into());
-    }
+/// Top-level folders a guild manifest may never write into (player data and launcher state).
+pub const PROTECTED_TOP_DIRS: &[&str] = &[
+    "saves",
+    ".cultforge",
+    ".cultforge-cache",
+    "logs",
+    "crash-reports",
+    "screenshots",
+    "backups",
+];
+
+/// Check a manifest-relative path (e.g. `mods/foo.jar`, `kubejs/startup.js`, `options.txt`) and
+/// return its normalized parts. Any folder inside the build is allowed except the protected ones:
+/// packs ship `kubejs/`, `defaultconfigs/` and root files too, and v2 rejected those, which failed
+/// the whole install. Traversal, absolute paths and drive prefixes are refused.
+pub fn manifest_parts(relative: &str) -> Result<Vec<String>, String> {
     let trimmed = relative.trim().replace('\\', "/");
+    let trimmed = trimmed.trim_start_matches('/');
     if trimmed.is_empty() {
         return Err("Empty manifest path".into());
     }
-    let path = Path::new(&trimmed);
+    let path = Path::new(trimmed);
     if path.is_absolute() {
         return Err("Absolute manifest paths are not allowed".into());
     }
@@ -76,23 +87,33 @@ pub fn resolve_manifest_path(build_location: &str, relative: &str) -> Result<Pat
         match component {
             Component::Normal(os) => {
                 let text = os.to_string_lossy();
-                if text == ".." || text.contains("..") {
+                if text == ".." || text.contains("..") || text.contains(':') {
                     return Err("Path traversal is not allowed".into());
                 }
                 parts.push(text.to_string());
             }
+            Component::CurDir => {}
             _ => return Err("Invalid manifest path components".into()),
         }
     }
     if parts.is_empty() {
         return Err("Empty manifest path".into());
     }
-    let top = parts[0].as_str();
-    if !MANAGED_TOP_DIRS.contains(&top) {
-        return Err(format!("Manifest path must start with a managed folder: {top}"));
+    let top = parts[0].to_ascii_lowercase();
+    if PROTECTED_TOP_DIRS.contains(&top.as_str()) {
+        return Err(format!("Guild builds can't write into {top}/"));
+    }
+    Ok(parts)
+}
+
+/// Resolve a manifest-relative path under the instance root (e.g. `mods/foo.jar`).
+pub fn resolve_manifest_path(build_location: &str, relative: &str) -> Result<PathBuf, String> {
+    let root = PathBuf::from(build_location);
+    if root.as_os_str().is_empty() {
+        return Err("Build location is empty".into());
     }
     let mut dest = root;
-    for part in parts {
+    for part in manifest_parts(relative)? {
         dest = dest.join(part);
     }
     Ok(dest)
@@ -117,6 +138,12 @@ pub async fn install_cached_at_relative(
     place_file(cached, &dest).await
 }
 
+fn is_immutable_archive(path: &Path) -> bool {
+    path.extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .is_some_and(|e| e == "jar" || e == "zip")
+}
+
 async fn place_file(cached: &Path, dest: &Path) -> Result<PathBuf, String> {
     if let Some(parent) = dest.parent() {
         tokio::fs::create_dir_all(parent)
@@ -128,13 +155,13 @@ async fn place_file(cached: &Path, dest: &Path) -> Result<PathBuf, String> {
             .await
             .map_err(|e| format!("Failed to replace existing file: {e}"))?;
     }
-    match tokio::fs::hard_link(cached, dest).await {
-        Ok(()) => Ok(dest.to_path_buf()),
-        Err(_) => {
-            tokio::fs::copy(cached, dest)
-                .await
-                .map_err(|e| format!("Failed to copy into build: {e}"))?;
-            Ok(dest.to_path_buf())
-        }
+    // Hard links share bytes with the cache: fine for archives the game never edits, but a
+    // config file edited in game would corrupt the cached copy too. Copy everything else.
+    if is_immutable_archive(dest) && tokio::fs::hard_link(cached, dest).await.is_ok() {
+        return Ok(dest.to_path_buf());
     }
+    tokio::fs::copy(cached, dest)
+        .await
+        .map_err(|e| format!("Failed to copy into build: {e}"))?;
+    Ok(dest.to_path_buf())
 }

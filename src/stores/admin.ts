@@ -33,45 +33,70 @@ import { useSocial } from "./social";
 import { toast } from "./ui";
 
 export type AdminSection =
-  | "overview"
+  | "home"
+  | "health"
+  | "audit"
+  | "inbox"
   | "users"
+  | "limits"
   | "guilds"
   | "invites"
-  | "audit"
   | "comms"
-  | "rate-limits"
-  | "reports"
   | "auth"
   | "chloe"
   | "hotfixes"
+  | "reports"
   | "session";
 
 export const ADMIN_SECTION_LABEL: Record<AdminSection, string> = {
-  overview: "Overview",
-  users: "Users",
+  home: "Command center",
+  health: "Health",
+  audit: "Activity",
+  inbox: "Triage",
+  users: "People",
+  limits: "Throttles",
   guilds: "Guilds",
   invites: "Invites",
-  audit: "Audit",
-  comms: "Comms",
-  "rate-limits": "Rate limits",
-  reports: "Reports",
-  auth: "Auth",
+  comms: "Broadcasts",
+  auth: "Sign-in",
   chloe: "Chloe",
-  hotfixes: "Hotfixes",
-  session: "Session",
+  hotfixes: "Hotfix notices",
+  reports: "Reports",
+  session: "Access",
 };
 
 export const ADMIN_SECTIONS = Object.keys(ADMIN_SECTION_LABEL) as AdminSection[];
+
+/** Section ids from the previous console (saved section, ?console= links). */
+const LEGACY_SECTION: Record<string, AdminSection> = { overview: "home", "rate-limits": "limits" };
+
+export function asSection(v: string | null): AdminSection | null {
+  if (!v) return null;
+  const s = LEGACY_SECTION[v] ?? v;
+  return ADMIN_SECTIONS.includes(s as AdminSection) ? (s as AdminSection) : null;
+}
+
+/** A user or guild opened as its own page inside the console. */
+export interface AdminEntity {
+  kind: "user" | "guild";
+  id: string;
+  /** Display name while the record loads. */
+  label?: string;
+}
+
+interface AdminView {
+  section: AdminSection;
+  entity: AdminEntity | null;
+}
 
 const SECTION_KEY = "cf-gen3-admin-section";
 const RECHECK_MS = 10 * 60_000;
 
 function savedSection(): AdminSection {
   try {
-    const s = localStorage.getItem(SECTION_KEY) as AdminSection | null;
-    return s && ADMIN_SECTIONS.includes(s) ? s : "overview";
+    return asSection(localStorage.getItem(SECTION_KEY)) ?? "home";
   } catch {
-    return "overview";
+    return "home";
   }
 }
 
@@ -91,6 +116,8 @@ interface AdminState {
   hints: StepUpHints | null;
   capabilityActive: boolean;
   capabilityExpiresAt: number | null;
+  /** When this console first saw the capability (for the countdown ring). */
+  capabilitySince: number | null;
   stepping: boolean;
   stepUpError: string | null;
   catalog: CatalogEntry[] | null;
@@ -98,6 +125,10 @@ interface AdminState {
   catalogError: string | null;
   open: boolean;
   section: AdminSection;
+  /** Entity page on top of the section (user profile, guild page). */
+  entity: AdminEntity | null;
+  /** Console-internal back stack. */
+  history: AdminView[];
 
   refresh: () => Promise<boolean>;
   stepUp: () => Promise<boolean>;
@@ -105,6 +136,9 @@ interface AdminState {
   setOpen: (open: boolean) => void;
   toggle: () => void;
   setSection: (s: AdminSection) => void;
+  openEntity: (e: AdminEntity) => void;
+  /** Back inside the console; false when there's nothing to go back to. */
+  back: () => boolean;
   /** A staff call came back 401/403: drop the capability. */
   capabilityLost: () => void;
   /** Forget everything (sign-out, failed check). */
@@ -123,12 +157,15 @@ const CLEARED = {
   hints: null,
   capabilityActive: false,
   capabilityExpiresAt: null,
+  capabilitySince: null,
   stepping: false,
   stepUpError: null,
   catalog: null,
   catalogAuth: null,
   catalogError: null,
   open: false,
+  entity: null,
+  history: [] as AdminView[],
 } satisfies Partial<AdminState>;
 
 /** Bumped on every reset, so a whoami that was in flight can't re-open the gate afterwards. */
@@ -183,6 +220,7 @@ export const useAdmin = create<AdminState>()((set, get) => ({
         get().reset();
         return false;
       }
+      const active = w.local.active && (w.local.expiresAt === null || w.local.expiresAt > Date.now());
       set({
         isAdmin: true,
         checking: false,
@@ -193,8 +231,9 @@ export const useAdmin = create<AdminState>()((set, get) => ({
         checkedAt: Date.now(),
         whoami: w.raw,
         hints: w.hints,
-        capabilityActive: w.local.active && (w.local.expiresAt === null || w.local.expiresAt > Date.now()),
+        capabilityActive: active,
         capabilityExpiresAt: w.local.expiresAt,
+        capabilitySince: active ? (get().capabilitySince ?? Date.now()) : null,
       });
       scheduleExpiry(w.local.active ? w.local.expiresAt : null);
       if (get().catalog === null && get().open) void get().loadCatalog();
@@ -213,7 +252,7 @@ export const useAdmin = create<AdminState>()((set, get) => ({
       const local = await postStepUp();
       if (gen !== generation) return false;
       if (!local.active) throw new SidecarError("The helper didn't grant a capability", 403);
-      set({ stepping: false, capabilityActive: true, capabilityExpiresAt: local.expiresAt });
+      set({ stepping: false, capabilityActive: true, capabilityExpiresAt: local.expiresAt, capabilitySince: Date.now() });
       scheduleExpiry(local.expiresAt);
       toast({ title: "Stepped up", body: local.expiresAt ? `Admin actions unlocked until ${new Date(local.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.` : "Admin actions unlocked.", tone: "ok" });
       void get().loadCatalog();
@@ -260,7 +299,9 @@ export const useAdmin = create<AdminState>()((set, get) => ({
   toggle: () => get().setOpen(!get().open),
 
   setSection: (section) => {
-    set({ section });
+    const { section: from, entity } = get();
+    if (from === section && !entity) return;
+    set({ section, entity: null, history: [...get().history, { section: from, entity }].slice(-30) });
     try {
       localStorage.setItem(SECTION_KEY, section);
     } catch {
@@ -268,10 +309,24 @@ export const useAdmin = create<AdminState>()((set, get) => ({
     }
   },
 
+  openEntity: (e) => {
+    const { section, entity } = get();
+    if (entity && entity.kind === e.kind && entity.id === e.id) return;
+    set({ entity: e, history: [...get().history, { section, entity }].slice(-30) });
+  },
+
+  back: () => {
+    const h = get().history;
+    if (!h.length) return false;
+    const prev = h[h.length - 1];
+    set({ section: prev.section, entity: prev.entity, history: h.slice(0, -1) });
+    return true;
+  },
+
   capabilityLost: () => {
     if (!get().capabilityActive) return;
     window.clearTimeout(expiryTimer);
-    set({ capabilityActive: false, capabilityExpiresAt: Date.now() });
+    set({ capabilityActive: false, capabilityExpiresAt: Date.now(), capabilitySince: null });
     toast({ title: "Admin capability ended", body: "The server refused the call. Step up again to continue.", tone: "warn" });
     // Also confirms the account is still an admin at all.
     void get().refresh();
@@ -369,10 +424,21 @@ export function startAdmin() {
       .getState()
       .refresh()
       .then((ok) => {
-        // Preview deep link: ?admin=preview&console=users opens the console on a section.
+        // Preview deep link: ?admin=preview&console=users opens the console on a section,
+        // console=user:<id> / guild:<id> on an entity page.
         const want = new URLSearchParams(window.location.search).get("console");
         if (ok && adminPreview && want !== null) {
-          if (ADMIN_SECTIONS.includes(want as AdminSection)) useAdmin.getState().setSection(want as AdminSection);
+          const a = useAdmin.getState();
+          const m = /^(user|guild):(.+)$/.exec(want);
+          if (m) {
+            a.setSection(m[1] === "user" ? "users" : "guilds");
+            useAdmin.getState().openEntity({ kind: m[1] as AdminEntity["kind"], id: m[2] });
+            useAdmin.setState({ history: [] });
+          } else {
+            const s = asSection(want);
+            if (s) a.setSection(s);
+            useAdmin.setState({ history: [] });
+          }
           useAdmin.getState().setOpen(true);
         }
       });

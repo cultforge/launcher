@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { CircleCheck, CircleExclamationPoint, Info, TriangleExclamationPoint, X } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -11,6 +11,19 @@ const ICON: Record<NonNullable<Toast["tone"]>, ReactNode> = {
   warn: <TriangleExclamationPoint className="size-4 text-warn" />,
   bad: <CircleExclamationPoint className="size-4 text-bad" />,
 };
+
+function ToastIcon({ toast }: { toast: Toast }) {
+  const [broken, setBroken] = useState(false);
+  if (toast.image && !broken) {
+    return (
+      <span className="relative mt-px size-8 shrink-0 overflow-hidden rounded-lg bg-ink-3 ring-1 ring-white/10">
+        <img src={toast.image} alt="" draggable={false} onError={() => setBroken(true)} className="size-full object-cover" />
+        <span className="absolute -bottom-px -right-px grid size-3.5 place-items-center rounded-full bg-ink-2 [&_svg]:size-3">{ICON[toast.tone ?? "default"]}</span>
+      </span>
+    );
+  }
+  return <span className="mt-px">{ICON[toast.tone ?? "default"]}</span>;
+}
 
 export function Toaster() {
   const toasts = useUi((s) => s.toasts);
@@ -37,7 +50,7 @@ export function Toaster() {
               t.tone === "bad" ? "border-bad/30" : "border-line-2",
             )}
           >
-            <span className="mt-px">{ICON[t.tone ?? "default"]}</span>
+            <ToastIcon toast={t} />
             <div className="min-w-0 flex-1">
               <div className="text-[13px] font-medium text-fg">{t.title}</div>
               {t.body && <div className="mt-0.5 text-[12px] leading-relaxed text-fg-3">{t.body}</div>}

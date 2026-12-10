@@ -1,6 +1,10 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, Copy, Ellipsis, MessageCircle, Play, UserMinus, UserPlus, Users, X } from "lucide-react";
+import { Check, Copy, Ellipsis, MessageCircle, Play, User, UserMinus, UserPlus, Users, X } from "lucide-react";
+import { GlobalChat } from "@/components/chat/GlobalChat";
+import { FindPeople, ProfileLinkCard } from "@/components/friends/FindPeople";
+import { RankingsCard } from "@/components/standing/Standing";
+import { useGlobalChat } from "@/stores/globalChat";
 import { ChannelsWidget, FriendActivityWidget, NowPlayingWidget, PeopleWidget } from "@/components/friends/FriendsRail";
 import { Cover } from "@/components/ui/Art";
 import { Button, IconButton } from "@/components/ui/Button";
@@ -12,7 +16,7 @@ import { cn } from "@/lib/cn";
 import { ago, hours } from "@/lib/format";
 import { useNow } from "@/lib/hooks";
 import { useApp } from "@/stores/app";
-import { useNav, type FriendsTab, type Route } from "@/stores/nav";
+import { go, useNav, type FriendsTab, type Route } from "@/stores/nav";
 import { useSocial } from "@/stores/social";
 import { AccountGate } from "@/components/shell/SignIn";
 
@@ -65,10 +69,14 @@ function FriendRow({ f }: { f: Friend }) {
   const status = f.presence === "playing" ? `Playing ${f.activity?.buildName}` : f.presence === "online" ? "Online" : f.presence === "away" ? "Away" : `Last seen ${ago(f.lastSeen).toLowerCase()}`;
   return (
     <motion.div layout className="group flex items-center gap-3.5 rounded-xl px-3 py-2.5 hover:bg-white/[0.03]">
-      <Avatar name={f.name} hue={f.hue} src={f.avatar} size={36} presence={f.presence} />
+      <button type="button" onClick={() => go({ to: "space", userId: f.id })} aria-label={`${f.name}'s profile`}>
+        <Avatar name={f.name} hue={f.hue} src={f.avatar} size={36} presence={f.presence} />
+      </button>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
-          <span className="text-[13.5px] font-medium">{f.name}</span>
+          <button type="button" onClick={() => go({ to: "space", userId: f.id })} className="text-[13.5px] font-medium hover:underline">
+            {f.name}
+          </button>
           <span className="text-[12px] text-fg-4">@{f.handle}</span>
           {f.guildTag && <Chip className="h-5">{f.guildTag}</Chip>}
         </div>
@@ -91,7 +99,8 @@ function FriendRow({ f }: { f: Friend }) {
             </IconButton>
           )}
           items={[
-            { label: "Copy profile link", icon: <Copy />, onSelect: () => copy(`cultforge.com/u/${f.handle}`, "Profile link copied") },
+            { label: "View profile", icon: <User />, onSelect: () => go({ to: "space", userId: f.id }) },
+            { label: "Copy profile link", icon: <Copy />, onSelect: () => copy(`https://api.cultforge.com/u/${f.id}`, "Profile link copied") },
             "sep",
             { label: "Remove friend", icon: <UserMinus />, danger: true, onSelect: () => remove(f.id) },
           ]}
@@ -115,7 +124,7 @@ function Friends({ route }: { route: FriendsRoute }) {
   const accept = useSocial((s) => s.accept);
   const decline = useSocial((s) => s.decline);
   const addFriend = useSocial((s) => s.addFriend);
-  const me = useSocial((s) => s.me);
+  const unseen = useGlobalChat((s) => s.unseen);
   const replace = useNav((s) => s.replace);
   const tab: FriendsTab = route.tab ?? "online";
   const [handle, setHandle] = useState("");
@@ -161,6 +170,8 @@ function Friends({ route }: { route: FriendsRoute }) {
             { value: "online", label: "Online", count: playing.length + online.length },
             { value: "all", label: "All", count: friends.length },
             { value: "requests", label: "Requests", count: incoming.length },
+            { value: "find", label: "Find people" },
+            { value: "chat", label: "Global chat", count: unseen || undefined },
           ]}
         />
       </div>
@@ -250,19 +261,17 @@ function Friends({ route }: { route: FriendsRoute }) {
                     <div className="text-[12.5px] text-fg-3">No pending requests.</div>
                   )}
                 </Card>
-                <Card className="p-5">
-                  <div className="mb-1 text-[13px] font-semibold">Your profile link</div>
-                  <div className="mb-3 text-[12px] text-fg-3">Share it so people can add you in one click.</div>
-                  <button
-                    type="button"
-                    onClick={() => copy(`cultforge.com/u/${me.handle}`, "Profile link copied")}
-                    className="flex w-full items-center gap-2 rounded-lg border border-line bg-ink-2 px-3 py-2 font-mono text-[12px] text-fg-2 hover:text-fg"
-                  >
-                    cultforge.com/u/{me.handle}
-                    <Copy className="ml-auto size-3.5" />
-                  </button>
-                </Card>
+                <ProfileLinkCard />
               </div>
+            </div>
+          )}
+
+          {tab === "find" && <FindPeople />}
+
+          {tab === "chat" && (
+            <div className="grid grid-cols-12 gap-5">
+              <GlobalChat className="col-span-12 xl:col-span-8" />
+              <RankingsCard className="col-span-12 self-start xl:col-span-4" />
             </div>
           )}
         </motion.div>

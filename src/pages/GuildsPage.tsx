@@ -1,26 +1,34 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
+  ArrowDownToLine,
   Boxes,
   CalendarDays,
   Check,
+  CircleCheck,
   ChevronDown,
   Compass,
   Crown,
   Ellipsis,
+  HardDriveDownload,
   Hash,
   LayoutDashboard,
   Link,
+  ListRestart,
+  LogOut,
   Lock,
   Megaphone,
   MessageSquare,
   Pin,
   Play,
   Plus,
+  RefreshCw,
+  Rocket,
   Search,
   Server as ServerIcon,
   Settings2,
   Shield,
+  TriangleExclamationPoint,
   Trophy,
   UserPlus,
   Users,
@@ -28,7 +36,14 @@ import {
 import { GuildUpdateChip, PlayButton } from "@/components/build/BuildBits";
 import { DiscordMark, DiscordWidget } from "@/components/discord/DiscordWidget";
 import { ChatRoom } from "@/components/guilds/ChatRoom";
-import { ServerRow } from "@/components/servers/ServerRow";
+import { ReleaseIcon } from "@/components/guilds/ReleaseArt";
+import { ReleaseStudio } from "@/components/guilds/ReleaseStudio";
+import { DiscoverHost, openDiscover, PendingInvites } from "@/components/guilds/Discover";
+import { FormsCard, HotfixStrip } from "@/components/guilds/FormsHotfixes";
+import { GameLog } from "@/components/guilds/GameLog";
+import { GuildServersTab } from "@/components/guilds/GuildServers";
+import { ManageConsole } from "@/components/guilds/ManageConsole";
+import { MemberSheet } from "@/components/guilds/MemberSheet";
 import { AccountGate } from "@/components/shell/SignIn";
 import { Cover } from "@/components/ui/Art";
 import { Button, IconButton, Spinner } from "@/components/ui/Button";
@@ -40,11 +55,11 @@ import { RankEmblem, tierBackdrop, XpBar } from "@/components/ui/Rank";
 import { Nameplate } from "@/components/achievements/Achievements";
 import { MyHeadFace } from "@/components/head/MyHead";
 import { native } from "@/backend/tauri";
-import type { Guild, GuildMember, GuildPost, GuildRelease } from "@/data/types";
+import type { Build, Guild, GuildMember, GuildPost, GuildRelease } from "@/data/types";
 import { copy } from "@/lib/actions";
 import { cn } from "@/lib/cn";
-import { useGuildUpdate } from "@/lib/guildBuild";
-import { ago, compact, countdown, dayTime, LOADER_LABEL, size, timeOfDay } from "@/lib/format";
+import { reportLine, useGuildUpdate } from "@/lib/guildBuild";
+import { ago, compact, countdown, LOADER_LABEL, size, timeOfDay } from "@/lib/format";
 import { useNow } from "@/lib/hooks";
 import { rankFor } from "@/lib/ranks";
 import { useApp } from "@/stores/app";
@@ -55,7 +70,9 @@ import { useEquippedTitle, useMyRank } from "@/stores/achievements";
 import { useServers } from "@/stores/servers";
 import { useSession } from "@/stores/session";
 import { useSocial } from "@/stores/social";
-import { useUi } from "@/stores/ui";
+import { refreshManifest, reloadReleases } from "@/stores/guildsLive";
+import { anyManage, leaveGuild, permsOf, rightsOf, useManage } from "@/stores/guildsManage";
+import { toast, useUi } from "@/stores/ui";
 
 type GuildRoute = Extract<Route, { to: "guilds" }>;
 
@@ -114,6 +131,7 @@ function GuildSwitcher({ guild }: { guild: Guild }) {
         })),
         ...(others.length ? (["sep"] as const) : []),
         { label: "Join another guild", icon: <Plus />, hint: "Paste an invite code", onSelect: () => useUi.getState().openModal("join-guild") },
+        { label: "Discover guilds", icon: <Compass />, hint: "Public guilds on CultForge", onSelect: openDiscover },
       ]}
     />
   );
@@ -146,8 +164,17 @@ function GuildCta({ guild }: { guild: Guild }) {
 
 function HallHeader({ guild, compactBar }: { guild: Guild; compactBar: boolean }) {
   const members = useGuilds((s) => s.members);
+  const perms = useManage((s) => permsOf(s, guild.id));
   const online = members.filter((m) => m.guildId === guild.id && m.presence !== "offline");
   const staff = guild.role !== "Member";
+  const manage = staff || anyManage(rightsOf(perms)) || !!guild.canPublish;
+  const leave = () =>
+    useUi.getState().toast({
+      title: `Leave ${guild.name}?`,
+      body: "You'll need a new invite to come back. Guild builds you installed stay on this PC.",
+      tone: "warn",
+      action: { label: "Leave", run: () => void leaveGuild(guild.id) },
+    });
   const invite = async () => {
     const link = await useGuilds.getState().invite(guild.id);
     if (link) copy(link, "Invite link copied");
@@ -206,7 +233,9 @@ function HallHeader({ guild, compactBar }: { guild: Guild; compactBar: boolean }
               )}
               items={[
                 { label: "Copy guild ID", icon: <Hash />, onSelect: () => copy(guild.id, "Guild ID copied") },
-                ...(staff ? [{ label: "Guild settings", icon: <Settings2 />, onSelect: () => useNav.getState().replace({ to: "guilds", tab: "manage" }) }] : []),
+                ...(manage ? [{ label: "Manage guild", icon: <Settings2 />, onSelect: () => useNav.getState().replace({ to: "guilds", tab: "manage" }) }] : []),
+                { label: "Discover guilds", icon: <Compass />, onSelect: openDiscover },
+                ...(perms.owner ? [] : ["sep" as const, { label: "Leave guild", icon: <LogOut />, danger: true, onSelect: leave }]),
               ]}
             />
           </div>
@@ -225,7 +254,8 @@ function HallTabs({ guild, tab, go }: { guild: Guild; tab: GuildTab; go: (tab: G
   const servers = useServers((s) => s.servers);
   const chat = useGuilds((s) => s.chat);
   const lastRead = useGuilds((s) => s.lastRead);
-  const staff = guild.role !== "Member";
+  const perms = useManage((s) => permsOf(s, guild.id));
+  const staff = guild.role !== "Member" || anyManage(rightsOf(perms)) || !!guild.canPublish;
   const now = Date.now();
   const upcoming = posts.filter((p) => p.guildId === guild.id && p.kind === "event" && (p.startsAt ?? 0) > now).length;
   const updates = releases
@@ -592,6 +622,8 @@ function Hall({ guild, go }: { guild: Guild; go: (t: GuildTab, c?: string) => vo
           </div>
           <div className="col-span-12 space-y-5 xl:col-span-4">
             <Standing guild={guild} go={go} />
+            <FormsCard guild={guild} />
+            <GameLog guild={guild} compact title="On the servers" />
             <Card className="p-4">
               <div className="mb-3 flex items-center justify-between">
                 <span className="text-[12px] font-semibold uppercase tracking-[0.08em] text-fg-3">Guild builds</span>
@@ -637,7 +669,7 @@ function ReleaseMini({ r }: { r: GuildRelease }) {
   const u = useGuildUpdate(build);
   return (
     <div className="flex items-center gap-3">
-      <Cover hues={r.hues} seed={r.id} className="size-9 rounded-lg" mark={false} fade={false} />
+      <ReleaseIcon release={r} size={36} />
       <div className="min-w-0 flex-1">
         <div className="truncate text-[13px] font-medium">{r.name}</div>
         <div className="text-[11.5px] text-fg-3">
@@ -686,11 +718,47 @@ function EventsPage({ guild }: { guild: Guild }) {
 
 /* ------------------------------------------------------------------ builds */
 
-function ReleaseCard({ r }: { r: GuildRelease }) {
+/** Live install/repair status under a release, or what the last run did. */
+function SyncStatus({ build }: { build: Build }) {
+  const job = useBuildJob(build.id);
+  const report = build.guildReport;
+  if (job) {
+    return (
+      <div className="mt-3 flex items-center gap-2 text-[11.5px] text-fg-3" aria-live="polite">
+        <Spinner className="size-3 text-accent" />
+        <span className="truncate">{job.detail || "Working…"}</span>
+      </div>
+    );
+  }
+  if (!report) return null;
+  const bad = report.failed.length > 0;
+  return (
+    <button
+      type="button"
+      onClick={() => useNav.getState().go({ to: "build", id: build.id })}
+      className={cn("mt-3 flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] transition-colors", bad ? "bg-warn/[0.08] text-warn hover:bg-warn/[0.12]" : "text-fg-3 hover:bg-white/[0.04] hover:text-fg-2")}
+      title={bad ? "See which files and why" : undefined}
+    >
+      {bad ? <TriangleExclamationPoint className="size-3.5 shrink-0" /> : <CircleCheck className="size-3.5 shrink-0 text-ok" />}
+      <span className="min-w-0 flex-1 truncate">{reportLine(report)}</span>
+      <span className="shrink-0 text-fg-4">{ago(report.at)}</span>
+    </button>
+  );
+}
+
+function ReleaseCard({ r, guild, onStudio }: { r: GuildRelease; guild: Guild; onStudio: (releaseId?: string) => void }) {
   const build = useApp((s) => s.builds.find((b) => b.id === r.buildId));
   const installRelease = useGuilds((s) => s.installRelease);
   const job = useBuildJob(build?.id);
   const u = useGuildUpdate(build);
+  const busy = !!job || build?.status === "installing" || build?.status === "syncing";
+  const notReady = !build && r.installable === false;
+  const editorItems = guild.canPublish
+    ? [
+        { label: "Publish an update", icon: <Rocket />, hint: "Release studio", onSelect: () => onStudio(r.id) },
+        ...(native ? [{ label: "Rebuild file list", icon: <ListRestart />, hint: "Ask the server to regenerate it", onSelect: () => void refreshList(r) }] : []),
+      ]
+    : [];
   return (
     <SpotlightCard className="flex h-full flex-col">
       <Cover hues={r.hues} seed={r.id} className="h-36 shrink-0" markClassName="h-[110%] right-[4%]">
@@ -699,18 +767,24 @@ function ReleaseCard({ r }: { r: GuildRelease }) {
             <Chip className="h-5 bg-black/50" icon={<Shield className="size-3" />}>
               Guild build <Lock className="size-2.5 opacity-70" />
             </Chip>
+            {r.draft && (
+              <Chip className="h-5 bg-black/50" tone="warn">
+                Draft
+              </Chip>
+            )}
             {build && <GuildUpdateChip build={build} className="h-5" />}
           </div>
-          <div>
+          <div className="pr-14">
             <div className="truncate text-[18px] font-semibold tracking-tight">{r.name}</div>
             <div className="truncate text-[12px] text-fg-2">
-              {LOADER_LABEL[r.loader]} {r.mc} · {r.mods} mods · {size(r.sizeMB)}
+              {LOADER_LABEL[r.loader]} {r.mc} · {r.mods} mods
             </div>
           </div>
         </div>
       </Cover>
-      <div className="flex flex-1 flex-col p-4">
-        <div className="flex items-baseline justify-between gap-2">
+      <div className="relative flex flex-1 flex-col p-4">
+        <ReleaseIcon release={r} size={48} className="absolute -top-7 right-4 shadow-[0_10px_30px_-8px_rgb(0_0_0/0.9)] ring-2 ring-black" />
+        <div className="flex items-baseline justify-between gap-2 pr-14">
           <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-fg-4">What's new</span>
           <span className="font-mono text-[11.5px] text-fg-3">
             {build?.releaseVersion && build.releaseVersion !== r.version ? (
@@ -731,52 +805,119 @@ function ReleaseCard({ r }: { r: GuildRelease }) {
           ))}
           {!r.changelog.length && <li className="text-fg-4">No notes for this release.</li>}
         </ul>
-        {u.needed && !job && (
+        {u.needed && !busy && (
           <div className="mt-3 rounded-lg border border-info/25 bg-info/[0.07] px-2.5 py-1.5 text-[11.5px] text-info">
             {u.behind ? `You have ${build?.releaseVersion}.` : ""} {u.missing ? `${u.missing} file${u.missing > 1 ? "s" : ""} missing on this PC.` : ""} {u.changed ? `${u.changed} changed.` : ""}
           </div>
         )}
-        <div className="mt-4">
+        {build && <SyncStatus build={build} />}
+        {notReady && (
+          <div className="mt-3 rounded-lg border border-line bg-white/[0.03] px-2.5 py-1.5 text-[11.5px] text-fg-3">
+            The guild hasn't generated a file list for this build yet{guild.canPublish ? "." : ". Ask an officer to refresh it."}
+          </div>
+        )}
+        <div className="mt-4 flex items-center gap-2">
           {build ? (
-            <PlayButton build={build} size="lg" className="w-full" />
+            <>
+              <PlayButton build={build} size="lg" className="min-w-0 flex-1" />
+              {!busy && (
+                <IconButton label="Check files & repair" side="top" onClick={() => installRelease(r.id, { reinstall: true })} className="size-11 shrink-0 rounded-xl border border-line-2">
+                  <RefreshCw className="size-4" />
+                </IconButton>
+              )}
+            </>
           ) : (
             <Button
               size="lg"
               variant="primary"
               className="w-full"
-              icon={<Play className="size-4" />}
+              disabled={notReady}
+              icon={<ArrowDownToLine className="size-4" />}
               onClick={() => {
                 const id = installRelease(r.id);
                 if (id) useNav.getState().go({ to: "build", id });
               }}
             >
-              Install · {size(r.sizeMB)}
+              Install
             </Button>
           )}
-          {job && !build && <Progress value={job.progress} className="mt-3" />}
+          {editorItems.length > 0 && (
+            <Menu
+              trigger={({ toggle, open }) => (
+                <IconButton label="Release options" onClick={toggle} active={open} className="size-11 shrink-0 rounded-xl border border-line-2">
+                  <Ellipsis className="size-4" />
+                </IconButton>
+              )}
+              items={editorItems}
+            />
+          )}
+        </div>
+        <div className="mt-2.5 flex min-h-4 items-center justify-between text-[11px] text-fg-4">
+          <span>{r.files ? `${r.files} files` : `${r.mods} mods`}</span>
+          {!build && r.sizeKnown !== false && r.sizeMB > 0 && (
+            <span className="flex items-center gap-1 tabular" title="Download size">
+              <HardDriveDownload className="size-3" /> {size(r.sizeMB)}
+            </span>
+          )}
+          {build && <span>On this PC</span>}
         </div>
       </div>
     </SpotlightCard>
   );
 }
 
+async function refreshList(r: GuildRelease) {
+  try {
+    await refreshManifest(r.guildId, r.id);
+    await reloadReleases(r.guildId);
+    toast({ title: `${r.name}: file list rebuilt`, tone: "ok", image: r.icon });
+  } catch (e) {
+    toast({ title: "Couldn't rebuild the file list", body: e instanceof Error ? e.message : String(e), tone: "bad" });
+  }
+}
+
 function BuildsPage({ guild }: { guild: Guild }) {
   const releases = useGuilds((s) => s.releases);
   const mine = releases.filter((r) => r.guildId === guild.id);
+  const [studio, setStudio] = useState<{ releaseId?: string } | null>(null);
   return (
     <div className="mx-auto max-w-[1180px] px-6 py-6">
-      <PageHead icon={<Boxes />} title="Builds" sub="Install once. When the guild publishes a new release, or files go missing, you'll see Update here and on Play." />
+      <PageHead
+        icon={<Boxes />}
+        title="Builds"
+        sub="Install once. When the guild publishes a new release, or files go missing, you'll see Update here and on Play."
+        action={
+          guild.canPublish ? (
+            <Button size="sm" variant="secondary" icon={<Rocket className="size-3.5" />} onClick={() => setStudio({})}>
+              Release studio
+            </Button>
+          ) : undefined
+        }
+      />
+      <HotfixStrip guild={guild} />
       {mine.length ? (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] items-stretch gap-4">
           {mine.map((r) => (
-            <ReleaseCard key={r.id} r={r} />
+            <ReleaseCard key={r.id} r={r} guild={guild} onStudio={(releaseId) => setStudio({ releaseId })} />
           ))}
         </div>
       ) : (
         <Card>
-          <Empty icon={<Boxes className="size-5" />} title="No builds published yet" body="When the guild publishes a build, it shows up here." />
+          <Empty
+            icon={<Boxes className="size-5" />}
+            title="No builds published yet"
+            body={guild.canPublish ? "Publish one of your builds for the whole guild from the Release studio." : "When the guild publishes a build, it shows up here."}
+            action={
+              guild.canPublish ? (
+                <Button size="sm" variant="primary" icon={<Rocket className="size-3.5" />} onClick={() => setStudio({})}>
+                  Open Release studio
+                </Button>
+              ) : undefined
+            }
+          />
         </Card>
       )}
+      {guild.canPublish && <ReleaseStudio open={!!studio} guild={guild} releaseId={studio?.releaseId} onClose={() => setStudio(null)} />}
     </div>
   );
 }
@@ -787,6 +928,7 @@ function MembersPage({ guild }: { guild: Guild }) {
   const members = useGuilds((s) => s.members);
   const [q, setQ] = useState("");
   const [role, setRole] = useState<"all" | "staff" | "online">("all");
+  const [open, setOpen] = useState<GuildMember | null>(null);
   const list = members
     .filter((m) => m.guildId === guild.id)
     .filter((m) => (role === "staff" ? m.role !== "Member" : role === "online" ? m.presence !== "offline" : true))
@@ -824,9 +966,11 @@ function MembersPage({ guild }: { guild: Guild }) {
           const r = rankFor(m.xp);
           const t = r.rank.tier;
           return (
-            <div
+            <button
+              type="button"
               key={m.id}
-              className={cn("relative overflow-hidden rounded-2xl border p-3.5", m.presence === "offline" && "opacity-60")}
+              onClick={() => setOpen(m)}
+              className={cn("relative overflow-hidden rounded-2xl border p-3.5 text-left transition-[filter] hover:brightness-125", m.presence === "offline" && "opacity-60")}
               style={{ background: `${tierBackdrop(t)}, var(--color-ink-1)`, borderColor: `color-mix(in oklab, ${t.accent} 22%, transparent)` }}
             >
               <div className="flex items-center gap-3">
@@ -851,11 +995,12 @@ function MembersPage({ guild }: { guild: Guild }) {
                 <span>{m.role}</span>
                 <span>Joined {ago(m.joinedAt)}</span>
               </div>
-            </div>
+            </button>
           );
         })}
       </div>
       {!list.length && <Empty icon={<Users className="size-5" />} title="Nobody matches" />}
+      <MemberSheet guild={guild} member={open} onClose={() => setOpen(null)} />
     </div>
   );
 }
@@ -947,84 +1092,6 @@ function RankingsPage({ guild }: { guild: Guild }) {
 
 /* ------------------------------------------------------------------ manage */
 
-function ManagePage({ guild }: { guild: Guild }) {
-  const publish = useGuilds((s) => s.publish);
-  const [kind, setKind] = useState<"news" | "event">("news");
-  const [title, setTitle] = useState("");
-  const [body, setBody] = useState("");
-  const [when, setWhen] = useState(24);
-  return (
-    <div className="mx-auto grid max-w-[1180px] grid-cols-12 gap-5 px-6 py-6">
-      <Card className="col-span-12 p-5 xl:col-span-7">
-        <SectionTitle title="Post to the guild" hint="Shows on everyone's guild overview and as a notification." />
-        <Segmented
-          value={kind}
-          onChange={setKind}
-          options={[
-            { value: "news", label: "Update" },
-            { value: "event", label: "Event" },
-          ]}
-        />
-        <div className="mt-4 space-y-3">
-          <Input placeholder={kind === "event" ? "Event name" : "Headline"} value={title} onChange={(e) => setTitle(e.target.value)} wrapClassName="h-10" />
-          <textarea
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            rows={4}
-            placeholder="Details"
-            className="w-full resize-none rounded-[10px] border border-line bg-ink-2 px-3 py-2 text-[13px] outline-none placeholder:text-fg-4 focus:border-accent/60"
-          />
-          {kind === "event" && (
-            <div className="flex flex-wrap items-center gap-3 text-[12.5px] text-fg-2">
-              <CalendarDays className="size-4 text-fg-3" /> Starts in
-              <Segmented
-                size="sm"
-                value={String(when)}
-                onChange={(v) => setWhen(Number(v))}
-                options={[
-                  { value: "2", label: "2 hours" },
-                  { value: "24", label: "Tomorrow" },
-                  { value: "72", label: "3 days" },
-                  { value: "168", label: "Next week" },
-                ]}
-              />
-              <span className="text-fg-3">{dayTime(Date.now() + when * 3600_000)}</span>
-            </div>
-          )}
-          <div className="flex justify-end">
-            <Button
-              variant="primary"
-              disabled={!title.trim()}
-              icon={<Megaphone className="size-4" />}
-              onClick={() => {
-                publish(guild.id, { kind, title: title.trim(), body: body.trim(), tag: kind === "event" ? "Event" : "Update", startsAt: kind === "event" ? Date.now() + when * 3600_000 : undefined });
-                setTitle("");
-                setBody("");
-              }}
-            >
-              {kind === "event" ? "Schedule event" : "Post update"}
-            </Button>
-          </div>
-        </div>
-      </Card>
-      <Card className="col-span-12 p-5 xl:col-span-5">
-        <SectionTitle title="Invite people" hint="Creates a link anyone can use to join." />
-        <Button
-          variant="primary"
-          icon={<Link className="size-4" />}
-          onClick={async () => {
-            const link = await useGuilds.getState().invite(guild.id);
-            if (link) copy(link, "Invite link copied");
-          }}
-        >
-          Create & copy invite link
-        </Button>
-        <p className="mt-3 text-[12px] text-fg-3">Roles, kicks and guild settings stay in the CultForge web dashboard for now.</p>
-      </Card>
-    </div>
-  );
-}
-
 /* -------------------------------------------------------------------- page */
 
 export function GuildsPage({ route }: { route: GuildRoute }) {
@@ -1051,28 +1118,27 @@ function NoGuild() {
           <Button size="lg" variant="primary" icon={<Link className="size-4" />} onClick={() => useUi.getState().openModal("join-guild")}>
             Join with a code
           </Button>
-          <Button
-            size="lg"
-            variant="secondary"
-            icon={<Compass className="size-4" />}
-            onClick={() => useUi.getState().toast({ title: "Guild discovery", body: "Public guilds you can join will be listed here once the guild service lists them." })}
-          >
+          <Button size="lg" variant="secondary" icon={<Compass className="size-4" />} onClick={openDiscover}>
             Discover guilds
           </Button>
         </div>
+        <div className="mx-auto mt-8 max-w-[420px]">
+          <PendingInvites />
+        </div>
       </div>
+      <DiscoverHost />
     </div>
   );
 }
 
 function Guilds({ route }: { route: GuildRoute }) {
   const guild = useGuilds((s) => s.guilds.find((g) => g.id === s.activeId));
-  const servers = useServers((s) => s.servers);
+  const perms = useManage((s) => permsOf(s, guild?.id ?? ""));
   const replace = useNav((s) => s.replace);
   const connection = useUi((s) => s.connection);
   const loading = useGuilds((s) => s.loading);
   const dock = useSession((s) => s.phase !== "idle");
-  const staff = guild && guild.role !== "Member";
+  const staff = !!guild && (guild.role !== "Member" || anyManage(rightsOf(perms)) || !!guild.canPublish);
   let tab: GuildTab = route.tab ?? "home";
   if (tab === "manage" && !staff) tab = "home";
   if (tab === "discord" && !guild?.discordSource) tab = "home";
@@ -1092,6 +1158,7 @@ function Guilds({ route }: { route: GuildRoute }) {
   return (
     <div className={cn("flex h-full min-h-0 flex-col", dock && "pb-[92px]")}>
       <HallHeader guild={guild} compactBar={tab === "chat"} />
+      <DiscoverHost />
       <HallTabs guild={guild} tab={tab} go={go} />
       {tab === "chat" ? (
         <div className="flex min-h-0 flex-1">
@@ -1111,19 +1178,7 @@ function Guilds({ route }: { route: GuildRoute }) {
               {tab === "home" && <Hall guild={guild} go={go} />}
               {tab === "events" && <EventsPage guild={guild} />}
               {tab === "builds" && <BuildsPage guild={guild} />}
-              {tab === "servers" && (
-                <div className="mx-auto max-w-[1180px] px-6 py-6">
-                  <PageHead icon={<ServerIcon />} title="Servers" sub="Join with the right build in one click" />
-                  <div className="space-y-2">
-                    {servers
-                      .filter((s) => s.guildId === guild.id)
-                      .map((s) => (
-                        <ServerRow key={s.id} server={s} />
-                      ))}
-                  </div>
-                  {!servers.some((s) => s.guildId === guild.id) && <Empty icon={<ServerIcon className="size-5" />} title="No guild servers yet" />}
-                </div>
-              )}
+              {tab === "servers" && <GuildServersTab guild={guild} onManage={rightsOf(perms).editor ? () => go("manage") : undefined} />}
               {tab === "members" && <MembersPage guild={guild} />}
               {tab === "rankings" && <RankingsPage guild={guild} />}
               {tab === "discord" && guild.discordSource && (
@@ -1131,7 +1186,7 @@ function Guilds({ route }: { route: GuildRoute }) {
                   <DiscordWidget source={guild.discordSource} title={`${guild.name} on Discord`} variant="page" />
                 </div>
               )}
-              {tab === "manage" && staff && <ManagePage guild={guild} />}
+              {tab === "manage" && staff && <ManageConsole guild={guild} />}
             </motion.div>
           </AnimatePresence>
         </div>

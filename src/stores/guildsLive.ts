@@ -6,11 +6,15 @@
  */
 import * as sc from "@/backend/sidecar";
 import { call } from "@/backend/tauri";
-import type { ChatMsg, Guild, GuildMember, GuildPost, GuildRelease, Loader, Server } from "@/data/types";
+import { nb } from "@/backend/native";
+import type { ChatMsg, Guild, GuildMember, GuildPost, GuildRelease, Loader, ReleaseRef, ReleaseRefKind, Server } from "@/data/types";
+import { changelogLines } from "@/lib/releaseDiff";
 import { onSession } from "./account";
 import { useApp } from "./app";
 import { useGuilds } from "./guilds";
-import { installGuildBuild, type GuildSyncFile } from "./native";
+import { freshLive, handleActivityFrame, leaveAllRooms, loadGuildLive } from "./guildsActivity";
+import { rememberInvite, setPerms, type GuildPerms } from "./guildsManage";
+import { installGuildBuild, type GuildFileList, type GuildSyncFile } from "./native";
 import { useServers } from "./servers";
 import { useSocial } from "./social";
 import { toast } from "./ui";
@@ -19,6 +23,7 @@ type Row = Record<string, unknown>;
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const LEADER = /^(guild ?master|admin|co-?admin|leader|owner)$/i;
 const OFFICER = /^(officer|warden|moderator|mod|sentinel)$/i;
+const STAFF_PERMS = ["guild.edit", "members.manage", "roles.manage"];
 
 /* ------------------------------------------------------------------- helpers */
 
@@ -85,6 +90,23 @@ function joinAddress(o: Row): string {
 
 /* ------------------------------------------------------------------ mapping */
 
+/**
+ * Who may publish guild build releases: the owner, app admins, `guild.edit`, and
+ * (since RX01) roles with `guild.builds.publish`, which may create, update and
+ * release builds but not delete them or post guild news.
+ */
+export const PUBLISH_PERMS = ["guild.edit", "guild.builds.publish", "guild.builds.manage"];
+function publishRights(viewer: Row, card: Row, manifest: Row): { canPublish: boolean; canPublishPublic: boolean } {
+  const perms = Array.isArray(viewer.permissions) ? (viewer.permissions as unknown[]).map((p) => String(p).toLowerCase()) : [];
+  const owner = viewer.is_owner === true || card.is_owner === true;
+  const modules = Array.isArray(manifest.modules) ? (manifest.modules as Row[]) : [];
+  const manage = modules.some((m) => sc.str(m, "id") === "manage" && m.enabled === true);
+  return {
+    canPublish: owner || perms.some((p) => PUBLISH_PERMS.includes(p)) || manage || card.can_manage === true,
+    canPublishPublic: owner || perms.includes("build.publish_public"),
+  };
+}
+
 function roleOf(viewer: Row, card: Row): Guild["role"] {
   if (viewer.is_owner === true || card.is_owner === true) return "Leader";
   const roles = Array.isArray(viewer.roles) ? (viewer.roles as unknown[]).map(String) : [];
@@ -102,6 +124,9 @@ function toMember(o: Row, guildId: string, ownerId: string): GuildMember | null 
   const me = useSocial.getState().me;
   const friend = useSocial.getState().friends.find((f) => f.id === userId);
   const roles = Array.isArray(o.roles) ? (o.roles as unknown[]).map(String) : [];
+  // GuildMemberRecord has no role names, only computed_permissions: managers count as officers.
+  const perms = Array.isArray(o.computed_permissions) ? (o.computed_permissions as unknown[]).map(String) : [];
+  const officer = roles.some((r) => OFFICER.test(r)) || perms.some((p) => STAFF_PERMS.includes(p));
   return {
     id: `${guildId}:${userId}`,
     guildId,
@@ -109,7 +134,7 @@ function toMember(o: Row, guildId: string, ownerId: string): GuildMember | null 
     name: sc.str(o, "nickname") || sc.str(user, "handle_name", "username") || userId,
     hue: sc.hueFor(userId),
     avatar: sc.avatarUrl(userId),
-    role: userId === ownerId || roles.some((r) => LEADER.test(r)) ? "Leader" : roles.some((r) => OFFICER.test(r)) ? "Officer" : "Member",
+    role: userId === ownerId || roles.some((r) => LEADER.test(r)) ? "Leader" : officer ? "Officer" : "Member",
     // Guild member presence isn't published; friends' presence is.
     presence: userId === me.id ? "online" : (friend?.presence ?? "offline"),
     xp: 0,
@@ -143,9 +168,37 @@ function toPost(o: Row, guildId: string, kind: GuildPost["kind"], names: Map<str
   return { id, guildId, kind, title, body: plain(sc.str(o, "body", "tagline")), author, at: sc.when(o, "published_at", "created_at"), pinned: Boolean(o.is_pinned ?? o.pinned) };
 }
 
-function toRelease(o: Row, guildId: string, installed: Set<string>): GuildRelease | null {
+function refsOf(list: unknown, kind: ReleaseRefKind): ReleaseRef[] {
+  return (Array.isArray(list) ? list : []).map((x): ReleaseRef => {
+    if (typeof x === "string") return { kind, name: x, slug: x };
+    const o = (x ?? {}) as Row;
+    const env = sc.str(o, "env", "environment").toLowerCase();
+    return {
+      kind,
+      name: sc.str(o, "name", "title", "slug") || "Unnamed",
+      slug: sc.str(o, "slug") || undefined,
+      projectId: sc.str(o, "project_id") || undefined,
+      versionId: sc.str(o, "version_id") || undefined,
+      version: sc.str(o, "version", "version_number") || undefined,
+      sha512: sc.str(o, "sha512") || undefined,
+      sizeBytes: Number(o.size) || undefined,
+      url: sc.str(o, "download_url") || undefined,
+      env: env === "client" || env === "server" ? env : "both",
+    };
+  });
+}
+
+/** Build images: the record's URL, else the server's own image route through the helper (404 → the card falls back). */
+function buildImage(o: Row, guildId: string, id: string, kind: "icon" | "cover"): string | undefined {
+  const url = kind === "icon" ? sc.str(o, "icon_url", "iconUrl") : sc.str(o, "cover_url", "coverUrl", "banner_url");
+  return guildMedia(url) ?? sc.mediaUrl(`/media/guilds/${encodeURIComponent(guildId)}/builds/${encodeURIComponent(id)}/${kind}`);
+}
+
+function toRelease(o: Row, guildId: string, installed: Set<string>, editor: boolean): GuildRelease | null {
   const id = sc.str(o, "id", "build_id");
-  if (!id || o.is_published === false) return null;
+  if (!id) return null;
+  const draft = o.is_published === false;
+  if (draft && !editor) return null;
   const inst = guildInstanceId(guildId, id);
   const mods = Array.isArray(o.required_mods) ? o.required_mods.length : 0;
   const bytes = Number(o.download_bytes ?? o.total_download_bytes ?? o.size_bytes) || 0;
@@ -157,12 +210,30 @@ function toRelease(o: Row, guildId: string, installed: Set<string>): GuildReleas
     version: sc.str(o, "version") || "1.0.0",
     mc: sc.str(o, "minecraft_version") || "1.20.1",
     loader: toLoader(sc.str(o, "loader")),
-    sizeMB: Math.round(bytes / 1_048_576),
+    // The record rarely has a size: it comes from the install manifest (loadReleaseSummaries).
+    sizeMB: bytes / 1_048_576,
+    sizeKnown: bytes > 0,
+    installable: o.is_installable === false || o.has_install_manifest === false ? false : undefined,
+    icon: buildImage(o, guildId, id, "icon"),
+    banner: buildImage(o, guildId, id, "cover"),
+    tagline: sc.str(o, "tagline") || undefined,
+    draft: draft || undefined,
+    content: [...refsOf(o.required_mods, "mod"), ...refsOf(o.shaders, "shader"), ...refsOf(o.resource_packs, "resourcepack")],
     publishedAt: sc.when(o, "updated_at", "created_at"),
     changelog: [sc.str(o, "tagline"), plain(sc.str(o, "description")).split("\n")[0]].filter(Boolean).slice(0, 3),
     mods,
     hues: [sc.hueFor(id), (sc.hueFor(id) + 70) % 360],
   };
+}
+
+/** Release notes live in guild news ("<build> <version>" posts from the Release studio). */
+function withChangelogs(releases: GuildRelease[], posts: GuildPost[]): GuildRelease[] {
+  return releases.map((r) => {
+    const head = `${r.name} ${r.version}`.toLowerCase();
+    const post = posts.find((p) => p.guildId === r.guildId && p.kind === "news" && p.title.toLowerCase().startsWith(head));
+    const lines = post ? changelogLines(post.body) : [];
+    return lines.length ? { ...r, changelog: lines.slice(0, 12) } : r;
+  });
 }
 
 const favKey = "cf-gen3-server-favs";
@@ -251,10 +322,16 @@ async function loadGuild(card: Row) {
   if (!manifest.events) events = sc.listOf(await sc.send("guilds", "list_guild_events", { guild_id: guildId }).catch(() => []), ["data", "events", "items"]);
   const posts = [...news.map((n) => toPost(n, guildId, "news", names)), ...events.map((e) => toPost(e, guildId, "event", names))].filter((p): p is GuildPost => !!p);
 
+  const rights = publishRights(viewer, card, manifest);
+  const perms: GuildPerms = {
+    owner: viewer.is_owner === true || card.is_owner === true,
+    list: Array.isArray(viewer.permissions) ? (viewer.permissions as unknown[]).map(String) : [],
+    roles: Array.isArray(viewer.roles) ? (viewer.roles as unknown[]).map(String) : [],
+  };
   const installed = new Set(useApp.getState().builds.filter((b) => b.kind === "guild").map((b) => b.id));
   const releases = sc
     .listOf(buildsRaw, ["data", "builds", "items"])
-    .map((r) => toRelease(r, guildId, installed))
+    .map((r) => toRelease(r, guildId, installed, rights.canPublish))
     .filter((r): r is GuildRelease => !!r);
 
   const name = sc.str(info, "name") || sc.str(card, "name") || "Guild";
@@ -276,8 +353,9 @@ async function loadGuild(card: Row) {
     banner: guildMedia(sc.str(sc.objOf(info.branding ?? {}, []), "banner_url") || card.banner_url),
     discordSource: sc.str(sc.objOf(manifest.discord ?? {}, []), "source") || sc.str(info, "discord_widget_source") || undefined,
     topics,
+    ...rights,
   };
-  return { guild, members, posts, releases };
+  return { guild, members, posts, releases, perms };
 }
 
 async function loadRankings(guildId: string) {
@@ -299,21 +377,26 @@ export async function hydrateGuilds() {
       guilds: ok.map((x) => x.guild),
       members: ok.flatMap((x) => x.members),
       posts: ok.flatMap((x) => x.posts),
-      releases: ok.flatMap((x) => x.releases),
+      releases: withChangelogs(ok.flatMap((x) => x.releases), ok.flatMap((x) => x.posts)),
       chat: [],
       activeId: ok.some((x) => x.guild.id === prev) ? prev : (ok[0]?.guild.id ?? ""),
     });
+    for (const x of ok) setPerms(x.guild.id, x.perms);
     for (const x of ok) void loadRankings(x.guild.id);
+    void loadReleaseSummaries(ok.flatMap((x) => x.releases));
     void checkGuildBuilds();
   } catch (e) {
     useGuilds.setState({ loading: false });
     toast({ title: "Couldn't load your guilds", body: errMsg(e), tone: "bad", action: { label: "Try again", run: () => void hydrateGuilds() } });
   }
   await hydrateServers();
+  // Live shares (status, TPS, roster) from CultAgent, where a server reports one.
+  await Promise.all(useGuilds.getState().guilds.map((g) => loadGuildLive(g.id)));
 }
 
 export function clearGuilds() {
   window.clearInterval(pingTimer);
+  leaveAllRooms();
   channelIds.clear();
   useGuilds.setState({ guilds: [], members: [], posts: [], releases: [], chat: [], activeId: "" });
   useServers.setState({ servers: [] });
@@ -373,6 +456,8 @@ async function startPings(addresses: string[]) {
         if (!q) return s;
         const online = [q.online, q.status, q.reachable].find((v) => typeof v === "boolean") as boolean | undefined;
         if (online === undefined) return s;
+        // A fresh CultAgent live share decides status and players; the ping only adds latency.
+        if (freshLive(s)) return { ...s, ping: online ? Math.round(Number(q.latency ?? q.ping ?? q.ping_ms) || 0) : s.ping };
         const players = Array.isArray(q.players) ? q.players.length : Number(q.players_online ?? q.playersOnline ?? q.players) || 0;
         return {
           ...s,
@@ -574,61 +659,142 @@ export async function createInvite(guildId: string): Promise<string | null> {
   try {
     const r = sc.objOf(await sc.mutate("invite", "create_guild_invite", { guild_id: guildId, is_global: true }), ["data", "invite"]);
     const code = sc.str(r, "code");
-    return sc.str(r, "invite_url") || (code ? `https://invite.cultforge.com/${code}` : null);
+    const url = sc.str(r, "invite_url") || (code ? `https://invite.cultforge.com/${code}` : null);
+    if (url) rememberInvite(guildId, code ? `https://invite.cultforge.com/${code}` : url);
+    return url;
   } catch (e) {
     toast({ title: "Couldn't create an invite", body: errMsg(e), tone: "bad" });
     return null;
   }
 }
 
+/* ------------------------------------------------------------ partial reloads */
+
+/** Re-list one guild's channels (after create/edit/delete) without reloading the guild. */
+export async function refreshChannels(guildId: string) {
+  const raw = await sc.send("guilds", "list_guild_channels", { guild_id: guildId }).catch(() => null);
+  if (!raw) return;
+  const channels = sc
+    .listOf(raw, ["data", "channels", "items"])
+    .filter((c) => sc.str(c, "channel_type") !== "voice")
+    .sort((a, b) => Number(a.position ?? 0) - Number(b.position ?? 0));
+  const ids = new Map(channels.map((c) => [sc.str(c, "name"), sc.str(c, "id")]));
+  channelIds.set(guildId, ids);
+  const topics = Object.fromEntries(channels.map((c) => [sc.str(c, "name"), sc.str(c, "topic", "description")]).filter(([, t]) => t));
+  const names = [...ids.keys()].sort((a, b) => (a === "guildhall" ? -1 : b === "guildhall" ? 1 : a === "general" ? -1 : b === "general" ? 1 : 0));
+  useGuilds.setState((s) => ({ guilds: s.guilds.map((g) => (g.id === guildId ? { ...g, channels: names, topics } : g)) }));
+}
+
+/** Re-read one guild's news and events (after edit, pin or delete). */
+export async function refreshPosts(guildId: string) {
+  const fresh = await loadGuild({ id: guildId }).catch(() => null);
+  if (!fresh) return;
+  useGuilds.setState((s) => ({ posts: [...s.posts.filter((p) => p.guildId !== guildId), ...fresh.posts] }));
+}
+
+/** Re-read one guild's member list (after a role change). */
+export async function refreshMembers(guildId: string) {
+  const raw = await sc.send("guilds", "list_guild_members", { guild_id: guildId }).catch(() => null);
+  if (!raw) return;
+  const ownerId = useGuilds.getState().members.find((m) => m.guildId === guildId && m.role === "Leader")?.userId ?? "";
+  const members = sc.listOf(raw, ["data", "members", "items"]).map((m) => toMember(m, guildId, ownerId)).filter((m): m is GuildMember => !!m);
+  const before = new Map(useGuilds.getState().members.filter((m) => m.guildId === guildId).map((m) => [m.userId, m]));
+  useGuilds.setState((s) => ({
+    members: [...s.members.filter((m) => m.guildId !== guildId), ...members.map((m) => ({ ...m, xp: before.get(m.userId)?.xp ?? m.xp, presence: before.get(m.userId)?.presence ?? m.presence }))],
+  }));
+}
+
 /* ------------------------------------------------------------- guild builds */
 
-/** The guild build's file list, ready for the Rust sync/check (null when the guild hasn't published one). */
-async function fetchInstallFiles(r: GuildRelease): Promise<{ files: GuildSyncFile[]; excludes: string[]; m: Row } | null> {
+const firstHttps = (f: Row): string => {
+  const lists = [f.urls, f.downloads, f.download_urls].filter(Array.isArray) as unknown[][];
+  const all = [sc.str(f, "url", "download_url"), ...lists.flat().map((u) => (typeof u === "string" ? u : sc.str((u ?? {}) as Row, "url")))];
+  return all.find((u) => /^https:\/\//i.test(u ?? "")) ?? all.find(Boolean) ?? "";
+};
+
+/**
+ * Every manifest entry goes to Rust as-is: an entry without a hash, link or
+ * path is reported there with the reason, never dropped here (v2 skipped them).
+ */
+function toSyncFile(f: Row): GuildSyncFile {
+  const hashes = sc.objOf(f.hashes ?? {}, []);
+  const path = sc.str(f, "path", "rel_path", "relative_path");
+  return {
+    path,
+    name: sc.str(f, "name", "filename") || path.split("/").pop() || path,
+    url: firstHttps(f),
+    sizeBytes: Number(f.size_bytes ?? f.sizeBytes ?? f.size) || 0,
+    sha512: sc.str(hashes, "sha512") || sc.str(f, "sha512", "sha_512"),
+    sha256: sc.str(hashes, "sha256") || sc.str(f, "sha256", "sha_256"),
+    environment: sc.str(f, "environment", "env") || "both",
+  };
+}
+
+const isServerOnly = (env: string) => /^(server|server[_-]?only|dedicated[_-]?server)$/i.test(env.trim());
+
+export interface InstallManifest extends GuildFileList {
+  sizeBytes: number;
+}
+
+/** The guild build's install manifest (one response, not paged). Throws a readable reason. */
+export async function fetchInstallManifest(r: GuildRelease): Promise<InstallManifest> {
   let raw: unknown;
   try {
     raw = await sc.send("guilds", "get_guild_build_install_manifest", { guild_id: r.guildId, build_id: r.id });
-  } catch {
-    raw = await sc.send("api", "get_build_manifest", { release_id: r.id }).catch(() => null);
+  } catch (e) {
+    const status = e instanceof sc.SidecarError ? e.status : 0;
+    if (status === 409 || /409|no install manifest|not generated/i.test(errMsg(e))) {
+      throw new Error("The guild hasn't generated a file list for this build yet. Someone who can publish can refresh it from the Release studio.");
+    }
+    if (status === 404) throw new Error("This build isn't published any more, or you can't see it.");
+    throw new Error(`Couldn't load the file list: ${errMsg(e)}`);
   }
-  const m = raw ? sc.objOf(raw, ["data", "manifest", "install_manifest"]) : {};
-  const files: GuildSyncFile[] = [];
-  for (const f of sc.listOf(m, ["files", "items", "entries"])) {
-    const hashes = sc.objOf(f.hashes ?? {}, []);
-    const sha512 = sc.str(hashes, "sha512") || sc.str(f, "sha512");
-    const urls = (Array.isArray(f.downloads) ? f.downloads : Array.isArray(f.urls) ? f.urls : Array.isArray(f.download_urls) ? f.download_urls : []) as unknown[];
-    const url = [...urls.map((u) => (typeof u === "string" ? u : sc.str((u ?? {}) as Row, "url"))), sc.str(f, "url", "download_url")].find((u) => /^https?:\/\//.test(u ?? ""));
-    const path = sc.str(f, "path", "rel_path", "relative_path");
-    if (!sha512 || !url || !path) continue;
-    files.push({ path, name: path.split("/").pop() ?? path, url, sizeBytes: Number(f.size_bytes ?? f.size) || 0, sha512, environment: sc.str(f, "environment") || "both" });
+  const m = sc.objOf(raw, ["data", "manifest", "install_manifest"]);
+  const unavailable = (Array.isArray(m.unresolved) ? m.unresolved : []).map((u) => (typeof u === "string" ? u : sc.str((u ?? {}) as Row, "name", "slug", "ref"))).filter(Boolean);
+  const files = sc.listOf(m, ["files", "items", "entries"]).map(toSyncFile);
+  if (sc.str(m, "mode").toLowerCase() === "pending" || !files.length) {
+    throw new Error(
+      unavailable.length
+        ? `The guild's file list isn't ready: ${unavailable.length} ${unavailable.length === 1 ? "mod" : "mods"} couldn't be found (${unavailable.slice(0, 3).join(", ")}).`
+        : "The guild hasn't published any files for this build yet.",
+    );
   }
-  if (!files.length) return null;
-  const excludes = [...new Set([...(Array.isArray(m.excludes) ? (m.excludes as unknown[]).map(String) : []), "saves/**"])];
-  return { files, excludes, m };
+  return {
+    files,
+    excludes: [...new Set([...(Array.isArray(m.excludes) ? (m.excludes as unknown[]).map(String) : []), "saves/**"])],
+    manifestJson: JSON.stringify(m),
+    generatedAt: sc.str(m, "generated_at", "manifest_generated_at") || new Date(r.publishedAt).toISOString(),
+    unavailable,
+    sizeBytes: files.filter((f) => !isServerOnly(f.environment)).reduce((a, f) => a + f.sizeBytes, 0),
+  };
 }
 
-/** Fetch the guild build's file manifest and hand it to the Rust sync. */
-export function installRelease(releaseId: string): string | null {
+/** Download size and file count for each release card (quietly; the card hides size until known). */
+async function loadReleaseSummaries(releases: GuildRelease[]) {
+  await Promise.all(
+    releases.map(async (r) => {
+      let patch: Partial<GuildRelease>;
+      try {
+        const m = await fetchInstallManifest(r);
+        patch = { sizeMB: m.sizeBytes / 1_048_576, sizeKnown: m.sizeBytes > 0, files: m.files.length, installable: true };
+      } catch {
+        patch = { installable: false };
+      }
+      useGuilds.setState((s) => ({ releases: s.releases.map((x) => (x.id === r.id && x.guildId === r.guildId ? { ...x, ...patch } : x)) }));
+    }),
+  );
+}
+
+/** Install, update or check-and-repair a guild build. Returns the build id at once. */
+export function installRelease(releaseId: string, opts: { reinstall?: boolean } = {}): string | null {
   const r = useGuilds.getState().releases.find((x) => x.id === releaseId);
   if (!r) return null;
   const instanceId = guildInstanceId(r.guildId, r.id);
-  void (async () => {
-    const got = await fetchInstallFiles(r);
-    if (!got) {
-      toast({ title: `${r.name} can't be installed yet`, body: "The guild hasn't published a file list for this build. Ask an officer to refresh it.", tone: "warn" });
-      useApp.setState((s) => ({ builds: s.builds.filter((b) => !(b.id === instanceId && b.status === "installing")) }));
-      return;
-    }
-    await installGuildBuild({
-      instanceId,
-      release: r,
-      files: got.files,
-      excludes: got.excludes,
-      manifestJson: JSON.stringify(got.m),
-      generatedAt: sc.str(got.m, "generated_at") || new Date().toISOString(),
-    });
-    useGuilds.setState((s) => ({ releases: s.releases.map((x) => (x.id === r.id ? { ...x, buildId: instanceId } : x)) }));
-  })();
+  const setBuild = (buildId: string | undefined) => useGuilds.setState((s) => ({ releases: s.releases.map((x) => (x.id === r.id && x.guildId === r.guildId ? { ...x, buildId } : x)) }));
+  setBuild(instanceId);
+  void installGuildBuild({ instanceId, release: r, reinstall: opts.reinstall, load: () => fetchInstallManifest(r) }).then(() => {
+    if (!useApp.getState().builds.some((b) => b.id === instanceId)) setBuild(undefined);
+  });
   return instanceId;
 }
 
@@ -644,9 +810,8 @@ export async function checkGuildBuilds() {
     const r = releases.find((x) => guildInstanceId(x.guildId, x.id) === b.id);
     if (!r) continue;
     try {
-      const got = await fetchInstallFiles(r);
-      if (!got) continue;
-      const check = await call<{ synced: boolean; missing: string[]; mismatched: string[] }>("check_guild_manifest_sync", {
+      const got = await fetchInstallManifest(r);
+      const check = await call<{ synced: boolean; missing: string[]; mismatched: string[]; rejected?: unknown[] }>("check_guild_manifest_sync", {
         buildLocation: b.location,
         files: got.files,
         excludes: got.excludes,
@@ -664,6 +829,96 @@ export async function checkGuildBuilds() {
   }
 }
 
+/* --------------------------------------------------------- release publishing */
+
+/** Server mod-list entry (guild build `required_mods` / `shaders` / `resource_packs`). */
+export function toServerRef(r: ReleaseRef): Row {
+  const o: Row = { name: r.name, slug: r.slug || r.projectId || r.name, version: r.version || "latest", env: r.env ?? "both", required: true };
+  if (r.versionId) o.version_id = r.versionId;
+  if (r.url) o.download_url = r.url;
+  if (r.sha512) o.sha512 = r.sha512;
+  if (r.sizeBytes) o.size = r.sizeBytes;
+  return o;
+}
+
+export interface PublishInput {
+  guildId: string;
+  /** Existing build to update, or undefined to create one. */
+  buildId?: string;
+  name: string;
+  version: string;
+  mc: string;
+  loader: Loader;
+  tagline: string;
+  refs: ReleaseRef[];
+  published: boolean;
+  publicCatalog?: boolean;
+  icon?: { base64: string; type: string };
+  banner?: { base64: string; type: string };
+}
+
+/** Create or update the guild build, then rebuild its install manifest. Returns the build id and what the server couldn't resolve. */
+export async function publishBuild(p: PublishInput, step: (label: string, frac: number) => void): Promise<{ buildId: string; unresolved: string[] }> {
+  const lists = {
+    required_mods: p.refs.filter((r) => r.kind === "mod").map(toServerRef),
+    shaders: p.refs.filter((r) => r.kind === "shader").map(toServerRef),
+    resource_packs: p.refs.filter((r) => r.kind === "resourcepack").map(toServerRef),
+  };
+  const body: Row = { guild_id: p.guildId, name: p.name, version: p.version, minecraft_version: p.mc, loader: p.loader, tagline: p.tagline.slice(0, 300), is_published: p.published, ...lists };
+  if (p.publicCatalog !== undefined) body.is_public_catalog = p.publicCatalog;
+  step("Saving the release", 0.55);
+  let buildId = p.buildId;
+  if (buildId) {
+    await sc.mutate("guilds", "update_guild_build", { ...body, build_id: buildId }, "PATCH");
+  } else {
+    const created = sc.objOf(await sc.mutate("guilds", "create_guild_build", body), ["data", "build"]);
+    buildId = sc.str(created, "id", "build_id");
+    if (!buildId) throw new Error("The server didn't return the new build's id");
+  }
+  for (const [kind, img] of [["icon", p.icon], ["cover", p.banner]] as const) {
+    if (!img) continue;
+    step(kind === "icon" ? "Uploading the icon" : "Uploading the banner", 0.68);
+    await sc.mutate("guilds", kind === "icon" ? "upload_or_set_build_icon" : "upload_or_set_build_cover_image", { guild_id: p.guildId, build_id: buildId, image_base64: img.base64, content_type: img.type });
+  }
+  step("Building the members' file list", 0.78);
+  let unresolved: string[] = [];
+  try {
+    const raw = sc.objOf(await sc.mutate("guilds", "refresh_guild_build_install_manifest", { guild_id: p.guildId, build_id: buildId }), ["data", "manifest"]);
+    unresolved = (Array.isArray(raw.unresolved) ? raw.unresolved : []).map((u) => (typeof u === "string" ? u : sc.str((u ?? {}) as Row, "name", "slug"))).filter(Boolean);
+  } catch {
+    /* saving already regenerates it on current servers; the refresh is belt and braces */
+  }
+  return { buildId, unresolved };
+}
+
+/** Rebuild a build's install manifest (fixes "no file list yet"). */
+export async function refreshManifest(guildId: string, buildId: string): Promise<void> {
+  await sc.mutate("guilds", "refresh_guild_build_install_manifest", { guild_id: guildId, build_id: buildId });
+}
+
+/** Re-read one guild's builds after publishing. */
+export async function reloadReleases(guildId: string) {
+  const raw = await sc.send("guilds", "list_guild_builds", { guild_id: guildId }).catch(() => null);
+  const g = useGuilds.getState().guilds.find((x) => x.id === guildId);
+  const installed = new Set(useApp.getState().builds.filter((b) => b.kind === "guild").map((b) => b.id));
+  const fresh = sc
+    .listOf(raw, ["data", "builds", "items"])
+    .map((o) => toRelease(o, guildId, installed, !!g?.canPublish))
+    .filter((r): r is GuildRelease => !!r);
+  useGuilds.setState((s) => ({ releases: [...s.releases.filter((r) => r.guildId !== guildId), ...withChangelogs(fresh, s.posts)] }));
+  void loadReleaseSummaries(fresh);
+}
+
+/** Post the changelog as guild news so members see what changed. */
+export async function announceRelease(guildId: string, title: string, body: string) {
+  await sc.mutate("guilds", "create_guild_news", { guild_id: guildId, title, body, body_format: "markdown", is_published: true });
+}
+
+/** SHA-512 of a file in a local build (to find it on Modrinth). */
+export async function hashLocalFile(path: string): Promise<string> {
+  return (await nb.hashFile(path)).sha512.toLowerCase();
+}
+
 /** Load guilds and servers whenever a session starts; clear them when it ends. Desktop only. */
 export function startGuildsLive() {
   onSession({ signedIn: () => void hydrateGuilds(), signedOut: clearGuilds });
@@ -671,4 +926,10 @@ export function startGuildsLive() {
     if (useGuilds.getState().releases.length) void checkGuildBuilds();
   }, 10 * 60_000);
   sc.onFrame(handleGuildFrame);
+  sc.onFrame(handleActivityFrame);
+  // Backstop for missed live_share frames: the open guild every 2 minutes.
+  window.setInterval(() => {
+    const id = useGuilds.getState().activeId;
+    if (id && !document.hidden) void loadGuildLive(id);
+  }, 2 * 60_000);
 }
