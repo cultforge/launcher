@@ -562,7 +562,7 @@ export interface PairingCode {
   guildId?: string;
 }
 
-/** A short-lived code for `cf-agent claim <code>` on the machine to add. */
+/** A short-lived code for `cf-agent register --code <code>` on the machine to add. */
 export async function createPairing(guildId?: string): Promise<PairingCode | null> {
   if (!native) return { code: "K7Q2-9XMD", expiresAt: Date.now() + 10 * MIN, guildId };
   try {

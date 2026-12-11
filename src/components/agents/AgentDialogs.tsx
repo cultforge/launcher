@@ -102,7 +102,7 @@ export function ApproveLoginModal({ open, onClose, guilds }: { open: boolean; on
   );
 }
 
-/** A one-time code for `cf-agent claim <code>` (POST /v1/agents/pairing). */
+/** A one-time code for `cf-agent register --code <code>` (POST /v1/agents/pairing). */
 export function PairNodeModal({ open, onClose, guilds }: { open: boolean; onClose: () => void; guilds: Guild[] }) {
   const [guildId, setGuildId] = useState("");
   const [busy, setBusy] = useState(false);
@@ -119,7 +119,7 @@ export function PairNodeModal({ open, onClose, guilds }: { open: boolean; onClos
     setPairing(await createPairing(guildId || undefined));
     setBusy(false);
   };
-  const cmd = pairing ? `cf-agent claim ${pairing.code}` : "";
+  const cmd = pairing ? `cf-agent register --code ${pairing.code}` : "";
   return (
     <Modal open={open} onClose={close} label="Pair a node" className="max-w-[480px]">
       <ModalHeader title="Pair a node" sub="Get a one-time code, then claim it on the machine that should host your servers." onClose={close} />
