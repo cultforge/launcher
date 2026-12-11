@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { AdminConsole } from "@/components/admin/AdminConsole";
+import { ConfirmRoot } from "@/components/adminkit/confirm";
 import { CommandPalette } from "@/components/shell/CommandPalette";
 import { ErrorBoundary } from "@/components/shell/ErrorBoundary";
 import { GlobalModals } from "@/components/shell/GlobalModals";
@@ -139,6 +140,7 @@ export default function App() {
         <Panels />
         <CommandPalette />
         <GlobalModals />
+        <ConfirmRoot />
         <StatusTray />
         <Toaster />
         <Splash />

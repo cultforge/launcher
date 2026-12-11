@@ -1,12 +1,21 @@
 name: desktop
 
 # Builds the launcher for Windows (x64), macOS (Apple silicon) and Linux
-# (Ubuntu/Debian x64). The Python helper (client) is built separately and
-# placed next to the app; see paths.rs for where it is looked up.
+# (Ubuntu/Debian x64). Every job freezes Gen3's own helper (sidecar/ ->
+# src-tauri/resources/client[.exe]) with Nuitka and fetches the pinned
+# companions (scanner, plus ctfgbroker on Windows) before `tauri build`; a job
+# whose helper doesn't build fails instead of shipping an app without it.
+#
+# Updater artifacts are signed with the secrets TAURI_SIGNING_PRIVATE_KEY and
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD (same key as v2). A v* tag push uploads the
+# installers + .sig files to that GitHub release and then publishes latest.json.
 on:
   workflow_dispatch:
   push:
     tags: ["v*"]
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -32,6 +41,11 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: sidecar/requirements.txt
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ startsWith(matrix.os, 'macos') && 'aarch64-apple-darwin' || '' }}
@@ -39,8 +53,29 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
-      - run: npx tsc -b
-      - run: npx tauri build ${{ matrix.args }}
+      - name: Helper (check + freeze)
+        run: |
+          python -m pip install -r sidecar/requirements.txt nuitka ordered-set zstandard
+          python sidecar/test_client.py
+          python scripts/freeze-sidecar.py
+      - run: node scripts/fetch-companions.mjs
+      - name: Build
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_WIX_SKIP_MSI_VALIDATION: "true"
+        run: |
+          set -euo pipefail
+          extra=""
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            extra="--config src-tauri/tauri.updater.conf.json"
+          elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            echo "::error::TAURI_SIGNING_PRIVATE_KEY is not set; a release needs signed updater artifacts." && exit 1
+          else
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set: building without updater artifacts."
+          fi
+          npx tauri build ${{ matrix.args }} $extra
       - uses: actions/upload-artifact@v4
         with:
           name: cultforge-${{ matrix.os }}
@@ -48,5 +83,34 @@ jobs:
             src-tauri/target/**/release/bundle/**/*.exe
             src-tauri/target/**/release/bundle/**/*.msi
             src-tauri/target/**/release/bundle/**/*.dmg
+            src-tauri/target/**/release/bundle/**/*.app.tar.gz
             src-tauri/target/**/release/bundle/**/*.deb
             src-tauri/target/**/release/bundle/**/*.AppImage
+            src-tauri/target/**/release/bundle/**/*.sig
+      - name: Upload to the GitHub release
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "CultForge $TAG" --notes "CultForge $TAG" || true
+          find src-tauri/target -path '*/release/bundle/*' -type f \
+            \( -name '*-setup.exe' -o -name '*.msi' -o -name '*.dmg' -o -name '*.app.tar.gz' -o -name '*.deb' -o -name '*.AppImage' -o -name '*.sig' \) \
+            -print0 | xargs -0 gh release upload "$TAG" --clobber
+
+  latest-json:
+    needs: build
+    # Runs even if macOS/Linux failed; the script refuses without a signed Windows MSI.
+    if: ${{ !cancelled() && github.ref_type == 'tag' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/publish-latest-json.mjs --tag "${{ github.ref_name }}"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CULTFORGE_GITHUB_REPO: ${{ github.repository }}

@@ -26,7 +26,7 @@ UI-first rewrite of the CultForge launcher. Sibling of
 | State | Zustand 5, one store per domain |
 | Icons | lucide-react |
 | Type | Geist + Geist Mono (fontsource, bundled) |
-| Desktop | Tauri 2, frameless window (`src-tauri`, id `com.cultforge.gen3`) |
+| Desktop | Tauri 2, frameless window (`src-tauri`). Ships as CultForge 3.0.0 with v2's identity (`com.cultforge.app`) |
 
 Run: `npm run desktop` (Tauri window) · `npm run dev` (browser only, :1420) ·
 `npm run build` · `npm run lint`.
@@ -133,8 +133,8 @@ src/
   Play on 1.20+, `--server/--port` before).
 - Cross-platform: `tauri.{macos,linux,windows}.conf.json` (macOS keeps native
   traffic lights, Apple silicon, min 11.0; Linux deb + AppImage), `lib/platform.ts`
-  for labels, `.github/workflows/desktop.yml` builds all three. The Python
-  helper still has to be built per platform.
+  for labels, `.github/workflows/desktop.yml` builds all three, each with its own
+  frozen helper (see Release).
 - Discord: set a server in Settings → Account (Home + tray) or `discord.source`
   in a guild manifest. The server must enable its widget.
 
@@ -204,8 +204,8 @@ Goals in `patch_nodes/MX03.md` (the user's file; never commit it).
 - **Server wiring (RX01)**: the server audit is `cult_core2/0.1.5/docs/RX01-endpoints.md` (route matrix with helper command ids). Desktop no longer sees mock data (builds, sessions, catalog samples, version lists, invented friend profiles, fake update check).
   - Guilds: `stores/guildsActivity.ts` (game log `agents/events`, live share + `live_share.join` frames, re-joined when the helper socket reopens), `stores/guildsManage.ts` (roles, settings, kick, channels, servers + art, news/events edits, invites, forms, hotfixes, member stats, discovery, server join via `join_guild_game_server_*`), UI in `components/guilds/{GameLog,GuildServers,MemberSheet,EventTools,FormsHotfixes,Discover,ManageConsole}.tsx`.
   - Servers: tabs Servers / Party / LAN lobby / Nodes. `stores/lobbiesOnline.ts` (online party lobbies, polled: the server sends no lobby frames), `stores/agentsLive.ts` (CultAgent nodes, commands, telemetry, console, pairing, device approve, bindings), `stores/personalServers.ts` (manage, ACL, kick, live share, discovery), `stores/guildAccess.ts`.
-  - Profile/social: `stores/standing.ts` (server card, achievements/titles catalogs, active title, featured, rankings), `stores/globalChat.ts`, `stores/chloe.ts` + `components/chloe/ChloeDock.tsx`, `stores/accountManage.ts` (OAuth link/unlink, password, sign out everywhere, handle/avatar, delete account), `stores/launcherUpdate.ts` (real update check vs Tauri `getVersion()`; no self-install: tauri-plugin-updater isn't configured), `lib/mcVersions.ts`.
-- **Command ids with "/"**: some server summaries contain a slash (e.g. `list_guild_hotfixes_/_hot_updates`). `sidecar.send/mutate` encode the command as one segment, and v2's `client.py` (which dev builds borrow) now routes `/send/{module}/{command:path}`. A helper older than that answers 404 for those ids.
+  - Profile/social: `stores/standing.ts` (server card, achievements/titles catalogs, active title, featured, rankings), `stores/globalChat.ts`, `stores/chloe.ts` + `components/chloe/ChloeDock.tsx`, `stores/accountManage.ts` (OAuth link/unlink, password, sign out everywhere, handle/avatar, delete account), `stores/launcherUpdate.ts` (signed Tauri updater: download with progress, install, relaunch; the API check gives release notes and is the fallback), `lib/mcVersions.ts`.
+- **Command ids with "/"**: some server summaries contain a slash (e.g. `list_guild_hotfixes_/_hot_updates`). `sidecar.send/mutate` encode the command as one segment, and the helper (`sidecar/client.py`) routes `/send/{module}/{command:path}`. A helper older than that answers 404 for those ids.
 
 ## Admin console
 
@@ -245,11 +245,13 @@ and the simulated engine. Inside Tauri (`npm run desktop`), `backend/tauri.ts`
 reports `native` and the stores load from disk instead. Every desktop branch
 lives in `stores/native.ts`; app/session actions call it when `native` is true.
 
-**Rust backend** (`src-tauri/src`) is v2's, copied unchanged except `lib.rs`
-(no updater or `cultforge://` deep-link plugin yet, so it can't clash with an
-installed v2) and `paths.rs` (dev builds find `client.py`, `client.exe`,
-`scanner.exe` and `ctfgbroker.exe` in `../cultforge`; override with
-`CULTFORGE_V2_DIR`). Data lives in `%APPDATA%\CultForge`, shared with v2.
+**Rust backend** (`src-tauri/src`) is v2's, with v2's plugins (updater,
+`cultforge://` deep links, single instance). Dev builds run
+`sidecar/client.py` with your Python (`pip install -r sidecar/requirements.txt`)
+and find `scanner.exe`/`ctfgbroker.exe` in `src-tauri/resources/`
+(`npm run companions:fetch`); release builds run the bundled frozen
+`resources/client.exe`. Data lives in `%APPDATA%\CultForge` (or
+`CULTFORGE_HOME`, which v2's installer sets), shared with v2.
 
 How v2 models builds (Gen3 follows it):
 - A build = a Minecraft version profile in `.minecraft/versions/{id}`; its
@@ -272,8 +274,8 @@ Known gaps in desktop mode (each shows an honest toast):
 - Content shows file names; Modrinth metadata by hash (`content_hash_file`,
   `cache_get_meta`) and update checks aren't wired yet.
 - RAM/FPS in the session dock are hidden (the game doesn't report them).
-- Running v2 and Gen3 together: each kills `client.exe`/`scanner.exe` by
-  image name on quit, so quitting one stops the other's helpers.
+- v2 and Gen3 share one identity, so only one runs at a time (single
+  instance); 3.0.0 replaces v2 when installed or updated over it.
 
 **The `client.py` helper** is started by the Rust backend with a per-launch
 loopback secret; `backend/sidecar.ts` finds it via `get_sidecar_info`. It
@@ -306,6 +308,43 @@ Known gaps on the account side:
   aren't wired; Discover and Create say so instead of acting.
 - Contracts not confirmed against the live API: cancelling an outgoing friend
   request (uses `reject_friend`), presence frame names, `dm.*` payloads.
+
+## Release (3.0.0+)
+
+Gen3 replaces v2: same `identifier` (`com.cultforge.app`), `productName`
+(`CultForge`), `mainBinaryName` (`cultforge.exe`, v2's exe name), updater feed
+and key, per-user NSIS/MSI (`windows/hooks.nsh`, `windows/main.wxs`,
+`installer-scripts/`, copied from v2). So the MSI/NSIS upgrades a v2 install in
+place, the WebView2 profile (localStorage) and `cultforge://` registration carry
+over, and Gen3's keys (`cf-gen3-*`, `cultforge.gen3.*`) don't collide with v2's.
+Bump the version in `package.json`, `src-tauri/Cargo.toml`,
+`src-tauri/tauri.conf.json` and `APP_VERSION` in `sidecar/client.py`.
+
+- **Helper** (`sidecar/`: `client.py`, `ctfgsdk/`, `requirements.txt`; Gen3's own
+  copy, v2's stays as is). `python sidecar/test_client.py` checks the loopback
+  gate; `python sidecar/bench.py <client.py|client.exe> [--prod]` measures
+  start-up to `/health` and `/send` overhead against a local stub.
+- **Freeze**: `npm run sidecar:freeze` = `python scripts/freeze-sidecar.py` with a
+  Python 3.12 that has `sidecar/requirements.txt` + `nuitka ordered-set zstandard`
+  (e.g. `py -3.12 -m venv .venv-sidecar`). Nuitka one-file, cached unpack in
+  `%LOCALAPPDATA%\CultForge-helper`; writes `src-tauri/resources/client[.exe]`.
+- **Companions**: `npm run companions:fetch` downloads the pinned scanner (+
+  ctfgbroker on Windows), checks SHA-256 and patches Windows exes to the GUI
+  subsystem. `src-tauri/resources/` is bundled as a folder; its binaries are
+  git-ignored.
+- **Local build**: freeze + fetch, then `npx tauri build` (no key needed:
+  updater artifacts are off in `tauri.conf.json`). Signed:
+  `npx tauri build --config src-tauri/tauri.updater.conf.json` with
+  `TAURI_SIGNING_PRIVATE_KEY` (+ `_PASSWORD`) set.
+- **CI** (`.github/workflows/desktop.yml`): on a `v*` tag each OS freezes the
+  helper, fetches companions, builds signed (secrets `TAURI_SIGNING_PRIVATE_KEY`,
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; a tag without them fails), uploads the
+  installers + `.sig` to the release, then `scripts/publish-latest-json.mjs`
+  uploads `latest.json` to it (`windows-x86_64` = MSI like v2,
+  `windows-x86_64-nsis` for NSIS installs). The app reads
+  `https://api.cultforge.com/v1/launcher/updates/latest.json`, then
+  `https://github.com/cultforge/launcher/releases/latest/download/latest.json`:
+  release from `cultforge/launcher` (or point the API feed at the release).
 
 ## Known lint warnings
 

@@ -1,33 +1,31 @@
-/** A person's page: who they are, what happened to them, and every action on them sorted by risk. */
-import type { ReactNode } from "react";
-import { Ban, Bot, Clock, Copy, History, KeyRound, LogIn, LogOut, Megaphone, Monitor, ShieldCheck, ShieldOff, Smartphone, UserCheck, UserPlus } from "lucide-react";
+/** A person's detail page: header, tabs (Overview / Sessions / Activity / Moderation), properties, sessions and audit as tables, danger zone. */
 import { useState } from "react";
+import { Ban, Copy, LogOut, Megaphone, Monitor, ShieldCheck, ShieldOff, Smartphone, UserCheck } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { Avatar, Input } from "@/components/ui/kit";
+import { Avatar } from "@/components/ui/kit";
 import { hueFor } from "@/backend/sidecar";
 import { copy } from "@/lib/actions";
-import { fullTime, pickAdminNumber, pickAdminString, relTime, stringList, toTime, userDisplayName, userHandle } from "@/lib/adminParse";
-import { cn } from "@/lib/cn";
+import { pickAdminNumber, pickAdminString, stringList, toTime, userDisplayName, userHandle, type Rec } from "@/lib/adminParse";
 import { useNow } from "@/lib/hooks";
+import { useAdmin } from "@/stores/admin";
+import { Mono, RelTime, StatusPill } from "@/components/adminkit/bits";
+import { EntityHeader, PropertyList, SubHeading } from "@/components/adminkit/detail";
+import { DangerRow, DangerZone, Field, SettingsSection, TextInput } from "@/components/adminkit/forms";
+import { Callout, PageBody, Tabs } from "@/components/adminkit/shell";
+import { DataTable, EntityCell, type Column } from "@/components/adminkit/table";
 import { banUser, revokeSession, setAdmin, setQuota, signOutEverywhere, unbanUser, userTarget } from "../actions";
-import { RISK_META, type Risk } from "../confirmStore";
-import { auditSummary, auditWhen, isBanned, useEntityLabel, isStaffAdmin, lastSeen, useQuota, useRecentAudit, useUser, useUserSessions } from "../feeds";
+import { useEntityLabel, isBanned, isStaffAdmin, lastSeen, useQuota, useRecentAudit, useUser, useUserSessions } from "../feeds";
 import { composeTo } from "../intent";
 import { UseMeter } from "../charts";
-import { CopyId, Gate, IconTile, KeyVals, Mono, RawJson, StatusChip, Widget } from "../ui";
-import { AuditGlyph } from "../widgets";
+import { RawJson } from "../ui";
+import { auditColumns, auditKey } from "./opsColumns";
+import { EntityMissing } from "./GuildPage";
 import { PersonStatus } from "./People";
 
-interface Moment {
-  at: number;
-  icon?: ReactNode;
-  /** Staff action: drawn with its audit glyph. */
-  action?: string;
-  tone: "neutral" | "info" | "bad" | "ok" | "accent";
-  title: ReactNode;
-  sub?: ReactNode;
-  key: string;
-}
+type Tab = "overview" | "sessions" | "activity" | "moderation";
+
+const sessionId = (s: Rec, i = 0) => pickAdminString(s, ["id", "session_id", "jti"], String(i));
+const deviceOf = (s: Rec) => pickAdminString(s, ["platform", "client", "ua", "user_agent"], "Session");
 
 export function UserPage({ id }: { id: string }) {
   const now = useNow(60_000);
@@ -35,268 +33,244 @@ export function UserPage({ id }: { id: string }) {
   const sessions = useUserSessions(id);
   const audit = useRecentAudit();
   const quota = useQuota(id);
+  const back = useAdmin((s) => s.back);
+  const [tab, setTab] = useState<Tab>("overview");
   const u = user.data;
   const name = u ? userDisplayName(u) : id;
-  const handle = u ? userHandle(u) : "";
-  const banned = u ? isBanned(u) : false;
-  const admin = u ? isStaffAdmin(u) : false;
-  const seen = u ? lastSeen(u) : null;
-  const ss = sessions.data ?? [];
   useEntityLabel("user", id, u ? name : null);
 
-  if (!u) {
-    return (
-      <div className="pt-4">
-        <Gate loading={user.loading} error={user.error} empty onRetry={() => void user.reload()} emptyTitle="Person not found" emptyBody="They may have been deleted, or the id is wrong." skeleton={6}>
-          {null}
-        </Gate>
-      </div>
-    );
-  }
+  if (!u) return <EntityMissing what="Person" loading={user.loading} error={user.error} onRetry={() => void user.reload()} onBack={back} />;
 
-  // Timeline: account events, sessions and staff actions that mention them.
-  const moments: Moment[] = [];
+  const handle = userHandle(u);
+  const banned = isBanned(u);
+  const admin = isStaffAdmin(u);
+  const seen = lastSeen(u);
+  const ss = sessions.data ?? [];
   const created = toTime(u.created_at ?? u.joined_at);
-  if (created) moments.push({ at: created, icon: <UserPlus />, tone: "ok", title: "Account created", sub: pickAdminString(u, ["account_type"], "").replace(/_/g, " "), key: "created" });
-  if (seen) moments.push({ at: seen, icon: <Clock />, tone: "neutral", title: "Last seen", key: "seen" });
-  for (const s of ss) {
-    const sid = pickAdminString(s, ["id", "session_id"], "");
-    const t = toTime(s.created_at);
-    if (t) moments.push({ at: t, icon: <LogIn />, tone: "info", title: `Signed in on ${pickAdminString(s, ["platform", "client", "user_agent"], "a device")}`, sub: <Mono className="text-[10.5px] text-fg-3">{pickAdminString(s, ["ip", "ip_address"], "")}</Mono>, key: `s-${sid}` });
-  }
-  for (const r of audit.data?.rows ?? []) {
-    const target = pickAdminString(r, ["target_id"], "");
-    const actor = pickAdminString(r, ["actor_id"], "");
-    if (target !== id && actor !== id) continue;
-    const t = auditWhen(r);
-    if (!t) continue;
-    const act = pickAdminString(r, ["action"], "");
-    moments.push({
-      at: t,
-      action: act,
-      tone: "neutral",
-      title: auditSummary(r),
-      sub: target === id ? `Staff action by ${pickAdminString(r, ["actor_name", "actor_id"])}` : "Action they took as staff",
-      key: `a-${pickAdminString(r, ["id"], String(t))}-${act}`,
-    });
-  }
-  moments.sort((a, b) => b.at - a.at);
-
+  const related = (audit.data?.rows ?? []).filter((r) => pickAdminString(r, ["target_id"], "") === id || pickAdminString(r, ["actor_id"], "") === id);
   const q = quota.data;
   const qLimit = pickAdminNumber(q, ["quota", "limit", "daily_quota"]);
   const qUsed = pickAdminNumber(q, ["used_today", "used", "count"]);
+  const typeHint = `Type ${handle ? `@${handle}` : "their id"} to confirm.`;
+
+  const sessionCols: Column<Rec>[] = [
+    {
+      id: "device",
+      header: "Device",
+      sort: deviceOf,
+      cell: (s) => {
+        const d = deviceOf(s);
+        const Icon = /ios|android|phone/i.test(d) ? Smartphone : Monitor;
+        return <EntityCell lead={<Icon className="size-4 shrink-0 text-fg-3" />} title={d} sub={s.country ? String(s.country) : undefined} />;
+      },
+    },
+    { id: "ip", header: "IP", width: 160, sort: (s) => pickAdminString(s, ["ip", "ip_address"], ""), cell: (s) => <Mono>{pickAdminString(s, ["ip", "ip_address"])}</Mono> },
+    { id: "signed", header: "Signed in", width: 120, sort: (s) => -(toTime(s.created_at) ?? 0), cell: (s) => <RelTime at={toTime(s.created_at)} /> },
+    { id: "used", header: "Last used", width: 120, sort: (s) => -(toTime(s.last_used_at ?? s.created_at) ?? 0), cell: (s) => <RelTime at={toTime(s.last_used_at ?? s.created_at)} /> },
+    { id: "sid", header: "Session id", width: 160, cell: (s) => <Mono className="block truncate text-fg-3">{sessionId(s)}</Mono> },
+  ];
+
+  const relation: Column<Rec> = { id: "rel", header: "Their part", width: 110, sort: (r) => (pickAdminString(r, ["target_id"], "") === id ? 0 : 1), cell: (r) => (pickAdminString(r, ["target_id"], "") === id ? <StatusPill tone="neutral">Target</StatusPill> : <StatusPill tone="accent">Actor</StatusPill>) };
 
   return (
     <div>
-      {/* Identity */}
-      <section className="relative overflow-hidden rounded-2xl border border-line bg-ink-1">
-        <div className="absolute inset-x-0 top-0 h-24 opacity-60" style={{ background: `linear-gradient(90deg, hsl(${hueFor(name)} 60% 22% / 0.55), transparent 70%)` }} />
-        <div className="relative flex flex-wrap items-end gap-5 px-6 pb-5 pt-6">
-          <Avatar name={name} hue={hueFor(name)} size={72} className="ring-4 ring-ink-1" />
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="truncate text-[24px] font-semibold tracking-[-0.02em] text-fg">{name}</h2>
+      <div className="border-b border-line px-6 pt-5">
+        <EntityHeader
+          size="lg"
+          lead={<Avatar name={name} hue={hueFor(name)} size={44} />}
+          title={name}
+          id={id}
+          sub={
+            <>
+              {handle && <span className="text-fg-2">@{handle}</span>}
+              <span className="selectable">{pickAdminString(u, ["email"], "")}</span>
+            </>
+          }
+          status={
+            <>
               <PersonStatus u={u} />
-              {admin && <StatusChip tone="accent">Platform admin</StatusChip>}
+              {admin && <StatusPill tone="accent">Platform admin</StatusPill>}
               {stringList(u.roles)
                 .filter((r) => !/platform_admin/.test(r))
                 .map((r) => (
-                  <StatusChip key={r} tone="neutral">
+                  <StatusPill key={r} tone="neutral" dot={false}>
                     {r}
-                  </StatusChip>
+                  </StatusPill>
                 ))}
+            </>
+          }
+          actions={
+            <>
+              <Button size="sm" variant="secondary" icon={<Megaphone className="size-3.5" />} onClick={() => composeTo([{ id, label: userTarget(u) }])}>
+                Notify
+              </Button>
+              <Button size="sm" variant="ghost" icon={<Copy className="size-3.5" />} onClick={() => copy(id, "Id copied")}>
+                Copy id
+              </Button>
+              {banned ? (
+                <Button size="sm" variant="secondary" icon={<UserCheck className="size-3.5" />} onClick={() => unbanUser(id, u)}>
+                  Unban…
+                </Button>
+              ) : (
+                <Button size="sm" variant="danger" icon={<Ban className="size-3.5" />} onClick={() => banUser(id, u)}>
+                  Ban…
+                </Button>
+              )}
+            </>
+          }
+        />
+        <Tabs
+          className="mt-4"
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { id: "overview", label: "Overview" },
+            { id: "sessions", label: "Sessions", count: sessions.data ? ss.length : null },
+            { id: "activity", label: "Activity", count: related.length },
+            { id: "moderation", label: "Moderation" },
+          ]}
+        />
+      </div>
+
+      <PageBody>
+        {banned && (
+          <Callout tone="bad" icon={<Ban />} title="Banned" action={<Button size="xs" variant="secondary" onClick={() => unbanUser(id, u)}>Unban…</Button>}>
+            {pickAdminString(u, ["ban_reason", "reason"], "No reason recorded")}
+          </Callout>
+        )}
+
+        {tab === "overview" && (
+          <div className="grid gap-x-10 gap-y-6 min-[1200px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+            <div className="min-w-0">
+              <SubHeading>Profile</SubHeading>
+              <PropertyList
+                items={[
+                  ["User id", <Mono key="i">{id}</Mono>],
+                  ["Username", pickAdminString(u, ["username"], "")],
+                  ["Email", <span key="e" className="selectable">{pickAdminString(u, ["email"], "")}</span>],
+                  ["Account type", <span key="t" className="capitalize">{pickAdminString(u, ["account_type", "type"], "").replace(/_/g, " ")}</span>],
+                  ["Joined", <RelTime key="j" at={created} />],
+                  ["Last seen", seen !== null && now - seen < 15 * 60_000 ? <span className="text-ok">Online now</span> : <RelTime key="s" at={seen} empty="Never" />],
+                  ["Active sessions", sessions.loading && !sessions.data ? "…" : String(ss.length)],
+                  ["Guilds", pickAdminString(u, ["guild_count", "guilds"], "")],
+                  ["Playtime", pickAdminNumber(u, ["playtime_hours"]) !== null ? `${pickAdminNumber(u, ["playtime_hours"])} h` : ""],
+                  ["Country", pickAdminString(u, ["country", "country_code"], "")],
+                ]}
+              />
             </div>
-            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-fg-3">
-              {handle && <span className="text-fg-2">@{handle}</span>}
-              <span className="selectable">{pickAdminString(u, ["email"], "")}</span>
-              <CopyId id={id} />
+            <div className="min-w-0">
+              <SubHeading right={q?.resets_at ?? q?.reset_at ? <span className="text-[11.5px] text-fg-3">resets <RelTime at={toTime(q?.resets_at ?? q?.reset_at)} /></span> : undefined}>Chloe quota</SubHeading>
+              <QuotaForm id={id} label={userTarget(u)} limit={qLimit} used={qUsed} loading={quota.loading} error={quota.error} retry={() => void quota.reload()} />
+              <div className="mt-5">
+                <RawJson value={{ user: u, sessions: ss }} />
+              </div>
             </div>
           </div>
-          <div className="flex shrink-0 gap-2">
-            <Button size="sm" variant="secondary" icon={<Megaphone className="size-3.5" />} onClick={() => composeTo([{ id, label: userTarget(u) }])}>
-              Notify
-            </Button>
-            <Button size="sm" variant="ghost" icon={<Copy className="size-3.5" />} onClick={() => copy(id, "Id copied")}>
-              Copy id
-            </Button>
-          </div>
-        </div>
-        <div className="relative grid grid-cols-3 border-t border-line md:grid-cols-6">
-          {[
-            ["Joined", created ? relTime(created) : "—"],
-            ["Last seen", seen ? (now - seen < 15 * 60_000 ? "Online now" : relTime(seen)) : "Never"],
-            ["Sessions", sessions.loading && !sessions.data ? "…" : String(ss.length)],
-            ["Guilds", pickAdminString(u, ["guild_count", "guilds"])],
-            ["Playtime", pickAdminNumber(u, ["playtime_hours"]) !== null ? `${pickAdminNumber(u, ["playtime_hours"])} h` : "—"],
-            ["Country", pickAdminString(u, ["country", "country_code"])],
-          ].map(([k, v]) => (
-            <div key={k} className="border-line px-6 py-3 [&:not(:last-child)]:border-r">
-              <div className="text-[11px] text-fg-3">{k}</div>
-              <div className="mt-0.5 truncate text-[14px] font-semibold text-fg tabular">{v}</div>
+        )}
+
+        {tab === "sessions" && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-[12px] text-fg-3">Every signed-in device. Revoking one signs them out of that device only.</span>
+              <Button size="sm" variant="danger" icon={<LogOut className="size-3.5" />} disabled={!ss.length} onClick={() => signOutEverywhere(id, u)}>
+                Sign out everywhere…
+              </Button>
             </div>
-          ))}
-        </div>
-      </section>
-
-      {banned && (
-        <div className="mt-3 flex items-center gap-3 rounded-2xl border border-bad/25 bg-bad/[0.05] px-4 py-3">
-          <Ban className="size-5 shrink-0 text-bad" />
-          <div className="min-w-0 flex-1">
-            <div className="text-[13px] font-semibold text-fg">Banned</div>
-            <div className="truncate text-[12px] text-fg-2">{pickAdminString(u, ["ban_reason", "reason"], "No reason recorded")}</div>
-          </div>
-          <Button size="sm" variant="secondary" icon={<UserCheck className="size-3.5" />} onClick={() => unbanUser(id, u)}>
-            Unban…
-          </Button>
-        </div>
-      )}
-
-      <div className="mt-3 grid gap-3 xl:grid-cols-[minmax(0,1.35fr)_minmax(360px,1fr)]">
-        <div className="min-w-0 space-y-3">
-          <Widget title="Timeline" icon={<History />} meta={`${moments.length} events`}>
-            {moments.length ? (
-              <ol className="relative">
-                <span className="absolute bottom-3 left-[13px] top-3 w-px bg-line" aria-hidden />
-                {moments.map((m) => (
-                  <li key={m.key} className="relative flex items-start gap-3 py-1.5">
-                    <span className="relative z-[1] rounded-[9px] bg-ink-1">
-                      {m.action ? <AuditGlyph action={m.action} size={26} /> : <IconTile tone={m.tone} size={26}>{m.icon}</IconTile>}
-                    </span>
-                    <div className="min-w-0 flex-1 pt-0.5">
-                      <div className="text-[12.5px] text-fg">{m.title}</div>
-                      {m.sub && <div className="truncate text-[11px] text-fg-3">{m.sub}</div>}
-                    </div>
-                    <span className="shrink-0 pt-1 text-[11px] text-fg-3 tabular" title={fullTime(m.at)}>
-                      {relTime(m.at)}
-                    </span>
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <div className="text-[12px] text-fg-3">Nothing recorded yet.</div>
-            )}
-            <div className="mt-3 border-t border-line pt-3 text-[11px] text-fg-4">Staff actions come from the latest audit pages; older ones are on the Activity page.</div>
-          </Widget>
-
-          <Widget title="Sessions" icon={<KeyRound />} meta={`${ss.length} active`} action={ss.length > 1 ? <Button size="xs" variant="danger" onClick={() => signOutEverywhere(id, u)}>Sign out all…</Button> : undefined} bodyClassName="p-2">
-            <Gate loading={sessions.loading} error={sessions.error} empty={!ss.length} onRetry={() => void sessions.reload()} emptyTitle="No active sessions" emptyBody={banned ? "Banning ended them." : "They're signed out everywhere."} skeleton={2}>
-              <ul className="space-y-px">
-                {ss.map((s, i) => {
-                  const sid = pickAdminString(s, ["id", "session_id", "jti"], String(i));
-                  const device = pickAdminString(s, ["platform", "client", "ua", "user_agent"], "Session");
-                  const mobile = /ios|android|phone/i.test(device);
-                  return (
-                    <li key={sid} className="group flex items-center gap-3 rounded-xl px-2.5 py-2 hover:bg-white/[0.03]">
-                      <IconTile>{mobile ? <Smartphone /> : <Monitor />}</IconTile>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-[12.5px] text-fg">{device}</div>
-                        <div className="truncate text-[11px] text-fg-3">
-                          <Mono className="text-[10.5px]">{pickAdminString(s, ["ip", "ip_address"])}</Mono>
-                          {s.country ? ` · ${String(s.country)}` : ""} · signed in {relTime(s.created_at)} · used {relTime(s.last_used_at ?? s.created_at)}
-                        </div>
-                      </div>
-                      <Button size="xs" variant="ghost" className="text-bad opacity-60 hover:text-bad group-hover:opacity-100" onClick={() => revokeSession(sid, u, device)}>
-                        Revoke…
-                      </Button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </Gate>
-          </Widget>
-        </div>
-
-        <div className="min-w-0 space-y-3">
-          <Widget title="Actions" icon={<ShieldCheck />} meta="sorted by risk" bodyClassName="p-2">
-            <ActionRow icon={<Megaphone />} title="Send a notification" desc="In-app notice to just them." risk="low" onClick={() => composeTo([{ id, label: userTarget(u) }])} label="Compose" />
-            {banned ? (
-              <ActionRow icon={<UserCheck />} title="Unban" desc="They can sign in again right away." risk="low" onClick={() => unbanUser(id, u)} label="Unban…" />
-            ) : (
-              <ActionRow icon={<Ban />} title="Ban account" desc="Locks them out and ends every session." risk="high" onClick={() => banUser(id, u)} label="Ban…" danger />
-            )}
-            <ActionRow icon={<LogOut />} title="Sign out everywhere" desc="Ends every session; the account stays." risk="high" onClick={() => signOutEverywhere(id, u)} label="Sign out…" danger disabled={!ss.length} />
-            {admin ? (
-              <ActionRow icon={<ShieldOff />} title="Revoke platform admin" desc={`Type ${handle ? `@${handle}` : "their id"} to confirm.`} risk="critical" onClick={() => setAdmin(id, u, false)} label="Revoke…" danger />
-            ) : (
-              <ActionRow icon={<ShieldCheck />} title="Grant platform admin" desc={`Full staff access. Type ${handle ? `@${handle}` : "their id"} to confirm.`} risk="critical" onClick={() => setAdmin(id, u, true)} label="Grant…" danger />
-            )}
-          </Widget>
-
-          <QuotaWidget id={id} label={userTarget(u)} limit={qLimit} used={qUsed} resets={q?.resets_at ?? q?.reset_at} loading={quota.loading} error={quota.error} retry={() => void quota.reload()} />
-
-          <Widget title="Profile record">
-            <KeyVals
-              items={[
-                ["User id", <Mono key="i">{id}</Mono>],
-                ["Username", pickAdminString(u, ["username"])],
-                ["Account type", pickAdminString(u, ["account_type", "type"]).replace(/_/g, " ")],
-                ["Joined", fullTime(u.created_at ?? u.joined_at)],
+            <DataTable
+              label="Sessions"
+              rows={ss}
+              columns={sessionCols}
+              rowKey={sessionId}
+              loading={sessions.loading}
+              error={sessions.error}
+              onRetry={() => void sessions.reload()}
+              empty={{ title: "No active sessions", body: banned ? "Banning ended them." : "They're signed out everywhere." }}
+              defaultSort={{ id: "used", dir: "asc" }}
+              rowMenu={(s) => [
+                { label: "Copy session id", icon: <Copy />, onSelect: () => copy(sessionId(s), "Id copied") },
+                "sep",
+                { label: "Revoke session…", icon: <LogOut />, danger: true, onSelect: () => revokeSession(sessionId(s), u, deviceOf(s)) },
               ]}
             />
-            <div className="mt-4">
-              <RawJson value={{ user: u, sessions: ss }} />
-            </div>
-          </Widget>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-const RISK_DOT: Record<Risk, string> = { low: "bg-info", medium: "bg-warn", high: "bg-bad", critical: "bg-bad" };
-
-function ActionRow({ icon, title, desc, risk, onClick, label, danger, disabled }: { icon: ReactNode; title: string; desc: string; risk: Risk; onClick: () => void; label: string; danger?: boolean; disabled?: boolean }) {
-  return (
-    <div className="flex items-center gap-3 rounded-xl px-2.5 py-2.5 hover:bg-white/[0.025]">
-      <IconTile tone={risk === "high" || risk === "critical" ? "bad" : "neutral"}>{icon}</IconTile>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2 text-[12.5px] font-medium text-fg">
-          {title}
-          <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-fg-4">
-            <span className={cn("size-1.5 rounded-full", RISK_DOT[risk])} />
-            {RISK_META[risk].label}
-          </span>
-        </div>
-        <div className="truncate text-[11.5px] text-fg-3">{desc}</div>
-      </div>
-      <Button size="sm" variant={danger ? "danger" : "secondary"} onClick={onClick} disabled={disabled}>
-        {label}
-      </Button>
-    </div>
-  );
-}
-
-function QuotaWidget({ id, label, limit, used, resets, loading, error, retry }: { id: string; label: string; limit: number | null; used: number | null; resets: unknown; loading: boolean; error: string | null; retry: () => void }) {
-  const [next, setNext] = useState("");
-  return (
-    <Widget title="Chloe quota" icon={<Bot />} meta={resets ? `resets ${relTime(resets)}` : undefined}>
-      <Gate loading={loading} error={error} empty={limit === null && used === null} onRetry={retry} emptyTitle="No quota record" emptyBody="They haven't used Chloe yet, or quotas are off." skeleton={2}>
-        <div className="flex items-end justify-between">
-          <div>
-            <div className="text-[22px] font-semibold tracking-tight text-fg tabular">
-              {used ?? 0}
-              <span className="text-[13px] font-medium text-fg-3"> / {limit ?? "—"}</span>
-            </div>
-            <div className="text-[11px] text-fg-3">actions used today</div>
           </div>
-          <span className="text-[12px] text-fg-2 tabular">{limit ? `${Math.round(((used ?? 0) / limit) * 100)}%` : ""}</span>
-        </div>
-        <UseMeter className="mt-2.5" value={used ?? 0} max={limit} />
-        <form
-          className="mt-4 flex items-center gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const n = Number(next);
-            if (!next || !Number.isFinite(n) || n < 0) return;
-            setQuota(id, label, limit, n, { after: () => setNext("") });
-          }}
-        >
-          <Input value={next} onChange={(e) => setNext(e.target.value.replace(/\D/g, ""))} inputMode="numeric" placeholder="New daily quota" wrapClassName="flex-1" />
-          <Button type="submit" variant="secondary" disabled={!next}>
-            Set…
-          </Button>
-        </form>
-      </Gate>
-    </Widget>
+        )}
+
+        {tab === "activity" && (
+          <DataTable
+            label="Staff actions"
+            rows={related}
+            columns={[...auditColumns(true), relation]}
+            rowKey={auditKey}
+            loading={audit.loading}
+            error={audit.error}
+            onRetry={() => void audit.reload()}
+            empty={{ title: "No staff actions involving them", body: "Only the latest audit pages are searched; older ones are on the Activity page." }}
+          />
+        )}
+
+        {tab === "moderation" && (
+          <div className="max-w-[1000px]">
+            <SettingsSection title="Account access" desc="Every change goes through a confirm dialog naming the person, and needs a live step-up.">
+              <DangerZone>
+                {banned ? (
+                  <DangerRow title="Unban" desc="They can sign in again right away. Old sessions stay ended." action={<Button size="sm" variant="secondary" icon={<UserCheck className="size-3.5" />} onClick={() => unbanUser(id, u)}>Unban…</Button>} />
+                ) : (
+                  <DangerRow title="Ban account" desc="Locks them out and ends every session. Hold to confirm; the reason goes to the audit log." action={<Button size="sm" variant="danger" icon={<Ban className="size-3.5" />} onClick={() => banUser(id, u)}>Ban…</Button>} />
+                )}
+                <DangerRow title="Sign out everywhere" desc="Ends every session on every device; the account stays." action={<Button size="sm" variant="danger" icon={<LogOut className="size-3.5" />} disabled={!ss.length} onClick={() => signOutEverywhere(id, u)}>Sign out…</Button>} />
+              </DangerZone>
+            </SettingsSection>
+            <SettingsSection title="Staff access" desc="Platform admin opens this console and every action in it.">
+              <DangerZone title="Critical">
+                {admin ? (
+                  <DangerRow title="Revoke platform admin" desc={`Removes every staff permission at once. ${typeHint}`} action={<Button size="sm" variant="danger" icon={<ShieldOff className="size-3.5" />} onClick={() => setAdmin(id, u, false)}>Revoke…</Button>} />
+                ) : (
+                  <DangerRow title="Grant platform admin" desc={`Full staff access. ${typeHint}`} action={<Button size="sm" variant="danger" icon={<ShieldCheck className="size-3.5" />} onClick={() => setAdmin(id, u, true)}>Grant…</Button>} />
+                )}
+              </DangerZone>
+            </SettingsSection>
+          </div>
+        )}
+      </PageBody>
+    </div>
+  );
+}
+
+function QuotaForm({ id, label, limit, used, loading, error, retry }: { id: string; label: string; limit: number | null; used: number | null; loading: boolean; error: string | null; retry: () => void }) {
+  const [next, setNext] = useState("");
+  const n = Number(next);
+  const invalid = !!next && (!Number.isFinite(n) || n < 0);
+  if (error && limit === null && used === null) {
+    return (
+      <Callout tone="bad" title="Couldn't load the quota" action={<Button size="xs" variant="secondary" onClick={retry}>Retry</Button>}>
+        {error}
+      </Callout>
+    );
+  }
+  return (
+    <div className="space-y-4">
+      <PropertyList
+        items={[
+          ["Used today", loading && used === null ? "…" : <span key="u" className="tabular">{used ?? 0}{limit !== null ? ` of ${limit}` : ""}</span>],
+          ["Daily limit", limit === null ? "Default" : String(limit)],
+        ]}
+      />
+      {limit !== null && <UseMeter value={used ?? 0} max={limit} />}
+      <form
+        className="flex items-end gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!next || invalid) return;
+          setQuota(id, label, limit, n, { after: () => setNext("") });
+        }}
+      >
+        <Field label="New daily quota" error={invalid ? "Use a whole number, 0 or more" : null} className="flex-1">
+          <TextInput value={next} onChange={(e) => setNext(e.target.value.replace(/\D/g, ""))} inputMode="numeric" placeholder={limit !== null ? String(limit) : "e.g. 50"} invalid={invalid} />
+        </Field>
+        <Button type="submit" size="sm" variant="secondary" disabled={!next || invalid}>
+          Set…
+        </Button>
+      </form>
+    </div>
   );
 }

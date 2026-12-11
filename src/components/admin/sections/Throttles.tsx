@@ -1,21 +1,26 @@
-/** Throttles: rate limits written as a sentence, with presets, and live ones counting down. */
-import { useState, type ReactNode } from "react";
-import { Globe, Hash, RefreshCw, Route, Timer, User } from "lucide-react";
+/** Throttles: create a rate limit (with presets), then live and lifted ones as tables with a rule drawer. */
+import { useState } from "react";
+import { ArrowRight, RefreshCw, Trash } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { adminApi } from "@/lib/adminApi";
-import { fullTime, pickAdminNumber, pickAdminString, relTime, toTime, type Rec } from "@/lib/adminParse";
+import { pickAdminNumber, pickAdminString, toTime, type Rec } from "@/lib/adminParse";
 import { cn } from "@/lib/cn";
 import { useNow } from "@/lib/hooks";
+import { CopyId, exactTime, Mono, RelTime, StatusPill } from "@/components/adminkit/bits";
+import { DetailDrawer, EntityHeader, PropertyList, SubHeading } from "@/components/adminkit/detail";
+import { Field, Select, TextInput } from "@/components/adminkit/forms";
+import { PageBody, PageHeader, Panel, Tabs } from "@/components/adminkit/shell";
+import { DataTable, type Column } from "@/components/adminkit/table";
 import { deleteLimit } from "../actions";
 import { askConfirm } from "../confirmStore";
 import { limitEnds, useLimits } from "../feeds";
-import { fieldCls, Gate, IconTile, Mono, PageHead, Widget } from "../ui";
+import { RawJson } from "../ui";
 
 const SCOPES = [
-  { value: "user", label: "user", key: "usr_…", Icon: User },
-  { value: "ip", label: "IP address", key: "203.0.113.7", Icon: Hash },
-  { value: "path", label: "API path", key: "/v1/…", Icon: Route },
-  { value: "global", label: "everyone", key: "optional label", Icon: Globe },
+  { value: "user", label: "User", key: "usr_…" },
+  { value: "ip", label: "IP address", key: "203.0.113.7" },
+  { value: "path", label: "API path", key: "/v1/…" },
+  { value: "global", label: "Everyone", key: "optional label" },
 ];
 
 const PRESETS = [
@@ -28,10 +33,31 @@ const WINDOWS = [10, 30, 60, 300, 3600];
 const TTLS = [600, 3600, 7200, 21_600, 86_400, 604_800];
 
 const secs = (v: number) => (v >= 86_400 && v % 86_400 === 0 ? `${v / 86_400} d` : v >= 3600 && v % 3600 === 0 ? `${v / 3600} h` : v >= 60 && v % 60 === 0 ? `${v / 60} min` : `${v} s`);
+const scopeLabel = (r: Rec) => { const v = pickAdminString(r, ["scope", "kind"], ""); return SCOPES.find((x) => x.value === v)?.label ?? v; };
+const limitKey = (r: Rec) => pickAdminString(r, ["id", "key", "name"], "");
+const windowOf = (r: Rec) => pickAdminNumber(r, ["seconds", "window_seconds", "window", "period"]);
 
-function Inline({ children, className }: { children: ReactNode; className?: string }) {
-  return <span className={cn("inline-flex align-middle", className)}>{children}</span>;
-}
+const columns: Column<Rec>[] = [
+  { id: "scope", header: "Scope", width: 100, sort: (r) => pickAdminString(r, ["scope", "kind"], ""), cell: (r) => scopeLabel(r) },
+  { id: "key", header: "Key", width: "22%", sort: (r) => pickAdminString(r, ["key", "name", "id"], ""), cell: (r) => <Mono className="block truncate text-fg">{pickAdminString(r, ["key", "name", "id"])}</Mono> },
+  {
+    id: "limit",
+    header: "Limit",
+    width: 130,
+    sort: (r) => pickAdminNumber(r, ["times", "limit", "max"]),
+    cell: (r) => {
+      const w = windowOf(r);
+      return (
+        <span className="tabular">
+          {pickAdminString(r, ["times", "limit", "max"])} <span className="text-fg-3">/ {w !== null ? secs(w) : "—"}</span>
+        </span>
+      );
+    },
+  },
+  { id: "reason", header: "Reason", cell: (r) => <span className="block truncate">{pickAdminString(r, ["reason", "note"], "No reason recorded")}</span> },
+  { id: "set", header: "Set", width: 100, sort: (r) => -(toTime(r.created_at) ?? 0), cell: (r) => <RelTime at={toTime(r.created_at)} className="text-fg-3" /> },
+  { id: "ends", header: "Ends", width: 110, sort: (r) => limitEnds(r) ?? Number.MAX_SAFE_INTEGER, cell: (r) => <RelTime at={limitEnds(r)} empty="Never" /> },
+];
 
 export function ThrottlesSection() {
   const now = useNow(15_000);
@@ -42,21 +68,25 @@ export function ThrottlesSection() {
   const [seconds, setSeconds] = useState(60);
   const [ttl, setTtl] = useState(3600);
   const [reason, setReason] = useState("");
+  const [tab, setTab] = useState<"live" | "ended">("live");
+  const [open, setOpen] = useState<string | null>(null);
   const sc = SCOPES.find((s) => s.value === scope)!;
   const valid = (scope === "global" || key.trim()) && Number(times) > 0;
-  const live = (list.data ?? []).filter((r) => {
+  const all = list.data ?? [];
+  const live = all.filter((r) => {
     const e = limitEnds(r);
     return e === null || e > now;
   });
-  const ended = (list.data ?? []).filter((r) => {
+  const ended = all.filter((r) => {
     const e = limitEnds(r);
     return e !== null && e <= now;
   });
+  const openRec = all.find((r) => limitKey(r) === open) ?? null;
 
   const create = () =>
     askConfirm({
       title: "Create throttle",
-      target: `${sc.label}: ${key.trim() || "everyone"}`,
+      target: `${sc.label.toLowerCase()}: ${key.trim() || "everyone"}`,
       risk: scope === "global" ? "high" : "low",
       effects: [`At most ${times} requests every ${secs(seconds)}.`, `Lifts itself after ${secs(ttl)}.`, ...(scope === "global" ? ["Applies to every caller of the API."] : [])],
       undo: "Undo: lift it from the list on this page.",
@@ -71,12 +101,11 @@ export function ThrottlesSection() {
       },
     });
 
-  const sel = "h-9 cursor-pointer rounded-[10px] border border-line-2 bg-ink-3 px-2.5 text-[14px] font-medium text-fg outline-none focus:border-accent/60";
-
   return (
     <div>
-      <PageHead
+      <PageHeader
         title="Throttles"
+        meta={live.length > 0 && <StatusPill tone="warn">{live.length} in force</StatusPill>}
         desc="Cap how often a user, an IP or an API path can call CultForge. Every throttle lifts itself after a while."
         actions={
           <Button size="sm" variant="ghost" icon={<RefreshCw className={cn("size-3.5", list.loading && "animate-spin")} />} onClick={() => void list.reload()}>
@@ -84,157 +113,171 @@ export function ThrottlesSection() {
           </Button>
         }
       />
+      <PageBody>
+        <Panel title="New throttle" meta="lifts itself after the duration you pick">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (valid) create();
+            }}
+          >
+            <div className="grid gap-3 [grid-template-columns:140px_minmax(160px,1.2fr)_100px_120px_120px_minmax(160px,1.4fr)]">
+              <Field label="Scope">
+                <Select value={scope} onChange={(e) => setScope(e.target.value)}>
+                  {SCOPES.map((s) => (
+                    <option key={s.value} value={s.value}>
+                      {s.label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Key" error={scope !== "global" && !key.trim() && key !== "" ? "Required" : null}>
+                <TextInput value={key} onChange={(e) => setKey(e.target.value)} placeholder={sc.key} disabled={scope === "global"} className="font-mono text-[12.5px]" />
+              </Field>
+              <Field label="Max requests">
+                <TextInput value={times} onChange={(e) => setTimes(e.target.value.replace(/\D/g, ""))} inputMode="numeric" invalid={!(Number(times) > 0)} className="tabular" />
+              </Field>
+              <Field label="Per">
+                <Select value={seconds} onChange={(e) => setSeconds(Number(e.target.value))}>
+                  {WINDOWS.map((w) => (
+                    <option key={w} value={w}>
+                      {secs(w)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Lifts after">
+                <Select value={ttl} onChange={(e) => setTtl(Number(e.target.value))}>
+                  {TTLS.map((w) => (
+                    <option key={w} value={w}>
+                      {secs(w)}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Reason (audit log)">
+                <TextInput value={reason} onChange={(e) => setReason(e.target.value)} placeholder="why" />
+              </Field>
+            </div>
+            <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3.5">
+              <span className="text-[12px] text-fg-3">Presets</span>
+              {PRESETS.map((p) => (
+                <button
+                  key={p.name}
+                  type="button"
+                  onClick={() => {
+                    setScope(p.scope);
+                    setTimes(String(p.times));
+                    setSeconds(p.seconds);
+                    setTtl(p.ttl);
+                    setReason(p.reason);
+                  }}
+                  className="h-7 rounded-md border border-line px-2.5 text-[12px] text-fg-2 hover:border-line-2 hover:text-fg"
+                >
+                  {p.name} <span className="text-fg-4">· {p.times}/{secs(p.seconds)}</span>
+                </button>
+              ))}
+              <Button type="submit" size="sm" variant="primary" className="ml-auto" disabled={!valid}>
+                Create throttle…
+              </Button>
+            </div>
+          </form>
+        </Panel>
 
-      <Widget title="New throttle" icon={<Timer />} meta="read it as a sentence">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (valid) create();
-          }}
-        >
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-3 text-[15px] leading-9 text-fg-2">
-            <span>Limit</span>
-            <Inline>
-              <select aria-label="Scope" value={scope} onChange={(e) => setScope(e.target.value)} className={sel}>
-                {SCOPES.map((s) => (
-                  <option key={s.value} value={s.value}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
-            </Inline>
-            {scope !== "global" && (
-              <Inline>
-                <input aria-label="Key" value={key} onChange={(e) => setKey(e.target.value)} placeholder={sc.key} spellCheck={false} className={cn(fieldCls, "h-9 w-56 font-mono text-[13px]")} />
-              </Inline>
-            )}
-            <span>to</span>
-            <Inline>
-              <input aria-label="Max requests" value={times} onChange={(e) => setTimes(e.target.value.replace(/\D/g, ""))} inputMode="numeric" className={cn(fieldCls, "h-9 w-20 text-center text-[14px] font-medium tabular")} />
-            </Inline>
-            <span>requests every</span>
-            <Inline>
-              <select aria-label="Window" value={seconds} onChange={(e) => setSeconds(Number(e.target.value))} className={sel}>
-                {WINDOWS.map((w) => (
-                  <option key={w} value={w}>
-                    {secs(w)}
-                  </option>
-                ))}
-              </select>
-            </Inline>
-            <span>for the next</span>
-            <Inline>
-              <select aria-label="Lifts after" value={ttl} onChange={(e) => setTtl(Number(e.target.value))} className={sel}>
-                {TTLS.map((w) => (
-                  <option key={w} value={w}>
-                    {secs(w)}
-                  </option>
-                ))}
-              </select>
-            </Inline>
-            <span>because</span>
-            <Inline className="min-w-[220px] flex-1">
-              <input aria-label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="why (shown in the audit log)" className={cn(fieldCls, "h-9 text-[13px]")} />
-            </Inline>
+        <div>
+          <div className="border-b border-line">
+            <Tabs
+              value={tab}
+              onChange={setTab}
+              tabs={[
+                { id: "live", label: "In force", count: live.length },
+                { id: "ended", label: "Lifted on their own", count: ended.length },
+              ]}
+            />
           </div>
-          <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4">
-            <span className="text-[11.5px] text-fg-3">Presets</span>
-            {PRESETS.map((p) => (
-              <button
-                key={p.name}
-                type="button"
-                onClick={() => {
-                  setScope(p.scope);
-                  setTimes(String(p.times));
-                  setSeconds(p.seconds);
-                  setTtl(p.ttl);
-                  setReason(p.reason);
-                }}
-                className="rounded-lg border border-line px-2.5 py-1 text-[12px] text-fg-2 hover:border-line-2 hover:text-fg"
-              >
-                {p.name} <span className="text-fg-4">· {p.times}/{secs(p.seconds)}</span>
-              </button>
-            ))}
-            <Button type="submit" variant="primary" className="ml-auto" disabled={!valid}>
-              Create throttle…
-            </Button>
-          </div>
-        </form>
-      </Widget>
+          <DataTable
+            className="mt-3"
+            label="Throttles"
+            rows={tab === "live" ? live : ended}
+            columns={columns}
+            rowKey={(r) => limitKey(r)}
+            loading={list.loading}
+            error={list.error}
+            onRetry={() => void list.reload()}
+            activeKey={open}
+            onRowClick={(r) => setOpen(limitKey(r))}
+            rowTone={tab === "live" ? () => "warn" : undefined}
+            defaultSort={{ id: "set", dir: "asc" }}
+            empty={tab === "live" ? { title: "No throttles in force", body: "Nothing is being rate-limited beyond the defaults." } : { title: "Nothing lifted yet", body: "Throttles that ran out stay on record here until removed." }}
+            rowMenu={(r) => [
+              { label: "View rule", icon: <ArrowRight />, onSelect: () => setOpen(limitKey(r)) },
+              "sep",
+              { label: tab === "live" ? "Lift now…" : "Remove…", icon: <Trash />, danger: true, onSelect: () => deleteLimit(r) },
+            ]}
+          />
+        </div>
+      </PageBody>
 
-      <div className="mb-3 mt-7 flex items-baseline gap-3">
-        <h3 className="text-[14px] font-semibold text-fg">Live throttles</h3>
-        <span className="text-[12px] text-fg-3 tabular">{live.length} active</span>
-      </div>
-      <Gate loading={list.loading} error={list.error} empty={!live.length} onRetry={() => void list.reload()} emptyTitle="No throttles in force" emptyBody="Nothing is being rate-limited beyond the defaults. Use the sentence above when someone hammers the API." skeleton={3}>
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(340px,1fr))] gap-3">
-          {live.map((r, i) => (
-            <LimitCard key={pickAdminString(r, ["id", "key"], String(i))} r={r} now={now} />
-          ))}
-        </div>
-      </Gate>
-      {ended.length > 0 && (
-        <div className="mt-6">
-          <div className="mb-2 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-fg-3">Lifted on their own · still on record</div>
-          <ul className="divide-y divide-line rounded-2xl border border-line bg-ink-1">
-            {ended.map((r, i) => (
-              <li key={pickAdminString(r, ["id", "key"], String(i))} className="flex items-center gap-4 px-4 py-2.5 text-[12.5px] text-fg-3">
-                <span className="w-20 shrink-0 text-[11px] uppercase tracking-[0.08em]">{pickAdminString(r, ["scope"], "")}</span>
-                <Mono className="w-56 shrink-0 truncate">{pickAdminString(r, ["key", "name", "id"])}</Mono>
-                <span className="min-w-0 flex-1 truncate">{pickAdminString(r, ["reason", "note"], "No reason recorded")}</span>
-                <span className="shrink-0 tabular" title={fullTime(limitEnds(r))}>
-                  ended {relTime(limitEnds(r))}
-                </span>
-                <Button size="xs" variant="ghost" onClick={() => deleteLimit(r)}>
-                  Remove…
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      <RuleDrawer r={openRec} now={now} onClose={() => setOpen(null)} />
     </div>
   );
 }
 
-function LimitCard({ r, now }: { r: Rec; now: number }) {
-  const ends = limitEnds(r);
-  const start = toTime(r.created_at);
+function RuleDrawer({ r, now, onClose }: { r: Rec | null; now: number; onClose: () => void }) {
+  const ends = r ? limitEnds(r) : null;
+  const start = r ? toTime(r.created_at) : null;
   const total = ends && start ? ends - start : null;
   const left = ends ? Math.max(0, ends - now) : null;
-  const scope = pickAdminString(r, ["scope", "kind"], "");
-  const S = SCOPES.find((s) => s.value === scope) ?? SCOPES[0];
-  const win = pickAdminNumber(r, ["seconds", "window_seconds", "window", "period"]);
+  const w = r ? windowOf(r) : null;
+  const isLive = ends === null || ends > now;
   return (
-    <div className="flex flex-col rounded-2xl border border-line bg-ink-1 p-4">
-      <div className="flex items-start gap-3">
-        <IconTile tone="warn">
-          <S.Icon />
-        </IconTile>
-        <div className="min-w-0 flex-1">
-          <div className="text-[11px] uppercase tracking-[0.08em] text-fg-3">{S.label}</div>
-          <Mono className="block truncate text-[13px] text-fg">{pickAdminString(r, ["key", "name", "id"])}</Mono>
-        </div>
-        <div className="text-right">
-          <div className="text-[18px] font-semibold leading-none tracking-tight text-fg tabular">{pickAdminString(r, ["times", "limit", "max"])}</div>
-          <div className="mt-1 text-[10.5px] text-fg-3">per {win !== null ? secs(win) : "—"}</div>
-        </div>
-      </div>
-      <div className="mt-3 line-clamp-2 min-h-[18px] text-[12px] text-fg-2">{pickAdminString(r, ["reason", "note"], "No reason recorded")}</div>
-      <div className="mt-3">
-        <div className="mb-1 flex justify-between text-[11px] text-fg-3 tabular">
-          <span title={fullTime(start)}>set {relTime(start)}</span>
-          <span title={ends ? fullTime(ends) : undefined}>{left !== null ? `lifts in ${left > 3600_000 ? `${Math.round(left / 3600_000)} h` : `${Math.max(1, Math.round(left / 60_000))} min`}` : "no end"}</span>
-        </div>
-        <div className="h-1 overflow-hidden rounded-full bg-white/[0.06]">
-          <div className="h-full rounded-full bg-warn/70" style={{ width: `${total && left !== null ? (left / total) * 100 : 100}%` }} />
-        </div>
-      </div>
-      <div className="mt-3 flex justify-end border-t border-line pt-3">
-        <Button size="xs" variant="ghost" className="text-bad hover:text-bad" onClick={() => deleteLimit(r)}>
-          Lift now…
-        </Button>
-      </div>
-    </div>
+    <DetailDrawer
+      open={!!r}
+      onClose={onClose}
+      label="Throttle"
+      header={
+        r && (
+          <EntityHeader
+            title={<span className="font-mono text-[14px]">{pickAdminString(r, ["key", "name", "id"])}</span>}
+            status={<StatusPill tone={isLive ? "warn" : "neutral"}>{isLive ? "In force" : "Lifted"}</StatusPill>}
+            sub={`${scopeLabel(r)} throttle`}
+          />
+        )
+      }
+      footer={
+        r && (
+          <Button size="sm" variant="danger" icon={<Trash className="size-3.5" />} onClick={() => deleteLimit(r, { after: onClose })}>
+            {isLive ? "Lift now…" : "Remove…"}
+          </Button>
+        )
+      }
+    >
+      {r && (
+        <>
+          <PropertyList
+            items={[
+              ["Rule id", <CopyId key="i" id={limitKey(r)} />],
+              ["Scope", scopeLabel(r)],
+              ["Limit", `${pickAdminString(r, ["times", "limit", "max"])} requests per ${w !== null ? secs(w) : "—"}`],
+              ["Reason", pickAdminString(r, ["reason", "note"], "No reason recorded")],
+              ["Set", start ? exactTime(start) : "—"],
+              ["Ends", ends ? exactTime(ends) : "Never"],
+            ]}
+          />
+          {isLive && left !== null && (
+            <>
+              <SubHeading className="mt-5" right={<span className="text-[11.5px] text-fg-3 tabular">lifts {left > 3600_000 ? `in ${Math.round(left / 3600_000)} h` : `in ${Math.max(1, Math.round(left / 60_000))} min`}</span>}>
+                Time left
+              </SubHeading>
+              <div className="h-1 overflow-hidden rounded-full bg-white/[0.06]">
+                <div className="h-full rounded-full bg-warn/70" style={{ width: `${total ? (left / total) * 100 : 100}%` }} />
+              </div>
+            </>
+          )}
+          <SubHeading className="mt-5">Raw record</SubHeading>
+          <RawJson value={r} title="Rate limit JSON" />
+        </>
+      )}
+    </DetailDrawer>
   );
 }

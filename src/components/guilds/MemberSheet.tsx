@@ -1,35 +1,63 @@
 import { useEffect, useState } from "react";
-import { Crown, Gamepad2, Shield, ShieldMinus, ShieldPlus, UserMinus, X } from "lucide-react";
-import { Button, HoldButton, Spinner } from "@/components/ui/Button";
-import { Avatar, Chip } from "@/components/ui/kit";
-import { Drawer, Menu } from "@/components/ui/Overlay";
+import { Crown, ShieldMinus, ShieldPlus, UserMinus } from "lucide-react";
+import { Button, Spinner } from "@/components/ui/Button";
+import { Avatar } from "@/components/ui/kit";
 import type { Guild, GuildMember } from "@/data/types";
-import { ago, compact, hours } from "@/lib/format";
+import { compact, hours } from "@/lib/format";
 import { isFresh, useActivity } from "@/stores/guildsActivity";
 import { kickMember, loadRoles, memberStats, permsOf, rightsOf, setMemberRole, useManage, type GuildRole, type MemberStats } from "@/stores/guildsManage";
 import { useServers } from "@/stores/servers";
+import { exactTime, Reason, RelTime, RoleChip, StatusPill, type KitTone } from "@/components/adminkit/bits";
+import { confirmAction } from "@/components/adminkit/confirm";
+import { DetailDrawer, EntityHeader, PropertyList, SubHeading } from "@/components/adminkit/detail";
+import { DangerRow, DangerZone } from "@/components/adminkit/forms";
+import { Tabs } from "@/components/adminkit/shell";
 
 /** The member's id as the server knows it (the preview uses member ids). */
 export const memberKey = (m: GuildMember) => m.userId ?? m.id;
 
-function StatCell({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-xl border border-line bg-ink-2/60 px-3 py-2.5">
-      <div className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-fg-4">{label}</div>
-      <div className="mt-0.5 text-[16px] font-semibold tabular">{value}</div>
-    </div>
-  );
-}
-
 /** Highest role rank the viewer holds (owner outranks everything), for "can I give this role?". */
-function myRank(roles: GuildRole[], owner: boolean, mine: string[]): number {
+export function myRank(roles: GuildRole[], owner: boolean, mine: string[]): number {
   if (owner) return 1000;
   return Math.max(0, ...roles.filter((r) => mine.includes(r.name)).map((r) => r.rank));
 }
 
+export const PRESENCE: Record<GuildMember["presence"], { label: string; tone: KitTone }> = {
+  playing: { label: "Playing", tone: "accent" },
+  online: { label: "Online", tone: "ok" },
+  away: { label: "Away", tone: "warn" },
+  offline: { label: "Offline", tone: "neutral" },
+};
+
+/** Colour of the guild role behind a member's coarse role (Leader → GuildMaster). */
+export function roleColor(roles: GuildRole[] | undefined, role: GuildMember["role"]): string | undefined {
+  const want = role === "Leader" ? "guildmaster" : role.toLowerCase();
+  return roles?.find((r) => r.name.toLowerCase() === want)?.color;
+}
+
+/** Ask, then remove someone from the guild. */
+export function askKick(guild: Guild, member: GuildMember, after?: () => void) {
+  confirmAction({
+    title: "Remove from guild",
+    target: member.name,
+    targetSub: memberKey(member),
+    effects: [`${member.name} leaves ${guild.name} and loses its channels, builds and servers.`, "They can come back with a new invite."],
+    confirmLabel: `Remove ${member.name}`,
+    danger: true,
+    run: async () => {
+      const ok = await kickMember(guild.id, memberKey(member), member.name);
+      if (ok) after?.();
+      return ok;
+    },
+  });
+}
+
+type Tab = "overview" | "access";
+
 /**
- * A member's guild stats (kills, deaths, playtime, advancements …) and, for
- * people with the rights, role changes and removing them from the guild.
+ * A member's details drawer: profile and guild stats, and for people with the
+ * rights, role changes and removing them from the guild. Docks inside the
+ * guild admin shell; floats over the Members page elsewhere.
  */
 export function MemberSheet({ guild, member, onClose }: { guild: Guild; member: GuildMember | null; onClose: () => void }) {
   const perms = useManage((s) => permsOf(s, guild.id));
@@ -38,6 +66,7 @@ export function MemberSheet({ guild, member, onClose }: { guild: Guild; member: 
   const live = useActivity((s) => s.live);
   const rights = rightsOf(perms);
   const [stats, setStats] = useState<MemberStats | null | "loading">("loading");
+  const [tab, setTab] = useState<Tab>("overview");
   const id = member ? memberKey(member) : "";
 
   useEffect(() => {
@@ -56,114 +85,124 @@ export function MemberSheet({ guild, member, onClose }: { guild: Guild; member: 
     : undefined;
   const serverName = onServer ? servers.find((s) => s.id.replace(/^guild:/, "") === onServer.serverId)?.name : undefined;
   const top = myRank(roles ?? [], perms.owner, perms.roles);
-  const assignable = (roles ?? []).filter((r) => r.name !== "@everyone" && (perms.owner || r.rank < top));
+  const assignable = (roles ?? []).filter((r) => r.name !== "@everyone").sort((a, b) => b.rank - a.rank);
   const isSelf = !!member?.me;
   const isLeader = member?.role === "Leader";
+  const canManage = (rights.assign || rights.members) && !isSelf;
+  const shownTab: Tab = canManage ? tab : "overview";
+  const s = stats !== "loading" ? stats : null;
 
   return (
-    <Drawer open={!!member} onClose={onClose} label={member ? `${member.name} in ${guild.name}` : "Member"} width={420}>
-      {member && (
+    <DetailDrawer
+      open={!!member}
+      onClose={onClose}
+      label={member ? `${member.name} in ${guild.name}` : "Member"}
+      header={
+        member && (
+          <EntityHeader
+            lead={<Avatar name={member.name} hue={member.hue} src={member.avatar} size={40} presence={member.presence} square />}
+            title={
+              <span className="flex items-center gap-1.5">
+                {member.name}
+                {isLeader && <Crown className="size-3.5 text-accent" />}
+                {isSelf && <span className="text-[12px] font-normal text-fg-3">(you)</span>}
+              </span>
+            }
+            status={<StatusPill tone={PRESENCE[member.presence].tone}>{serverName ? `Playing on ${serverName}` : PRESENCE[member.presence].label}</StatusPill>}
+            id={id}
+            sub={<RoleChip name={member.role} color={roleColor(roles, member.role)} />}
+          />
+        )
+      }
+      tabs={canManage ? <Tabs tabs={[{ id: "overview", label: "Overview" }, { id: "access", label: "Roles & access" }]} value={shownTab} onChange={setTab} /> : undefined}
+    >
+      {member && shownTab === "overview" && (
         <>
-          <div className="flex items-start gap-3 border-b border-line px-5 pb-4 pt-5">
-            <Avatar name={member.name} hue={member.hue} src={member.avatar} size={52} presence={member.presence} square />
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
-                <span className="truncate text-[17px] font-semibold">{member.name}</span>
-                {isLeader ? <Crown className="size-4 text-accent" /> : member.role === "Officer" ? <Shield className="size-4 text-fg-2" /> : null}
-              </div>
-              <div className="mt-0.5 text-[12px] text-fg-3">
-                {member.role} · joined {ago(member.joinedAt)}
-              </div>
-              {serverName && (
-                <Chip tone="accent" className="mt-2 h-5" icon={<Gamepad2 className="size-3" />}>
-                  Playing on {serverName}
-                </Chip>
-              )}
-            </div>
-            <button type="button" onClick={onClose} aria-label="Close" className="-mr-1 grid size-8 place-items-center rounded-lg text-fg-3 hover:bg-white/[0.06] hover:text-fg">
-              <X className="size-4" />
-            </button>
-          </div>
-          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
-            <section>
-              <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-fg-3">Guild stats</div>
-              {stats === "loading" ? (
-                <div className="flex items-center gap-2 py-6 text-[12.5px] text-fg-3">
-                  <Spinner className="size-3.5" /> Loading…
-                </div>
-              ) : stats ? (
-                <>
-                  <div className="grid grid-cols-3 gap-2">
-                    <StatCell label="Playtime" value={hours(stats.playtimeMin)} />
-                    <StatCell label="Kills" value={compact(stats.kills)} />
-                    <StatCell label="Deaths" value={compact(stats.deaths)} />
-                    <StatCell label="K/D" value={stats.kd.toFixed(2)} />
-                    <StatCell label="Advancements" value={compact(stats.advancements)} />
-                    <StatCell label="Mobs" value={compact(stats.mobsKilled)} />
-                    <StatCell label="Mined" value={compact(stats.blocksBroken)} />
-                    <StatCell label="Placed" value={compact(stats.blocksPlaced)} />
-                    <StatCell label="Messages" value={compact(stats.messages)} />
-                  </div>
-                  <div className="mt-2 flex flex-wrap gap-x-4 text-[11.5px] text-fg-4">
-                    <span>Level {stats.level}</span>
-                    <span>{compact(Math.round(stats.distance))} blocks travelled</span>
-                    {stats.reputation ? <span>Reputation {stats.reputation}</span> : null}
-                    {stats.lastActive && <span>Last active {ago(stats.lastActive)}</span>}
-                  </div>
-                </>
-              ) : (
-                <div className="rounded-xl border border-line px-3 py-4 text-[12.5px] text-fg-3">No stats yet. They appear once {member.name} plays on a guild server.</div>
-              )}
-            </section>
-
-            {(rights.assign || rights.members) && !isSelf && (
-              <section>
-                <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-fg-3">Manage</div>
-                {isLeader ? (
-                  <p className="text-[12.5px] text-fg-3">The guild owner's roles can't be changed here, and the owner can't be removed.</p>
-                ) : (
-                  <div className="space-y-3">
-                    {rights.assign && (
-                      <div className="flex flex-wrap gap-2">
-                        <Menu
-                          align="start"
-                          width={240}
-                          trigger={({ toggle }) => (
-                            <Button size="sm" variant="secondary" icon={<ShieldPlus className="size-3.5" />} onClick={toggle} disabled={!assignable.length}>
-                              Give a role
-                            </Button>
-                          )}
-                          items={assignable.map((r) => ({ label: r.name, hint: `rank ${r.rank}`, icon: <span className="size-2.5 rounded-full" style={{ background: r.color }} />, onSelect: () => void setMemberRole(guild.id, id, member.name, r, true) }))}
-                        />
-                        <Menu
-                          align="start"
-                          width={240}
-                          trigger={({ toggle }) => (
-                            <Button size="sm" variant="ghost" icon={<ShieldMinus className="size-3.5" />} onClick={toggle} disabled={!assignable.length}>
-                              Take a role away
-                            </Button>
-                          )}
-                          items={assignable.map((r) => ({ label: r.name, icon: <span className="size-2.5 rounded-full" style={{ background: r.color }} />, onSelect: () => void setMemberRole(guild.id, id, member.name, r, false) }))}
-                        />
-                      </div>
-                    )}
-                    {rights.assign && <p className="text-[11.5px] text-fg-4">You can hand out roles ranked below your own. The guild doesn't list a member's roles, so giving one they already have changes nothing.</p>}
-                    {rights.members && (
-                      <HoldButton
-                        icon={<UserMinus className="size-4" />}
-                        onConfirm={() => void kickMember(guild.id, id, member.name).then((ok) => ok && onClose())}
-                        title="Hold to remove"
-                      >
-                        Hold to remove from {guild.tag}
-                      </HoldButton>
-                    )}
-                  </div>
-                )}
-              </section>
-            )}
-          </div>
+          <SubHeading>Membership</SubHeading>
+          <PropertyList
+            items={[
+              ["Role", <RoleChip key="r" name={member.role} color={roleColor(roles, member.role)} />],
+              ["Joined", <span key="j" title={exactTime(member.joinedAt)}>{new Date(member.joinedAt).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}</span>],
+              ["Status", PRESENCE[member.presence].label],
+              ["Playing on", serverName ?? ""],
+              ["Last active", member.presence !== "offline" ? "Now" : s?.lastActive ? <RelTime key="l" at={s.lastActive} /> : ""],
+              ["Guild XP", member.xp.toLocaleString()],
+            ]}
+          />
+          <SubHeading right={stats === "loading" ? <Spinner className="size-3.5 text-fg-3" /> : undefined}>Guild stats</SubHeading>
+          {stats === "loading" ? null : s ? (
+            <PropertyList
+              items={[
+                ["Playtime", hours(s.playtimeMin)],
+                ["Level", String(s.level)],
+                ["Kills / deaths", `${compact(s.kills)} / ${compact(s.deaths)} · K/D ${s.kd.toFixed(2)}`],
+                ["Advancements", compact(s.advancements)],
+                ["Mobs killed", compact(s.mobsKilled)],
+                ["Blocks mined", compact(s.blocksBroken)],
+                ["Blocks placed", compact(s.blocksPlaced)],
+                ["Distance", `${compact(Math.round(s.distance))} blocks`],
+                ["Messages", compact(s.messages)],
+                s.reputation ? ["Reputation", String(s.reputation)] : null,
+              ]}
+            />
+          ) : (
+            <p className="rounded-md border border-line px-3 py-3 text-[12px] text-fg-3">No stats yet. They appear once {member.name} plays on a guild server.</p>
+          )}
         </>
       )}
-    </Drawer>
+
+      {member && shownTab === "access" && (
+        <>
+          {isLeader ? (
+            <p className="rounded-md border border-line px-3 py-3 text-[12px] text-fg-3">The guild owner's roles can't be changed here, and the owner can't be removed.</p>
+          ) : (
+            <>
+              {rights.assign && (
+                <>
+                  <SubHeading>Roles</SubHeading>
+                  <ul className="divide-y divide-line rounded-md border border-line">
+                    {assignable.map((r) => {
+                      const locked = !perms.owner && r.rank >= top ? `${r.name} is ranked at or above your own role` : null;
+                      return (
+                        <li key={r.id} className="flex items-center gap-2 px-3 py-2">
+                          <RoleChip name={r.name} color={r.color} />
+                          <span className="text-[11px] text-fg-4 tabular">rank {r.rank}</span>
+                          <div className="flex-1" />
+                          <Reason why={locked}>
+                            <Button size="xs" variant="ghost" icon={<ShieldMinus className="size-3" />} disabled={!!locked} onClick={() => void setMemberRole(guild.id, id, member.name, r, false)}>
+                              Remove
+                            </Button>
+                          </Reason>
+                          <Reason why={locked}>
+                            <Button size="xs" variant="secondary" icon={<ShieldPlus className="size-3" />} disabled={!!locked} onClick={() => void setMemberRole(guild.id, id, member.name, r, true)}>
+                              Give
+                            </Button>
+                          </Reason>
+                        </li>
+                      );
+                    })}
+                    {!assignable.length && <li className="px-3 py-3 text-[12px] text-fg-3">{roles ? "No roles to hand out yet." : "Loading roles…"}</li>}
+                  </ul>
+                  <p className="mt-2 text-[11.5px] leading-relaxed text-fg-4">You can hand out roles ranked below your own. The guild doesn't list a member's roles, so giving one they already have changes nothing.</p>
+                </>
+              )}
+              {rights.members && (
+                <DangerZone className="mt-6">
+                  <DangerRow
+                    title={`Remove from ${guild.tag}`}
+                    desc="They leave the guild and lose access to its channels, builds and servers."
+                    action={
+                      <Button size="sm" variant="danger" icon={<UserMinus className="size-3.5" />} onClick={() => askKick(guild, member, onClose)}>
+                        Remove…
+                      </Button>
+                    }
+                  />
+                </DangerZone>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </DetailDrawer>
   );
 }

@@ -193,30 +193,6 @@ export function LatencyBar({ ms, warnAt = 150, badAt = 400, status, className }:
   );
 }
 
-/** Horizontal share bar for a handful of named parts, labelled below. */
-export function ShareBar({ parts, className }: { parts: { label: string; value: number }[]; className?: string }) {
-  const total = parts.reduce((a, p) => a + p.value, 0) || 1;
-  const shades = ["bg-fg-2", "bg-fg-3", "bg-fg-4", "bg-white/[0.12]"];
-  return (
-    <div className={className}>
-      <div className="flex h-2 gap-[2px] overflow-hidden rounded-full">
-        {parts.map((p, i) => (
-          <span key={p.label} className={cn("h-full first:rounded-l-full last:rounded-r-full", shades[i % shades.length])} style={{ width: `${(p.value / total) * 100}%` }} title={`${p.label}: ${p.value.toLocaleString()}`} />
-        ))}
-      </div>
-      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
-        {parts.map((p, i) => (
-          <span key={p.label} className="inline-flex items-center gap-1.5 text-[11.5px] text-fg-2">
-            <span className={cn("size-2 rounded-[3px]", shades[i % shades.length])} />
-            <span className="capitalize">{p.label}</span>
-            <span className="text-fg-3 tabular">{Math.round((p.value / total) * 100)}%</span>
-          </span>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 /** Thin meter for "used of max" with an optional tone threshold. */
 export function UseMeter({ value, max, plain, className }: { value: number; max: number | null; /** No warning colours (capacity, not a problem). */ plain?: boolean; className?: string }) {
   if (max === null || max <= 0) return <div className={cn("h-1 rounded-full bg-white/[0.06]", className)} />;

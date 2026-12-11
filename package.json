@@ -1,7 +1,7 @@
 {
   "name": "cultforge-gen3",
   "private": true,
-  "version": "0.1.0",
+  "version": "3.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,6 +10,9 @@
     "desktop": "tauri dev",
     "build": "tsc -b && vite build",
     "build:desktop": "tauri build",
+    "sidecar:freeze": "python scripts/freeze-sidecar.py",
+    "companions:fetch": "node scripts/fetch-companions.mjs",
+    "release:latest-json": "node scripts/publish-latest-json.mjs",
     "lint": "oxlint",
     "preview": "vite preview"
   },
@@ -17,6 +20,9 @@
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
     "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-deep-link": "^2.6.3",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.89.0",
     "motion": "^15.0.2",

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { native } from "@/backend/tauri";
 import type { ContentKind, ProjectKind } from "@/data/types";
 
 export type SpaceTab = "overview" | "achievements" | "titles";
@@ -80,3 +81,19 @@ export const useNav = create<NavState>()((set) => ({
 }));
 
 export const go = (r: Route) => useNav.getState().go(r);
+
+/** cultforge://<route> links (the installer registers the scheme) open that page, e.g. cultforge://guilds/chat or cultforge://nav/settings/java. */
+export async function startDeepLinks() {
+  if (!native) return;
+  const open = (urls: string[] | null) => {
+    const url = urls?.find((u) => u.startsWith("cultforge://"));
+    if (url) go(routeFromHash(url.slice("cultforge://".length).replace(/^nav\//, "").split(/[?#]/)[0]));
+  };
+  try {
+    const { getCurrent, onOpenUrl } = await import("@tauri-apps/plugin-deep-link");
+    open(await getCurrent());
+    await onOpenUrl(open);
+  } catch {
+    /* no deep-link plugin (dev without registration): links just focus the window */
+  }
+}

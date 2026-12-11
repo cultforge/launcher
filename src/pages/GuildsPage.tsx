@@ -1157,7 +1157,7 @@ function Guilds({ route }: { route: GuildRoute }) {
 
   return (
     <div className={cn("flex h-full min-h-0 flex-col", dock && "pb-[92px]")}>
-      <HallHeader guild={guild} compactBar={tab === "chat"} />
+      <HallHeader guild={guild} compactBar={tab === "chat" || tab === "manage"} />
       <DiscoverHost />
       <HallTabs guild={guild} tab={tab} go={go} />
       {tab === "chat" ? (
@@ -1170,6 +1170,10 @@ function Guilds({ route }: { route: GuildRoute }) {
               <Empty className="h-full" icon={<Hash className="size-5" />} title="No text channels" body="This guild hasn't made any text channels yet." />
             )}
           </section>
+        </div>
+      ) : tab === "manage" && staff ? (
+        <div className="min-h-0 flex-1">
+          <ManageConsole key={guild.id} guild={guild} />
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -1186,7 +1190,6 @@ function Guilds({ route }: { route: GuildRoute }) {
                   <DiscordWidget source={guild.discordSource} title={`${guild.name} on Discord`} variant="page" />
                 </div>
               )}
-              {tab === "manage" && staff && <ManageConsole guild={guild} />}
             </motion.div>
           </AnimatePresence>
         </div>

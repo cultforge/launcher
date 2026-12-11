@@ -13,7 +13,12 @@ identifier = "allow-settings-backups"
 description = "Write, list, read and delete settings backup bundles"
 commands.allow = ["write_settings_backup", "list_settings_backups", "read_settings_backup", "delete_settings_backup"]
 
+[[permission]]
+identifier = "allow-stop-helpers"
+description = "Stop the helper processes before an update installs"
+commands.allow = ["stop_helpers"]
+
 [[set]]
 identifier = "system-and-backup"
-description = "System stats and settings backups"
-permissions = ["allow-system-stats", "allow-detect-backup-targets", "allow-settings-backups"]
+description = "System stats, settings backups, stopping helpers for updates"
+permissions = ["allow-system-stats", "allow-detect-backup-targets", "allow-settings-backups", "allow-stop-helpers"]

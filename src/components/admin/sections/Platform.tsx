@@ -1,30 +1,59 @@
-/** Platform pages: sign-in, Chloe, hotfix notices and reports. */
-import { useState } from "react";
-import { Bot, ChevronDown, FileChartColumn, KeyRound, LogOut, Play, RefreshCw, Shield, TrendingUp, UserX, Wrench } from "lucide-react";
+/** Platform pages: sign-in, Chloe, hotfix notices and reports, as admin pages (stat strip, tables, settings-style forms, drawers). */
+import { useState, type ReactNode } from "react";
+import { LogOut, Play, Plus, RefreshCw, Wrench } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { Avatar, Input } from "@/components/ui/kit";
+import { Avatar } from "@/components/ui/kit";
 import { hueFor } from "@/backend/sidecar";
 import { adminApi } from "@/lib/adminApi";
-import { asRecord, formatCell, fullTime, pickAdminNumber, pickAdminString, relTime, rowId, toTime, unwrapAdminData, userDisplayName, type Rec } from "@/lib/adminParse";
+import { asRecord, formatCell, pickAdminNumber, pickAdminString, rowId, toTime, unwrapAdminData, userDisplayName, type Rec } from "@/lib/adminParse";
 import { cn } from "@/lib/cn";
 import { useAdmin } from "@/stores/admin";
+import { CopyId, Mono, RelTime, StatusPill, type KitTone } from "@/components/adminkit/bits";
+import { DetailDrawer, EntityHeader, PropertyList, SubHeading } from "@/components/adminkit/detail";
+import { DangerZone, Field, SettingsSection, TextArea, TextInput } from "@/components/adminkit/forms";
+import { Callout, PageBody, PageHeader, Panel, StatStrip } from "@/components/adminkit/shell";
+import { DataTable, type Column } from "@/components/adminkit/table";
 import { setQuota, userTarget } from "../actions";
-import { Columns, ShareBar, UseMeter } from "../charts";
+import { Columns, UseMeter } from "../charts";
 import { askConfirm } from "../confirmStore";
-import { deltaOf, fmt, lastSeen, useAuthOverview, useChloe, useQuota, useReports, useUpdates, useUsers } from "../feeds";
+import { fmt, lastSeen, useAuthOverview, useChloe, useQuota, useReports, useUpdates, useUsers, type Provider } from "../feeds";
 import { toneOf, useAdminLoad } from "../hooks";
 import type { Recipient } from "../intent";
-import { Field, Gate, IconTile, KeyVals, Kpi, Mono, PageHead, RawJson, StatusChip, TextArea, Widget, WidgetLink } from "../ui";
+import { RawJson } from "../ui";
 import { UserPicker } from "../UserPicker";
 
 const hoursAgo = (i: number, n: number) => (i === n - 1 ? "now" : `-${n - 1 - i}h`);
 const daysAgo = (i: number, n: number) => (i === n - 1 ? "today" : `-${n - 1 - i}d`);
+const tone = (s: string) => toneOf(s) as KitTone;
 
 function Refresh({ loading, onClick }: { loading: boolean; onClick: () => void }) {
   return (
     <Button size="sm" variant="ghost" icon={<RefreshCw className={cn("size-3.5", loading && "animate-spin")} />} onClick={onClick}>
       Refresh
     </Button>
+  );
+}
+
+/** Picked person, or the picker. */
+function PersonSlot({ who, onPick, onClear, placeholder }: { who: Recipient | null; onPick: (r: Recipient) => void; onClear: () => void; placeholder: string }) {
+  return who ? (
+    <div className="flex h-8 items-center gap-2 rounded-md border border-line-2 bg-ink-2 px-2.5 text-[12.5px] text-fg">
+      <span className="min-w-0 flex-1 truncate">{who.label}</span>
+      <Mono className="text-[11px] text-fg-3">{who.id}</Mono>
+      <button type="button" onClick={onClear} className="text-[11.5px] text-fg-3 hover:text-fg">
+        Change
+      </button>
+    </div>
+  ) : (
+    <UserPicker onPick={onPick} placeholder={placeholder} />
+  );
+}
+
+function ChartPanel({ title, meta, empty, children }: { title: string; meta?: string; empty: boolean; children: ReactNode }) {
+  return (
+    <Panel title={title} meta={meta}>
+      {empty ? <div className="py-8 text-center text-[12px] text-fg-3">No series in the response.</div> : children}
+    </Panel>
   );
 }
 
@@ -36,100 +65,73 @@ export function AuthSection() {
   const [who, setWho] = useState<Recipient | null>(null);
   const failRate = a?.logins && a.failures !== null ? a.failures / (a.logins + a.failures) : null;
   const providers = a?.providers ?? [];
+  const total = providers.reduce((n, p) => n + (p.logins ?? 0), 0);
+
+  const provCols: Column<Provider>[] = [
+    { id: "name", header: "Provider", sort: (p) => p.name, cell: (p) => <span className="font-medium capitalize text-fg">{p.name}</span> },
+    { id: "status", header: "Status", width: 120, sort: (p) => p.status ?? "", cell: (p) => (p.status ? <StatusPill tone={tone(p.status)}>{p.status}</StatusPill> : <span className="text-fg-4">—</span>) },
+    { id: "logins", header: "Sign-ins (24h)", width: 130, align: "right", sort: (p) => p.logins ?? -1, cell: (p) => <span className="tabular">{fmt(p.logins)}</span> },
+    { id: "share", header: "Share", width: 90, align: "right", sort: (p) => p.logins ?? -1, cell: (p) => <span className="text-fg-3 tabular">{total && p.logins !== null ? `${Math.round((p.logins / total) * 100)}%` : "—"}</span> },
+  ];
 
   return (
     <div>
-      <PageHead title="Sign-in" desc="Who's signing in, through which provider, how often it fails, and the emergency sign-out for one account." actions={<Refresh loading={d.loading} onClick={() => void d.reload()} />} />
-      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <Kpi label="Active sessions" value={fmt(a?.sessions)} loading={d.loading} foot={a?.accounts !== null && a?.accounts !== undefined ? `across ${a.accounts.toLocaleString()} accounts` : " "} />
-        <Kpi label="Sign-ins (24h)" value={fmt(a?.logins)} loading={d.loading} spark={a?.series} sparkTone="ok" delta={a ? deltaOf(a.series, "the hourly average today", "up") : undefined} foot="Successful" />
-        <Kpi
-          label="Failure rate (24h)"
-          value={failRate === null ? "—" : (failRate * 100).toFixed(1)}
-          unit={failRate === null ? undefined : "%"}
-          loading={d.loading}
-          alert={failRate !== null && failRate > 0.1 ? "bad" : failRate !== null && failRate > 0.05 ? "warn" : undefined}
-          foot={`${fmt(a?.failures)} failed attempts`}
+      <PageHeader title="Sign-in" desc="Who's signing in, through which provider, how often it fails, and the emergency sign-out for one account." actions={<Refresh loading={d.loading} onClick={() => void d.reload()} />} />
+      <PageBody>
+        {d.error && !a && <Callout tone="bad" title="Couldn't load the auth overview" action={<Button size="xs" variant="secondary" onClick={() => void d.reload()}>Retry</Button>}>{d.error}</Callout>}
+        <StatStrip
+          items={[
+            { label: "Active sessions", value: fmt(a?.sessions), sub: a?.accounts !== null && a?.accounts !== undefined ? `across ${a.accounts.toLocaleString()} accounts` : undefined },
+            { label: "Sign-ins (24h)", value: fmt(a?.logins), sub: "Successful" },
+            { label: "Failure rate (24h)", value: failRate === null ? "—" : `${(failRate * 100).toFixed(1)}%`, sub: `${fmt(a?.failures)} failed attempts`, tone: failRate !== null && failRate > 0.1 ? "bad" : failRate !== null && failRate > 0.05 ? "warn" : undefined },
+            { label: "Token freshness", value: <span className="capitalize">{a?.freshness ?? "—"}</span>, sub: "Signing keys and refresh", tone: a && toneOf(a.freshness) !== "ok" && a.freshness !== "—" ? "warn" : undefined },
+          ]}
         />
-        <Kpi label="Token freshness" value={<span className="capitalize">{a?.freshness ?? "—"}</span>} loading={d.loading} alert={a && toneOf(a.freshness) !== "ok" && a.freshness !== "—" ? "warn" : undefined} foot="Signing keys and refresh" />
-      </div>
-
-      <div className="mt-3 grid gap-3 xl:grid-cols-[minmax(0,1.5fr)_minmax(360px,1fr)]">
-        <Widget title="Sign-ins per hour" icon={<TrendingUp />} meta={a?.series.length ? `last ${a.series.length} hours` : undefined}>
-          <Gate loading={d.loading} error={d.error} empty={!a?.series.length} onRetry={() => void d.reload()} emptyTitle="No hourly series" emptyBody="The auth overview didn't include per-hour sign-ins." skeleton={4}>
-            <Columns data={a?.series ?? []} height={180} labelAt={(i) => hoursAgo(i, a?.series.length ?? 0)} />
-          </Gate>
-        </Widget>
-        <Widget title="Providers" icon={<Shield />}>
-          <Gate loading={d.loading} error={d.error} empty={!providers.length} onRetry={() => void d.reload()} emptyTitle="No provider data" skeleton={3}>
-            <ul className="divide-y divide-line">
-              {providers.map((p) => (
-                <li key={p.name} className="flex items-center gap-3 py-2.5 first:pt-0">
-                  <IconTile>
-                    <KeyRound />
-                  </IconTile>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[13px] font-medium capitalize text-fg">{p.name}</div>
-                    <div className="text-[11.5px] text-fg-3">{p.logins !== null ? `${p.logins.toLocaleString()} sign-ins in 24h` : "No count"}</div>
-                  </div>
-                  {p.status && <StatusChip tone={toneOf(p.status)}>{p.status}</StatusChip>}
-                </li>
-              ))}
-            </ul>
-            {providers.some((p) => p.logins !== null) && <ShareBar className="mt-4 border-t border-line pt-4" parts={providers.map((p) => ({ label: p.name, value: p.logins ?? 0 }))} />}
-          </Gate>
-        </Widget>
-      </div>
-
-      <section className="mt-3 rounded-2xl border border-bad/20 bg-ink-1 p-5">
-        <div className="flex flex-wrap items-start gap-5">
-          <IconTile tone="bad" size={40}>
-            <UserX />
-          </IconTile>
-          <div className="min-w-[260px] flex-1">
-            <h3 className="text-[14px] font-semibold text-fg">Compromised account? Sign them out everywhere</h3>
-            <p className="mt-1 max-w-xl text-[12.5px] leading-relaxed text-fg-3">Revokes every session of one account through the auth service, including refresh tokens. Their account and data are untouched. To lock them out as well, ban them from their profile.</p>
-          </div>
-          <div className="flex w-full max-w-[460px] items-start gap-2">
-            {who ? (
-              <div className="flex h-9 flex-1 items-center gap-2 rounded-[10px] border border-line-2 bg-ink-3 px-3 text-[13px] text-fg">
-                <span className="min-w-0 flex-1 truncate">{who.label}</span>
-                <Mono className="text-[10.5px] text-fg-3">{who.id}</Mono>
-                <button type="button" onClick={() => setWho(null)} className="text-[11.5px] text-fg-3 hover:text-fg">
-                  Change
-                </button>
-              </div>
-            ) : (
-              <UserPicker className="flex-1" onPick={setWho} placeholder="Find the account" />
-            )}
-            <Button
-              variant="danger"
-              icon={<LogOut className="size-3.5" />}
-              disabled={!who}
-              onClick={() =>
-                who &&
-                askConfirm({
-                  title: "Sign out everywhere",
-                  target: who.label,
-                  targetSub: who.id,
-                  risk: "high",
-                  effects: ["Every session and refresh token of this account is revoked.", "They have to sign in again on each device."],
-                  confirmLabel: "Revoke all sessions",
-                  run: () => adminApi.revokeUserAuthSessions(who.id),
-                  success: "Sessions revoked",
-                  invalidates: ["auth", "users"],
-                  after: () => setWho(null),
-                })
-              }
-            >
-              Revoke…
-            </Button>
+        <div className="grid gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(380px,1fr)]">
+          <ChartPanel title="Sign-ins per hour" meta={a?.series.length ? `last ${a.series.length} hours` : undefined} empty={!d.loading && !a?.series.length}>
+            <Columns data={a?.series ?? []} height={160} labelAt={(i) => hoursAgo(i, a?.series.length ?? 0)} />
+          </ChartPanel>
+          <div className="min-w-0">
+            <SubHeading>Providers</SubHeading>
+            <DataTable label="Providers" rows={providers} columns={provCols} rowKey={(p) => p.name} loading={d.loading} error={d.error} onRetry={() => void d.reload()} empty={{ title: "No provider data" }} quietFooter defaultSort={{ id: "logins", dir: "desc" }} />
           </div>
         </div>
-      </section>
-      <div className="mt-4">
+        <div className="max-w-[1000px]">
+          <SettingsSection title="Compromised account" desc="Revokes every session of one account through the auth service, including refresh tokens. Their account and data are untouched; to lock them out too, ban them from their profile.">
+            <DangerZone title="Emergency sign-out">
+              <div className="flex items-start gap-2 px-4 py-3">
+                <div className="min-w-0 flex-1">
+                  <PersonSlot who={who} onPick={setWho} onClear={() => setWho(null)} placeholder="Find the account" />
+                </div>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  icon={<LogOut className="size-3.5" />}
+                  disabled={!who}
+                  onClick={() =>
+                    who &&
+                    askConfirm({
+                      title: "Sign out everywhere",
+                      target: who.label,
+                      targetSub: who.id,
+                      risk: "high",
+                      effects: ["Every session and refresh token of this account is revoked.", "They have to sign in again on each device."],
+                      confirmLabel: "Revoke all sessions",
+                      run: () => adminApi.revokeUserAuthSessions(who.id),
+                      success: "Sessions revoked",
+                      invalidates: ["auth", "users"],
+                      after: () => setWho(null),
+                    })
+                  }
+                >
+                  Revoke…
+                </Button>
+              </div>
+            </DangerZone>
+          </SettingsSection>
+        </div>
         <RawJson value={a?.rec} title="auth/overview response" />
-      </div>
+      </PageBody>
     </div>
   );
 }
@@ -149,117 +151,116 @@ export function ChloeSection() {
   const used = pickAdminNumber(q, ["used_today", "used", "count"]);
   const people = useUsers();
   const recentPeople = [...(people.data?.rows ?? [])].sort((a, b) => (lastSeen(b) ?? 0) - (lastSeen(a) ?? 0)).slice(0, 5);
+  const n = Number(next);
+  const invalid = !!next && (!Number.isFinite(n) || n < 0);
 
   return (
     <div>
-      <PageHead title="Chloe" desc="Assistant usage across the platform, per-person daily quotas, and expiring stuck actions." actions={<Refresh loading={d.loading} onClick={() => void d.reload()} />} />
-      <div className="grid grid-cols-2 gap-3 xl:grid-cols-5">
-        <Kpi label="Actions today" value={fmt(c?.today)} loading={d.loading} spark={c?.series} sparkTone="info" delta={c ? deltaOf(c.series, "the daily average", "none") : undefined} foot={c?.quotaTotal ? `${Math.round(((c.today ?? 0) / c.quotaTotal) * 100)}% of combined quota` : " "} />
-        <Kpi label="Pending" value={fmt(c?.pending)} loading={d.loading} alert={c?.pending && c.pending > 20 ? "warn" : undefined} foot="Waiting to run" />
-        <Kpi label="Running" value={fmt(c?.active)} loading={d.loading} foot="In progress now" />
-        <Kpi label="People using Chloe" value={fmt(c?.users)} loading={d.loading} foot="With a quota record" />
-        <Kpi label="Quota hits" value={fmt(c?.quotaHits)} loading={d.loading} foot="People who ran out today" />
-      </div>
-
-      <div className="mt-3 grid gap-3 xl:grid-cols-[minmax(0,1.4fr)_minmax(360px,1fr)]">
-        <Widget title="Actions per day" icon={<TrendingUp />} meta={c?.series.length ? `last ${c.series.length} days` : undefined}>
-          <Gate loading={d.loading} error={d.error} empty={!c?.series.length} onRetry={() => void d.reload()} emptyTitle="No daily series" skeleton={4}>
-            <Columns data={c?.series ?? []} height={180} labelAt={(i) => daysAgo(i, c?.series.length ?? 0)} />
-          </Gate>
-        </Widget>
-        <Widget title="Quota for one person" icon={<Bot />} action={who ? <WidgetLink onClick={() => openEntity({ kind: "user", id: who.id, label: who.label })}>Profile</WidgetLink> : undefined}>
-          {who ? (
-            <div>
-              <div className="mb-3 flex items-center gap-2 text-[13px]">
-                <span className="font-medium text-fg">{who.label}</span>
-                <Mono className="text-[10.5px] text-fg-3">{who.id}</Mono>
-                <button type="button" onClick={() => setWho(null)} className="ml-auto text-[11.5px] text-fg-3 hover:text-fg">
-                  Change
-                </button>
-              </div>
-              <Gate loading={quota.loading} error={quota.error} empty={!q} onRetry={() => void quota.reload()} emptyTitle="No quota record" emptyBody="They haven't used Chloe yet." skeleton={2}>
-                <div className="flex items-end justify-between">
-                  <div className="text-[24px] font-semibold tracking-tight text-fg tabular">
-                    {used ?? 0}
-                    <span className="text-[13px] font-medium text-fg-3"> / {limit ?? "—"} today</span>
-                  </div>
-                  <span className="text-[11px] text-fg-3">resets {relTime(q?.resets_at ?? q?.reset_at)}</span>
-                </div>
-                <UseMeter className="mt-2" value={used ?? 0} max={limit} />
-                <form
-                  className="mt-4 flex items-center gap-2"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const n = Number(next);
-                    if (!next || !Number.isFinite(n) || n < 0) return;
-                    setQuota(who.id, who.label, limit, n, { after: () => setNext("") });
-                  }}
-                >
-                  <Input value={next} onChange={(e) => setNext(e.target.value.replace(/\D/g, ""))} inputMode="numeric" placeholder="New daily quota" wrapClassName="flex-1" />
-                  {[50, 100, 200].map((n) => (
-                    <button key={n} type="button" onClick={() => setNext(String(n))} className="h-9 rounded-lg border border-line px-2.5 text-[12px] text-fg-2 hover:border-line-2 hover:text-fg">
-                      {n}
-                    </button>
-                  ))}
-                  <Button type="submit" variant="secondary" disabled={!next}>
-                    Set…
-                  </Button>
-                </form>
-              </Gate>
-            </div>
-          ) : (
-            <div>
-              <UserPicker onPick={setWho} placeholder="Find a person" />
-              <p className="mt-3 text-[12px] leading-relaxed text-fg-3">See how much of their daily Chloe quota someone has used, and raise or lower it.</p>
-              {recentPeople.length > 0 && (
-                <div className="mt-4">
-                  <div className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-fg-4">Recently active</div>
+      <PageHeader title="Chloe" desc="Assistant usage across the platform, per-person daily quotas, and expiring stuck actions." actions={<Refresh loading={d.loading} onClick={() => void d.reload()} />} />
+      <PageBody>
+        {d.error && !c && <Callout tone="bad" title="Couldn't load the Chloe overview" action={<Button size="xs" variant="secondary" onClick={() => void d.reload()}>Retry</Button>}>{d.error}</Callout>}
+        <StatStrip
+          items={[
+            { label: "Actions today", value: fmt(c?.today), sub: c?.quotaTotal ? `${Math.round(((c.today ?? 0) / c.quotaTotal) * 100)}% of combined quota` : undefined },
+            { label: "Pending", value: fmt(c?.pending), sub: "Waiting to run", tone: c?.pending && c.pending > 20 ? "warn" : undefined },
+            { label: "Running", value: fmt(c?.active), sub: "In progress now" },
+            { label: "People using Chloe", value: fmt(c?.users), sub: "With a quota record" },
+            { label: "Quota hits", value: fmt(c?.quotaHits), sub: "Ran out today" },
+          ]}
+        />
+        <ChartPanel title="Actions per day" meta={c?.series.length ? `last ${c.series.length} days` : undefined} empty={!d.loading && !c?.series.length}>
+          <Columns data={c?.series ?? []} height={140} labelAt={(i) => daysAgo(i, c?.series.length ?? 0)} />
+        </ChartPanel>
+        <div className="max-w-[1000px]">
+          <SettingsSection title="Quota for one person" desc="See how much of their daily Chloe quota someone has used, and raise or lower it. Each change asks first.">
+            <Field label="Person" aside={who ? <button type="button" className="hover:text-fg" onClick={() => openEntity({ kind: "user", id: who.id, label: who.label })}>Open profile</button> : undefined}>
+              <PersonSlot who={who} onPick={setWho} onClear={() => setWho(null)} placeholder="Find a person" />
+            </Field>
+            {!who && recentPeople.length > 0 && (
+              <div>
+                <div className="mb-1 text-[11.5px] text-fg-3">Recently active</div>
+                <div className="divide-y divide-line rounded-md border border-line">
                   {recentPeople.map((u) => (
-                    <button key={rowId(u, "user_id")} type="button" onClick={() => setWho({ id: rowId(u, "user_id"), label: userTarget(u) })} className="flex w-full items-center gap-2.5 rounded-lg px-1.5 py-1.5 text-left hover:bg-white/[0.04]">
-                      <Avatar name={userDisplayName(u)} hue={hueFor(userDisplayName(u))} size={22} />
+                    <button key={rowId(u, "user_id")} type="button" onClick={() => setWho({ id: rowId(u, "user_id"), label: userTarget(u) })} className="flex w-full items-center gap-2.5 px-2.5 py-1.5 text-left hover:bg-white/[0.03]">
+                      <Avatar name={userDisplayName(u)} hue={hueFor(userDisplayName(u))} size={20} />
                       <span className="min-w-0 flex-1 truncate text-[12.5px] text-fg">{userDisplayName(u)}</span>
-                      <span className="text-[11px] text-fg-3">{relTime(lastSeen(u))}</span>
+                      <RelTime at={lastSeen(u)} className="text-[11.5px] text-fg-3" />
                     </button>
                   ))}
                 </div>
-              )}
-            </div>
-          )}
-        </Widget>
-      </div>
-
-      <Widget title="Expire a stuck action" icon={<Play />} className="mt-3">
-        <form
-          className="flex flex-wrap items-end gap-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const id = actionId.trim();
-            if (!id) return;
-            askConfirm({
-              title: "Expire Chloe action",
-              target: id,
-              risk: "high",
-              effects: ["The action is cancelled and won't run.", "The person who asked for it sees it as expired."],
-              confirmLabel: "Expire action",
-              run: () => adminApi.expireChloeAction(id),
-              success: "Action expired",
-              invalidates: ["chloe"],
-              after: () => setActionId(""),
-            });
-          }}
-        >
-          <Field label="Action id" hint="From the Chloe log or the person's report." className="w-[360px]">
-            <Input value={actionId} onChange={(e) => setActionId(e.target.value)} placeholder="act_…" className="font-mono text-[12px]" />
-          </Field>
-          <Button type="submit" variant="danger" disabled={!actionId.trim()} className="mb-[22px]">
-            Expire…
-          </Button>
-          <p className="mb-[22px] ml-auto max-w-sm text-[11.5px] leading-relaxed text-fg-3">The staff API has no list of pending actions, only the count above. Expire by id when someone reports one stuck.</p>
-        </form>
-      </Widget>
-      <div className="mt-4">
+              </div>
+            )}
+            {who &&
+              (quota.error && !q ? (
+                <Callout tone="bad" title="Couldn't load the quota" action={<Button size="xs" variant="secondary" onClick={() => void quota.reload()}>Retry</Button>}>
+                  {quota.error}
+                </Callout>
+              ) : (
+                <>
+                  <PropertyList
+                    items={[
+                      ["Used today", quota.loading && !q ? "…" : <span key="u" className="tabular">{used ?? 0}{limit !== null ? ` of ${limit}` : ""}</span>],
+                      ["Daily limit", limit === null ? "Default" : String(limit)],
+                      ["Resets", <RelTime key="r" at={toTime(q?.resets_at ?? q?.reset_at)} />],
+                    ]}
+                  />
+                  {limit !== null && <UseMeter value={used ?? 0} max={limit} />}
+                  <form
+                    className="flex items-end gap-2"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!next || invalid) return;
+                      setQuota(who.id, who.label, limit, n, { after: () => setNext("") });
+                    }}
+                  >
+                    <Field label="New daily quota" error={invalid ? "Use a whole number, 0 or more" : null} className="flex-1">
+                      <TextInput value={next} onChange={(e) => setNext(e.target.value.replace(/\D/g, ""))} inputMode="numeric" placeholder="e.g. 100" invalid={invalid} />
+                    </Field>
+                    {[50, 100, 200].map((v) => (
+                      <button key={v} type="button" onClick={() => setNext(String(v))} className="h-8 rounded-md border border-line px-2.5 text-[12px] text-fg-2 hover:border-line-2 hover:text-fg">
+                        {v}
+                      </button>
+                    ))}
+                    <Button type="submit" size="sm" variant="secondary" disabled={!next || invalid}>
+                      Set…
+                    </Button>
+                  </form>
+                </>
+              ))}
+          </SettingsSection>
+          <SettingsSection title="Stuck actions" desc="The staff API has no list of pending actions, only the count above. Expire by id when someone reports one stuck.">
+            <DangerZone title="Expire an action">
+              <form
+                className="flex items-end gap-2 px-4 py-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const id = actionId.trim();
+                  if (!id) return;
+                  askConfirm({
+                    title: "Expire Chloe action",
+                    target: id,
+                    risk: "high",
+                    effects: ["The action is cancelled and won't run.", "The person who asked for it sees it as expired."],
+                    confirmLabel: "Expire action",
+                    run: () => adminApi.expireChloeAction(id),
+                    success: "Action expired",
+                    invalidates: ["chloe"],
+                    after: () => setActionId(""),
+                  });
+                }}
+              >
+                <Field label="Action id" className="flex-1">
+                  <TextInput value={actionId} onChange={(e) => setActionId(e.target.value)} placeholder="act_…" className="font-mono text-[12px]" />
+                </Field>
+                <Button type="submit" size="sm" variant="danger" disabled={!actionId.trim()}>
+                  Expire…
+                </Button>
+              </form>
+            </DangerZone>
+          </SettingsSection>
+        </div>
         <RawJson value={c?.rec} title="chloe/overview response" />
-      </div>
+      </PageBody>
     </div>
   );
 }
@@ -268,94 +269,118 @@ export function ChloeSection() {
 
 export function HotfixesSection() {
   const list = useUpdates();
+  const [composing, setComposing] = useState(false);
   const [title, setTitle] = useState("");
   const [version, setVersion] = useState("");
   const [body, setBody] = useState("");
   const rows = list.data ?? [];
+  const latest = rows[0];
+
+  const cols: Column<Rec>[] = [
+    {
+      id: "title",
+      header: "Notice",
+      sort: (r) => pickAdminString(r, ["title", "name"], ""),
+      cell: (r) => (
+        <div className="min-w-0 leading-tight">
+          <div className="flex items-center gap-2">
+            <span className="truncate font-medium text-fg">{pickAdminString(r, ["title", "name"])}</span>
+            {r === latest && <StatusPill tone="info">Latest</StatusPill>}
+          </div>
+          {pickAdminString(r, ["body", "notes"], "") && <div className="truncate text-[11px] text-fg-3">{pickAdminString(r, ["body", "notes"])}</div>}
+        </div>
+      ),
+    },
+    { id: "version", header: "Version", width: 120, sort: (r) => pickAdminString(r, ["version"], ""), cell: (r) => <Mono>{pickAdminString(r, ["version"], "") || "—"}</Mono> },
+    { id: "published", header: "Published", width: 120, sort: (r) => -(toTime(r.created_at) ?? 0), cell: (r) => <RelTime at={toTime(r.created_at)} /> },
+  ];
+
+  const publish = () => {
+    if (!title.trim()) return;
+    askConfirm({
+      title: "Publish hotfix notice",
+      target: `${title.trim()}${version.trim() ? ` · ${version.trim()}` : ""}`,
+      risk: "high",
+      effects: ["Every launcher shows it on its next check.", "It can't be unpublished from the console."],
+      confirmLabel: "Publish",
+      run: () => adminApi.createUpdate({ title: title.trim(), body: body.trim(), ...(version.trim() ? { version: version.trim() } : {}) }),
+      success: "Hotfix notice published",
+      invalidates: ["updates"],
+      after: () => {
+        setTitle("");
+        setVersion("");
+        setBody("");
+        setComposing(false);
+      },
+    });
+  };
 
   return (
     <div>
-      <PageHead title="Hotfix notices" desc="Notices every launcher shows on its next check. They can't be unpublished from here, so read the preview." actions={<Refresh loading={list.loading} onClick={() => void list.reload()} />} />
-      <div className="grid gap-3 xl:grid-cols-[minmax(0,1.1fr)_minmax(380px,1fr)]">
-        <Widget title="Publish a notice" icon={<Wrench />}>
-          <form
-            className="space-y-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!title.trim()) return;
-              askConfirm({
-                title: "Publish hotfix notice",
-                target: `${title.trim()}${version.trim() ? ` · ${version.trim()}` : ""}`,
-                risk: "high",
-                effects: ["Every launcher shows it on its next check.", "It can't be unpublished from the console."],
-                confirmLabel: "Publish",
-                run: () => adminApi.createUpdate({ title: title.trim(), body: body.trim(), ...(version.trim() ? { version: version.trim() } : {}) }),
-                success: "Hotfix notice published",
-                invalidates: ["updates"],
-                after: () => {
-                  setTitle("");
-                  setVersion("");
-                  setBody("");
-                },
-              });
-            }}
-          >
-            <div className="grid gap-3 md:grid-cols-[1fr_180px]">
-              <Field label="Title">
-                <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Guild sync fix" />
-              </Field>
-              <Field label="Version (optional)">
-                <Input value={version} onChange={(e) => setVersion(e.target.value)} placeholder={pickAdminString(rows[0], ["version"], "0.9.5")} className="font-mono text-[12px]" />
-              </Field>
-            </div>
-            <Field label="Notes">
-              <TextArea value={body} onChange={(e) => setBody(e.target.value)} rows={4} placeholder="What changed and who it affects" />
-            </Field>
-            <div className="rounded-xl border border-line-2 bg-ink-2 p-3">
-              <div className="mb-2 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-fg-4">Launcher preview</div>
-              <div className="flex items-start gap-3 rounded-lg border border-info/20 bg-info/[0.06] px-3 py-2.5">
-                <Wrench className="mt-0.5 size-4 shrink-0 text-info" />
-                <div className="min-w-0">
-                  <div className="text-[12.5px] font-semibold text-fg">
-                    {title.trim() || <span className="text-fg-4">Title</span>}
-                    {version.trim() && <span className="ml-2 font-mono text-[11px] font-normal text-info">{version.trim()}</span>}
-                  </div>
-                  <div className="mt-0.5 whitespace-pre-wrap text-[12px] text-fg-2">{body.trim() || <span className="text-fg-4">Notes</span>}</div>
+      <PageHeader
+        title="Hotfix notices"
+        meta={<span className="font-mono text-[12px] text-fg-3 tabular">{rows.length}</span>}
+        desc="Notices every launcher shows on its next check. They can't be unpublished from here, so read the preview."
+        actions={
+          <>
+            <Refresh loading={list.loading} onClick={() => void list.reload()} />
+            <Button size="sm" variant="primary" icon={<Plus className="size-3.5" />} onClick={() => setComposing(true)}>
+              New notice
+            </Button>
+          </>
+        }
+      />
+      <PageBody>
+        <DataTable label="Hotfix notices" rows={rows} columns={cols} rowKey={(r) => pickAdminString(r, ["id", "version"], pickAdminString(r, ["title"], ""))} loading={list.loading} error={list.error} onRetry={() => void list.reload()} empty={{ title: "Nothing published yet", action: <Button size="xs" variant="secondary" onClick={() => setComposing(true)}>New notice</Button> }} />
+      </PageBody>
+      <DetailDrawer
+        open={composing}
+        onClose={() => setComposing(false)}
+        label="New hotfix notice"
+        header={<EntityHeader title="New hotfix notice" sub="Shown by every launcher on its next check" />}
+        footer={
+          <>
+            <span className="mr-auto text-[11.5px] text-fg-3">{title.trim() ? "Publishing asks once more." : "A title is required."}</span>
+            <Button size="sm" variant="ghost" onClick={() => setComposing(false)}>
+              Cancel
+            </Button>
+            <Button size="sm" variant="primary" disabled={!title.trim()} onClick={publish}>
+              Publish…
+            </Button>
+          </>
+        }
+      >
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            publish();
+          }}
+        >
+          <Field label="Title">
+            <TextInput autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Guild sync fix" />
+          </Field>
+          <Field label="Version" hint="Optional.">
+            <TextInput value={version} onChange={(e) => setVersion(e.target.value)} placeholder={pickAdminString(latest, ["version"], "0.9.5")} className="font-mono text-[12px]" />
+          </Field>
+          <Field label="Notes">
+            <TextArea value={body} onChange={(e) => setBody(e.target.value)} rows={5} placeholder="What changed and who it affects" />
+          </Field>
+          <div>
+            <SubHeading>Launcher preview</SubHeading>
+            <div className="flex items-start gap-3 rounded-md border border-line bg-ink-2 px-3 py-2.5">
+              <Wrench className="mt-0.5 size-4 shrink-0 text-info" />
+              <div className="min-w-0">
+                <div className="text-[12.5px] font-semibold text-fg">
+                  {title.trim() || <span className="text-fg-4">Title</span>}
+                  {version.trim() && <span className="ml-2 font-mono text-[11px] font-normal text-info">{version.trim()}</span>}
                 </div>
+                <div className="mt-0.5 whitespace-pre-wrap text-[12px] text-fg-2">{body.trim() || <span className="text-fg-4">Notes</span>}</div>
               </div>
             </div>
-            <div className="flex justify-end">
-              <Button type="submit" variant="primary" disabled={!title.trim()}>
-                Publish…
-              </Button>
-            </div>
-          </form>
-        </Widget>
-
-        <Widget title="Published" meta={`${rows.length}`}>
-          <Gate loading={list.loading} error={list.error} empty={!rows.length} onRetry={() => void list.reload()} emptyTitle="Nothing published yet" skeleton={4}>
-            <ol className="relative">
-              <span className="absolute bottom-2 left-[5px] top-2 w-px bg-line" aria-hidden />
-              {rows.map((r, i) => (
-                <li key={pickAdminString(r, ["id", "version"], String(i))} className="relative flex gap-4 pb-4 last:pb-0">
-                  <span className={cn("relative z-[1] mt-1.5 size-[11px] shrink-0 rounded-full border-2 border-ink-1", i === 0 ? "bg-info" : "bg-fg-4")} />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate text-[13px] font-medium text-fg">{pickAdminString(r, ["title", "name"])}</span>
-                      {pickAdminString(r, ["version"], "") && <span className="rounded-md border border-line px-1.5 font-mono text-[10.5px] text-fg-2">{pickAdminString(r, ["version"])}</span>}
-                      {i === 0 && <StatusChip tone="info">Latest</StatusChip>}
-                    </div>
-                    {pickAdminString(r, ["body", "notes"], "") && <div className="mt-0.5 text-[12px] text-fg-3">{pickAdminString(r, ["body", "notes"])}</div>}
-                    <div className="mt-0.5 text-[11px] text-fg-4" title={fullTime(r.created_at)}>
-                      {relTime(r.created_at)}
-                    </div>
-                  </div>
-                </li>
-              ))}
-            </ol>
-          </Gate>
-        </Widget>
-      </div>
+          </div>
+        </form>
+      </DetailDrawer>
     </div>
   );
 }
@@ -368,92 +393,119 @@ const KINDS = [
   { value: "chloe_usage", label: "Chloe usage", desc: "Actions, people, quota hits." },
   { value: "security_sessions", label: "Security sessions", desc: "Session spread across devices and IPs." },
 ];
+type Kind = (typeof KINDS)[number];
 
 const kindLabel = (k: unknown) => KINDS.find((x) => x.value === k)?.label ?? String(k ?? "Report").replace(/_/g, " ");
+
+const runReport = (k: Kind) =>
+  askConfirm({
+    title: "Run report",
+    target: k.label,
+    risk: "low",
+    effects: ["Runs on the server; it only reads data.", "The result is saved to the history."],
+    confirmLabel: "Run report",
+    run: () => adminApi.runReport({ kind: k.value, persist: true }),
+    success: "Report started",
+    invalidates: ["reports"],
+  });
 
 export function ReportsSection() {
   const list = useReports();
   const [open, setOpen] = useState<string | null>(null);
   const rows = list.data ?? [];
   const lastOf = (kind: string) => rows.find((r) => r.kind === kind);
+  const openRow = rows.find((r) => rowId(r, "report_id") === open);
+
+  const kindCols: Column<Kind>[] = [
+    { id: "label", header: "Report", width: "22%", cell: (k) => <span className="font-medium text-fg">{k.label}</span> },
+    { id: "desc", header: "What it covers", cell: (k) => <span className="block truncate text-fg-3">{k.desc}</span> },
+    { id: "last", header: "Last run", width: 120, cell: (k) => <RelTime at={toTime(lastOf(k.value)?.created_at)} empty="Never" /> },
+    {
+      id: "status",
+      header: "Status",
+      width: 120,
+      cell: (k) => {
+        const st = pickAdminString(lastOf(k.value), ["status"], "");
+        return st ? <StatusPill tone={tone(st)}>{st}</StatusPill> : <span className="text-fg-4">—</span>;
+      },
+    },
+    {
+      id: "run",
+      header: "",
+      width: 90,
+      align: "right",
+      cell: (k) => (
+        <Button size="xs" variant="secondary" icon={<Play className="size-3" />} onClick={() => runReport(k)}>
+          Run
+        </Button>
+      ),
+    },
+  ];
+
+  const histCols: Column<Rec>[] = [
+    { id: "kind", header: "Report", sort: (r) => kindLabel(r.kind), cell: (r) => <span className="font-medium text-fg">{kindLabel(r.kind)}</span> },
+    {
+      id: "status",
+      header: "Status",
+      width: 120,
+      sort: (r) => pickAdminString(r, ["status"], ""),
+      cell: (r) => {
+        const st = pickAdminString(r, ["status"], "");
+        return <StatusPill tone={tone(st)}>{st || "—"}</StatusPill>;
+      },
+    },
+    { id: "started", header: "Started", width: 120, sort: (r) => -(toTime(r.created_at) ?? 0), cell: (r) => <RelTime at={toTime(r.created_at)} /> },
+    { id: "took", header: "Took", width: 80, align: "right", cell: (r) => <span className="text-fg-3 tabular">{duration(r)}</span> },
+    { id: "id", header: "Report id", width: 170, cell: (r) => <CopyId id={rowId(r, "report_id")} short={14} /> },
+  ];
 
   return (
     <div>
-      <PageHead title="Reports" desc="Server-side reports, saved to the history below. Running one is safe; it only reads." actions={<Refresh loading={list.loading} onClick={() => void list.reload()} />} />
-      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        {KINDS.map((k) => {
-          const last = lastOf(k.value);
-          const st = pickAdminString(last, ["status"], "");
-          return (
-            <div key={k.value} className="flex flex-col rounded-2xl border border-line bg-ink-1 p-4">
-              <div className="flex items-center gap-2.5">
-                <IconTile>
-                  <FileChartColumn />
-                </IconTile>
-                <span className="text-[13px] font-semibold text-fg">{k.label}</span>
-              </div>
-              <p className="mt-2 flex-1 text-[12px] leading-relaxed text-fg-3">{k.desc}</p>
-              <div className="mt-3 flex items-center justify-between gap-2 border-t border-line pt-3">
-                <span className="truncate text-[11px] text-fg-3">{last ? <>Last {relTime(last.created_at)} · <span className={toneOf(st) === "bad" ? "text-bad" : toneOf(st) === "ok" ? "text-ok" : ""}>{st}</span></> : "Never run"}</span>
-                <Button
-                  size="xs"
-                  variant="secondary"
-                  icon={<Play className="size-3" />}
-                  onClick={() =>
-                    askConfirm({
-                      title: "Run report",
-                      target: k.label,
-                      risk: "low",
-                      effects: ["Runs on the server; it only reads data.", "The result is saved to the history."],
-                      confirmLabel: "Run report",
-                      run: () => adminApi.runReport({ kind: k.value, persist: true }),
-                      success: "Report started",
-                      invalidates: ["reports"],
-                    })
-                  }
-                >
-                  Run
-                </Button>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      <div className="mb-3 mt-7 flex items-baseline gap-3">
-        <h3 className="text-[14px] font-semibold text-fg">History</h3>
-        <span className="text-[12px] text-fg-3 tabular">{rows.length}</span>
-      </div>
-      <div className="rounded-2xl border border-line bg-ink-1 p-1">
-        <Gate loading={list.loading} error={list.error} empty={!rows.length} onRetry={() => void list.reload()} emptyTitle="No reports yet" emptyBody="Run one above; results are kept here." skeleton={4}>
-          {rows.map((r) => {
-            const id = rowId(r, "report_id");
-            const st = pickAdminString(r, ["status"], "");
-            const start = toTime(r.created_at);
-            const end = toTime(r.completed_at);
-            const isOpen = open === id;
-            return (
-              <div key={id}>
-                <button type="button" onClick={() => setOpen(isOpen ? null : id)} aria-expanded={isOpen} className={cn("grid w-full grid-cols-[minmax(0,1.4fr)_110px_140px_110px_minmax(0,1fr)_24px] items-center gap-4 rounded-xl px-3 py-2.5 text-left text-[12.5px]", isOpen ? "bg-white/[0.04]" : "hover:bg-white/[0.025]")}>
-                  <span className="truncate font-medium text-fg">{kindLabel(r.kind)}</span>
-                  <span>
-                    <StatusChip tone={toneOf(st)}>{st || "—"}</StatusChip>
-                  </span>
-                  <span className="text-fg-2" title={fullTime(start)}>
-                    {relTime(start)}
-                  </span>
-                  <span className="text-fg-3 tabular">{start && end ? `${Math.max(1, Math.round((end - start) / 1000))} s` : "—"}</span>
-                  <Mono className="truncate text-[11px] text-fg-4">{id}</Mono>
-                  <ChevronDown className={cn("size-3.5 text-fg-4 transition-transform", isOpen && "rotate-180")} />
-                </button>
-                {isOpen && <ReportDetail id={id} />}
-              </div>
-            );
-          })}
-        </Gate>
-      </div>
+      <PageHeader title="Reports" desc="Server-side reports, saved to the history. Running one is safe; it only reads." actions={<Refresh loading={list.loading} onClick={() => void list.reload()} />} />
+      <PageBody>
+        <div>
+          <SubHeading>Available reports</SubHeading>
+          <DataTable label="Available reports" rows={KINDS} columns={kindCols} rowKey={(k) => k.value} quietFooter pageSize={0} />
+        </div>
+        <div>
+          <SubHeading right={<span className="text-[11.5px] text-fg-3 tabular">{rows.length}</span>}>History</SubHeading>
+          <DataTable
+            label="Report history"
+            rows={rows}
+            columns={histCols}
+            rowKey={(r) => rowId(r, "report_id")}
+            loading={list.loading}
+            error={list.error}
+            onRetry={() => void list.reload()}
+            empty={{ title: "No reports yet", body: "Run one above; results are kept here." }}
+            onRowClick={(r) => setOpen(rowId(r, "report_id"))}
+            activeKey={open}
+          />
+        </div>
+      </PageBody>
+      <DetailDrawer
+        open={!!open}
+        onClose={() => setOpen(null)}
+        label="Report"
+        width={520}
+        header={
+          <EntityHeader
+            title={openRow ? kindLabel(openRow.kind) : "Report"}
+            id={open ?? undefined}
+            status={openRow && pickAdminString(openRow, ["status"], "") ? <StatusPill tone={tone(pickAdminString(openRow, ["status"], ""))}>{pickAdminString(openRow, ["status"], "")}</StatusPill> : undefined}
+          />
+        }
+      >
+        {open && <ReportDetail key={open} id={open} />}
+      </DetailDrawer>
     </div>
   );
+}
+
+function duration(r: Rec | null) {
+  const start = toTime(r?.created_at);
+  const end = toTime(r?.completed_at);
+  return start && end ? `${Math.max(1, Math.round((end - start) / 1000))} s` : "—";
 }
 
 function ReportDetail({ id }: { id: string }) {
@@ -463,28 +515,39 @@ function ReportDetail({ id }: { id: string }) {
   }, id);
   const r = d.data?.report ?? null;
   const result = asRecord(r?.result) ?? asRecord(r?.data) ?? null;
+  if (d.error && !r) {
+    return (
+      <Callout tone="bad" title="Couldn't load the report" action={<Button size="xs" variant="secondary" onClick={() => void d.reload()}>Retry</Button>}>
+        {d.error}
+      </Callout>
+    );
+  }
+  if (!r) return <div className="py-6 text-center text-[12px] text-fg-3">Loading…</div>;
   return (
-    <div className="mx-3 mb-3 mt-1 space-y-3 rounded-xl border border-line bg-ink-2/50 p-4">
-      <Gate loading={d.loading} error={d.error} empty={!r} onRetry={() => void d.reload()} emptyTitle="Report not found" skeleton={2}>
-        {r && (
-          <>
-            <KeyVals cols={3} items={[["Started", fullTime(r.created_at)], ["Finished", fullTime(r.completed_at)], ["Error", pickAdminString(r, ["error", "message"])]]} />
-            {result && (
-              <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-                {Object.entries(result)
-                  .filter(([, v]) => v === null || typeof v !== "object")
-                  .map(([k, v]) => (
-                    <div key={k} className="rounded-xl border border-line bg-ink-1 px-3 py-2.5">
-                      <div className="text-[11px] capitalize text-fg-3">{k.replace(/_/g, " ")}</div>
-                      <div className="mt-0.5 text-[18px] font-semibold tracking-tight text-fg tabular">{formatCell(v)}</div>
-                    </div>
-                  ))}
-              </div>
-            )}
-            <RawJson value={d.data?.raw} defaultOpen={!result} />
-          </>
-        )}
-      </Gate>
+    <div>
+      <SubHeading>Run</SubHeading>
+      <PropertyList
+        items={[
+          ["Started", <RelTime key="s" at={toTime(r.created_at)} />],
+          ["Finished", <RelTime key="f" at={toTime(r.completed_at)} />],
+          ["Took", duration(r)],
+          ["Error", pickAdminString(r, ["error", "message"], "")],
+        ]}
+      />
+      {result && (
+        <>
+          <SubHeading>Result</SubHeading>
+          <PropertyList
+            labelWidth={180}
+            items={Object.entries(result)
+              .filter(([, v]) => v === null || typeof v !== "object")
+              .map(([k, v]): [string, ReactNode] => [k.replace(/_/g, " "), <span key={k} className="tabular">{formatCell(v)}</span>])}
+          />
+        </>
+      )}
+      <div className="mt-5">
+        <RawJson value={d.data?.raw} defaultOpen={!result} />
+      </div>
     </div>
   );
 }

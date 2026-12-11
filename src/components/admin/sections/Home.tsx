@@ -1,19 +1,44 @@
-/** Command center: the platform at a glance, with the queue and the live stream beside it. */
-import { Activity, Bot, Castle, HeartPulse, Inbox, KeyRound, Megaphone, RefreshCw, TrendingUp } from "lucide-react";
+/** Command center: a sober numbers strip, then the queue, services and recent staff activity as tables. */
+import { useState } from "react";
+import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Glyph } from "@/components/ui/kit";
 import { hueFor } from "@/backend/sidecar";
-import { pickAdminBool, pickAdminNumber, pickAdminString, relTime, rowId } from "@/lib/adminParse";
+import { pickAdminNumber, pickAdminString, rowId, toTime, type Rec } from "@/lib/adminParse";
 import { cn } from "@/lib/cn";
 import { useNow } from "@/lib/hooks";
 import { useAdmin } from "@/stores/admin";
-import { AreaChart, Columns, ShareBar } from "../charts";
-import { deltaOf, fmt, guildName, isListed, openReports, useAuthOverview, useChloe, useGuilds, useLive, useNotices, useRecentAudit, useServices, useUpdates } from "../feeds";
+import { RelTime, StatusPill } from "@/components/adminkit/bits";
+import { PropertyList } from "@/components/adminkit/detail";
+import { PageBody, PageHeader, Panel, PanelLink, StatStrip } from "@/components/adminkit/shell";
+import { DataTable, EntityCell, type Column } from "@/components/adminkit/table";
+import { fmt, guildName, isListed, openReports, useAuthOverview, useChloe, useGuilds, useLive, useNotices, useRecentAudit, useServices, useUpdates } from "../feeds";
+import { toneOf } from "../hooks";
 import { useTriage } from "../triage";
-import { Gate, Kpi, PageHead, StatusChip, Widget, WidgetLink } from "../ui";
-import { ActivityRow, MiniStat, ServiceBoard, TriageRow } from "../widgets";
+import { AuditDrawer } from "./Activity";
+import { auditColumns, auditKey, serviceColumns, triageColumns } from "./opsColumns";
+import { CaseDrawer } from "./Triage";
 
-const ago = (n: number, len: number, unit: string) => (n === len - 1 ? "now" : `-${len - 1 - n}${unit}`);
+const members = (g: Rec) => pickAdminNumber(g, ["member_count", "members"]) ?? 0;
+
+const guildColumns: Column<Rec>[] = [
+  { id: "name", header: "Guild", cell: (g) => <EntityCell lead={<Glyph name={guildName(g)} hue={hueFor(guildName(g))} size={20} />} title={guildName(g)} /> },
+  { id: "members", header: "Members", width: 90, align: "right", cell: (g) => <span className="tabular">{members(g).toLocaleString()}</span> },
+  { id: "listed", header: "Discovery", width: 100, cell: (g) => (isListed(g) ? <StatusPill tone="ok">Listed</StatusPill> : <StatusPill>Unlisted</StatusPill>) },
+  { id: "reports", header: "Reports", width: 80, align: "right", cell: (g) => <span className={cn("tabular", openReports(g) > 0 ? "text-bad" : "text-fg-4")}>{openReports(g)}</span> },
+];
+
+type Sent = { r: Rec; kind: "notice" | "hotfix"; key: string };
+const sentColumns: Column<Sent>[] = [
+  { id: "title", header: "Title", cell: (s) => <span className="block truncate font-medium text-fg">{pickAdminString(s.r, ["title", "subject", "name"])}</span> },
+  {
+    id: "kind",
+    header: "Kind",
+    width: 150,
+    cell: (s) => <span className="block truncate text-fg-3">{s.kind === "hotfix" ? `Hotfix ${pickAdminString(s.r, ["version"], "")}` : pickAdminString(s.r, ["user_id"], "") ? "To one person" : "Broadcast"}</span>,
+  },
+  { id: "at", header: "Sent", width: 96, cell: (s) => <RelTime at={toTime(s.r.created_at)} className="text-fg-3" /> },
+];
 
 export function HomeSection() {
   const now = useNow(15_000);
@@ -28,20 +53,22 @@ export function HomeSection() {
   const guilds = useGuilds();
   const notices = useNotices();
   const updates = useUpdates();
+  const [caseId, setCaseId] = useState<string | null>(null);
+  const [event, setEvent] = useState<string | null>(null);
 
   const l = live.data;
   const a = auth.data;
   const c = chloe.data;
-  const hist = l?.history ?? [];
-  const series = (k: "p95" | "db" | "ws" | "e5xx") => hist.map((p) => p[k]).filter((v): v is number => v !== null);
   const failRate = a?.logins && a.failures !== null ? a.failures / (a.logins + a.failures) : null;
   const urgent = triage.items.filter((i) => i.severity === "high").length;
-  const soon = triage.items.filter((i) => i.severity === "medium").length;
   const day = new Date(now).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
-
   const g = guilds.data ?? [];
-  const topGuilds = [...g].sort((x, y) => (pickAdminNumber(y, ["member_count", "members"]) ?? 0) - (pickAdminNumber(x, ["member_count", "members"]) ?? 0)).slice(0, 4);
-  const maxMembers = Math.max(1, ...topGuilds.map((x) => pickAdminNumber(x, ["member_count", "members"]) ?? 0));
+  const topGuilds = [...g].sort((x, y) => members(y) - members(x)).slice(0, 6);
+  const auditRows = (audit.data?.rows ?? []).slice(0, 8);
+  const sent: Sent[] = [
+    ...(notices.data ?? []).slice(0, 3).map((r, i) => ({ r, kind: "notice" as const, key: `n-${pickAdminString(r, ["id"], String(i))}` })),
+    ...(updates.data ?? []).slice(0, 3).map((r, i) => ({ r, kind: "hotfix" as const, key: `h-${pickAdminString(r, ["id"], String(i))}` })),
+  ];
 
   const refreshAll = () => {
     void live.reload();
@@ -54,239 +81,156 @@ export function HomeSection() {
 
   return (
     <div>
-      <PageHead
+      <PageHeader
         title="Command center"
         desc={
           <>
-            {day} ·{" "}
-            {triage.items.length === 0 && !triage.loading ? (
-              "Nothing waiting for a decision."
-            ) : (
-              <>
-                <button type="button" className="text-fg-2 underline decoration-line-2 underline-offset-2 hover:text-fg" onClick={() => setSection("inbox")}>
-                  {triage.items.length} item{triage.items.length === 1 ? "" : "s"} in triage
-                </button>
-                {urgent ? <span className="text-bad">, {urgent} urgent</span> : soon ? <span className="text-warn">, {soon} due soon</span> : null}.
-              </>
-            )}
+            {day} · {triage.items.length === 0 && !triage.loading ? "Nothing waiting for a decision." : `${triage.items.length} item${triage.items.length === 1 ? "" : "s"} in triage${urgent ? `, ${urgent} urgent` : ""}.`}
           </>
         }
         actions={
           <>
-            <span className="text-[11.5px] text-fg-3 tabular">{live.at ? `Live · updated ${relTime(live.at)}` : "Connecting…"}</span>
+            <span className="text-[11.5px] text-fg-3">{live.at ? <>Live · updated <RelTime at={live.at} /></> : "Connecting…"}</span>
             <Button size="sm" variant="ghost" icon={<RefreshCw className={cn("size-3.5", live.loading && "animate-spin")} />} onClick={refreshAll}>
               Refresh
             </Button>
           </>
         }
       />
+      <PageBody>
+        <StatStrip
+          items={[
+            { label: "Requests / min", value: fmt(l?.rpm), sub: l ? `Uptime ${l.uptime}` : (live.error ?? undefined), onClick: () => setSection("health") },
+            { label: "API latency p95", value: fmt(l?.p95, " ms"), sub: l?.db !== null && l?.db !== undefined ? `Database ${l.db} ms` : undefined, tone: l?.p95 && l.p95 > 300 ? "bad" : l?.p95 && l.p95 > 150 ? "warn" : undefined, onClick: () => setSection("health") },
+            { label: "Server errors (5xx)", value: fmt(l?.e5xx), sub: "Last minute", tone: l?.e5xx ? (l.e5xx > 10 ? "bad" : "warn") : undefined, onClick: () => setSection("health") },
+            { label: "Realtime connections", value: fmt(l?.ws), sub: "Launchers connected now", onClick: () => setSection("health") },
+            { label: "Sign-ins (24h)", value: fmt(a?.logins), sub: a?.sessions !== null && a?.sessions !== undefined ? `${a.sessions.toLocaleString()} active sessions` : undefined, onClick: () => setSection("auth") },
+            {
+              label: "Failed sign-ins",
+              value: failRate === null ? fmt(a?.failures) : `${(failRate * 100).toFixed(1)}%`,
+              sub: a ? `${fmt(a.failures)} of ${fmt((a.logins ?? 0) + (a.failures ?? 0))} attempts` : undefined,
+              tone: failRate !== null && failRate > 0.1 ? "bad" : failRate !== null && failRate > 0.05 ? "warn" : undefined,
+              onClick: () => setSection("auth"),
+            },
+          ]}
+        />
 
-      {/* KPI strip */}
-      <div className="grid grid-cols-3 gap-3 min-[1760px]:grid-cols-6">
-        <Kpi
-          label="Requests / min"
-          value={fmt(l?.rpm)}
-          loading={live.loading}
-          spark={l?.rpmSeries}
-          sparkTone="accent"
-          delta={l ? deltaOf(l.rpmSeries, "the last 30 minutes' average", "none") : undefined}
-          foot={l ? `Uptime ${l.uptime}` : live.error ?? " "}
-          onClick={() => setSection("health")}
-        />
-        <Kpi
-          label="API latency p95"
-          value={fmt(l?.p95)}
-          unit="ms"
-          loading={live.loading}
-          spark={series("p95")}
-          alert={l?.p95 !== null && l?.p95 !== undefined && l.p95 > 300 ? "bad" : l?.p95 && l.p95 > 150 ? "warn" : undefined}
-          foot={l?.db !== null && l?.db !== undefined ? `Database ${l.db} ms` : " "}
-          onClick={() => setSection("health")}
-        />
-        <Kpi
-          label="Server errors (5xx)"
-          value={fmt(l?.e5xx)}
-          loading={live.loading}
-          spark={series("e5xx")}
-          sparkTone="bad"
-          alert={l?.e5xx ? (l.e5xx > 10 ? "bad" : "warn") : undefined}
-          foot="Last minute"
-          onClick={() => setSection("health")}
-        />
-        <Kpi label="Realtime connections" value={fmt(l?.ws)} loading={live.loading} spark={series("ws")} foot="Launchers connected now" onClick={() => setSection("health")} />
-        <Kpi
-          label="Sign-ins (24h)"
-          value={fmt(a?.logins)}
-          loading={auth.loading}
-          spark={a?.series}
-          sparkTone="ok"
-          delta={a ? deltaOf(a.series, "the hourly average today", "up") : undefined}
-          foot={a?.sessions !== null && a?.sessions !== undefined ? `${a.sessions.toLocaleString()} active sessions` : " "}
-          onClick={() => setSection("auth")}
-        />
-        <Kpi
-          label="Failed sign-ins"
-          value={failRate === null ? fmt(a?.failures) : `${(failRate * 100).toFixed(1)}`}
-          unit={failRate === null ? undefined : "%"}
-          loading={auth.loading}
-          alert={failRate !== null && failRate > 0.1 ? "bad" : failRate !== null && failRate > 0.05 ? "warn" : undefined}
-          foot={a ? `${fmt(a.failures)} failures of ${fmt((a.logins ?? 0) + (a.failures ?? 0))} attempts` : " "}
-          onClick={() => setSection("auth")}
-        />
-      </div>
-
-      {/* Traffic + queue */}
-      <div className="mt-3 grid gap-3 xl:grid-cols-[minmax(0,1.75fr)_minmax(340px,1fr)]">
-        <Widget
-          title="API traffic"
-          icon={<TrendingUp />}
-          meta={l?.rpmSeries.length ? `Requests per minute, last ${l.rpmSeries.length} min` : undefined}
-          action={<WidgetLink onClick={() => setSection("health")}>Health</WidgetLink>}
-          bodyClassName="flex flex-col"
-        >
-          <Gate loading={live.loading} error={live.error} empty={!l?.rpmSeries.length} onRetry={() => void live.reload()} emptyTitle="No traffic history" emptyBody="The live metrics endpoint didn't send a per-minute series." skeleton={4}>
-            <AreaChart data={l?.rpmSeries ?? []} height={212} fill labelAt={(i) => ago(i, l?.rpmSeries.length ?? 0, "m")} />
-          </Gate>
-        </Widget>
-        <Widget
-          title="Needs a decision"
-          icon={<Inbox />}
-          meta={triage.items.length ? `${triage.items.length} open` : undefined}
-          action={<WidgetLink onClick={() => setSection("inbox")}>Triage</WidgetLink>}
-          bodyClassName="p-2"
-        >
-          <Gate
-            loading={triage.loading}
-            error={triage.errors[0] ?? null}
-            empty={!triage.items.length}
-            onRetry={triage.reload}
-            emptyTitle="Queue is clear"
-            emptyBody="No open guild reports, live throttles, dead invites or degraded services."
-            skeleton={5}
+        <div className="grid gap-5 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+          <Panel title="Needs a decision" meta={triage.items.length ? `${triage.items.length} open` : undefined} actions={<PanelLink onClick={() => setSection("inbox")}>Open triage</PanelLink>} flush>
+            <DataTable
+              label="Triage queue"
+              bare
+              quietFooter
+              pageSize={0}
+              rows={triage.items.slice(0, 7)}
+              columns={triageColumns(true)}
+              rowKey={(i) => i.id}
+              loading={triage.loading}
+              error={triage.errors[0] ?? null}
+              onRetry={triage.reload}
+              activeKey={caseId}
+              onRowClick={(i) => setCaseId(i.id)}
+              rowTone={(i) => (i.severity === "high" ? "bad" : undefined)}
+              skeleton={5}
+              empty={{ title: "Queue is clear", body: "No open guild reports, live throttles, dead invites or degraded services." }}
+              footer={triage.items.length > 7 && <PanelLink onClick={() => setSection("inbox")}>{triage.items.length - 7} more in triage</PanelLink>}
+            />
+          </Panel>
+          <Panel
+            title="Services"
+            meta={services.data && <StatusPill tone={toneOf(services.data.aggregate) === "ok" ? "ok" : "warn"}>{services.data.aggregate}</StatusPill>}
+            actions={<PanelLink onClick={() => setSection("health")}>Health</PanelLink>}
+            flush
           >
-            <div className="space-y-px">
-              {triage.items.slice(0, 6).map((it) => (
-                <TriageRow
-                  key={it.id}
-                  item={it}
-                  onClick={() => (it.entity ? openEntity(it.entity) : it.section ? setSection(it.section) : setSection("inbox"))}
-                />
-              ))}
-            </div>
-            {triage.items.length > 6 && (
-              <button type="button" onClick={() => setSection("inbox")} className="mt-1 w-full rounded-lg py-2 text-center text-[11.5px] text-fg-3 hover:bg-white/[0.03] hover:text-fg">
-                {triage.items.length - 6} more in triage
-              </button>
-            )}
-          </Gate>
-        </Widget>
-      </div>
+            <DataTable
+              label="Services"
+              bare
+              quietFooter
+              pageSize={0}
+              rows={services.data?.list ?? []}
+              columns={serviceColumns.filter((col) => col.id !== "bar")}
+              rowKey={(s) => s.name}
+              loading={services.loading}
+              error={services.error}
+              onRetry={() => void services.reload()}
+              rowTone={(s) => (toneOf(s.status) === "bad" ? "bad" : toneOf(s.status) === "warn" ? "warn" : undefined)}
+              empty={{ title: "No services reported" }}
+            />
+          </Panel>
+        </div>
 
-      {/* Services · activity · sign-ins */}
-      <div className="mt-3 grid gap-3 min-[1100px]:grid-cols-2 min-[1760px]:grid-cols-3">
-        <Widget
-          title="Service health"
-          icon={<HeartPulse />}
-          meta={services.data ? <StatusChip tone={services.data.aggregate === "ok" ? "ok" : "warn"}>{services.data.aggregate}</StatusChip> : undefined}
-          action={<WidgetLink onClick={() => setSection("health")} />}
-        >
-          <Gate loading={services.loading} error={services.error} empty={!services.data?.list.length} onRetry={() => void services.reload()} emptyTitle="No services reported" skeleton={6}>
-            <ServiceBoard list={services.data?.list ?? []} dense />
-          </Gate>
-        </Widget>
-        <Widget title="Live staff activity" icon={<Activity />} meta={audit.at ? `updated ${relTime(audit.at)}` : undefined} action={<WidgetLink onClick={() => setSection("audit")}>All</WidgetLink>} bodyClassName="p-2">
-          <Gate loading={audit.loading} error={audit.error} empty={!audit.data?.rows.length} onRetry={() => void audit.reload()} emptyTitle="No staff actions yet" emptyBody="Bans, flags, broadcasts and other changes show up here as they happen." skeleton={6}>
-            <div className="space-y-px">
-              {(audit.data?.rows ?? []).slice(0, 7).map((r, i) => (
-                <ActivityRow key={pickAdminString(r, ["id"], String(i))} r={r} compact />
-              ))}
-            </div>
-          </Gate>
-        </Widget>
-        <Widget title="Sign-ins" icon={<KeyRound />} meta={a?.series.length ? `per hour, last ${a.series.length} h` : undefined} action={<WidgetLink onClick={() => setSection("auth")} />} className="min-[1100px]:col-span-2 min-[1760px]:col-span-1">
-          <Gate loading={auth.loading} error={auth.error} empty={!a} onRetry={() => void auth.reload()} emptyTitle="No sign-in data" skeleton={4}>
-            {a && (
-              <div className="space-y-5">
-                {a.series.length > 2 && <Columns data={a.series} height={96} labelAt={(i) => ago(i, a.series.length, "h")} />}
-                {a.providers.some((p) => p.logins !== null) && (
-                  <div>
-                    <div className="mb-2 text-[11px] text-fg-3">By provider, 24h</div>
-                    <ShareBar parts={a.providers.filter((p) => p.logins !== null).map((p) => ({ label: p.name, value: p.logins ?? 0 }))} />
-                  </div>
-                )}
-              </div>
-            )}
-          </Gate>
-        </Widget>
-      </div>
+        <Panel title="Recent staff activity" meta={audit.at ? <>updated <RelTime at={audit.at} /></> : undefined} actions={<PanelLink onClick={() => setSection("audit")}>View all</PanelLink>} flush>
+          <DataTable
+            label="Recent staff activity"
+            bare
+            quietFooter
+            pageSize={0}
+            rows={auditRows}
+            columns={auditColumns(true)}
+            rowKey={(r) => auditKey(r)}
+            loading={audit.loading}
+            error={audit.error}
+            onRetry={() => void audit.reload()}
+            activeKey={event}
+            onRowClick={(r) => setEvent(auditKey(r))}
+            skeleton={6}
+            empty={{ title: "No staff actions yet", body: "Bans, flags, broadcasts and other changes show up here as they happen." }}
+          />
+        </Panel>
 
-      {/* Chloe · community · notices */}
-      <div className="mt-3 grid gap-3 min-[1100px]:grid-cols-2 min-[1760px]:grid-cols-3">
-        <Widget title="Chloe" icon={<Bot />} meta={c?.series.length ? `actions per day, ${c.series.length} days` : undefined} action={<WidgetLink onClick={() => setSection("chloe")} />}>
-          <Gate loading={chloe.loading} error={chloe.error} empty={!c} onRetry={() => void chloe.reload()} emptyTitle="No Chloe data" skeleton={4}>
-            {c && (
-              <>
-                <div className="grid grid-cols-3 gap-3">
-                  <MiniStat label="Today" value={fmt(c.today)} />
-                  <MiniStat label="Pending" value={<span className={c.pending ? "text-warn" : undefined}>{fmt(c.pending)}</span>} />
-                  <MiniStat label="Quota hits" value={fmt(c.quotaHits)} />
-                </div>
-                {c.series.length > 2 && <Columns className="mt-4" data={c.series} height={64} labelAt={(i) => ago(i, c.series.length, "d")} />}
-                {c.quotaTotal !== null && c.today !== null && (
-                  <div className="mt-3 text-[11px] text-fg-3">
-                    {Math.round((c.today / Math.max(1, c.quotaTotal)) * 100)}% of today's combined quota ({c.quotaTotal.toLocaleString()}) used by {fmt(c.users)} people
-                  </div>
-                )}
-              </>
+        <div className="grid gap-5 xl:grid-cols-3">
+          <Panel title="Largest guilds" meta={g.length ? `${g.length} total · ${g.filter((x) => openReports(x) > 0).length} reported` : undefined} actions={<PanelLink onClick={() => setSection("guilds")}>Guilds</PanelLink>} flush>
+            <DataTable
+              label="Guilds"
+              bare
+              quietFooter
+              pageSize={0}
+              rows={topGuilds}
+              columns={guildColumns}
+              rowKey={(x) => rowId(x, "guild_id")}
+              loading={guilds.loading}
+              error={guilds.error}
+              onRetry={() => void guilds.reload()}
+              onRowClick={(x) => openEntity({ kind: "guild", id: rowId(x, "guild_id"), label: guildName(x) })}
+              skeleton={4}
+              empty={{ title: "No guilds yet" }}
+            />
+          </Panel>
+          <Panel title="Last sent to players" actions={<PanelLink onClick={() => setSection("comms")}>Broadcasts</PanelLink>} flush>
+            <DataTable
+              label="Sent to players"
+              bare
+              quietFooter
+              pageSize={0}
+              rows={sent}
+              columns={sentColumns}
+              rowKey={(s) => s.key}
+              loading={notices.loading && updates.loading}
+              error={notices.error && updates.error}
+              skeleton={4}
+              empty={{ title: "Nothing sent yet", body: "Broadcasts and hotfix notices appear here once published." }}
+            />
+          </Panel>
+          <Panel title="Chloe" actions={<PanelLink onClick={() => setSection("chloe")}>Chloe</PanelLink>}>
+            {c ? (
+              <PropertyList
+                items={[
+                  ["Actions today", fmt(c.today)],
+                  ["Pending", <span key="p" className={c.pending ? "text-warn" : undefined}>{fmt(c.pending)}</span>],
+                  ["Quota hits", fmt(c.quotaHits)],
+                  ["People using it", fmt(c.users)],
+                  ["Combined quota used", c.quotaTotal !== null && c.today !== null ? `${Math.round((c.today / Math.max(1, c.quotaTotal)) * 100)}% of ${c.quotaTotal.toLocaleString()}` : "—"],
+                ]}
+              />
+            ) : (
+              <div className="py-4 text-center text-[12px] text-fg-3">{chloe.error ? `Couldn't load: ${chloe.error}` : chloe.loading ? "Loading…" : "No Chloe data"}</div>
             )}
-          </Gate>
-        </Widget>
-        <Widget title="Guilds" icon={<Castle />} meta={g.length ? `${g.length} total` : undefined} action={<WidgetLink onClick={() => setSection("guilds")} />}>
-          <Gate loading={guilds.loading} error={guilds.error} empty={!g.length} onRetry={() => void guilds.reload()} emptyTitle="No guilds yet" skeleton={4}>
-            <div className="grid grid-cols-4 gap-2">
-              <MiniStat label="Listed" value={g.filter(isListed).length} />
-              <MiniStat label="Unlisted" value={g.filter((x) => !isListed(x)).length} />
-              <MiniStat label="Verified" value={g.filter((x) => pickAdminBool(x, ["is_verified"])).length} />
-              <MiniStat label="Reported" value={<span className={g.some((x) => openReports(x) > 0) ? "text-bad" : undefined}>{g.filter((x) => openReports(x) > 0).length}</span>} />
-            </div>
-            <div className="mt-4 space-y-1">
-              {topGuilds.map((x) => {
-                const m = pickAdminNumber(x, ["member_count", "members"]) ?? 0;
-                return (
-                  <button key={rowId(x, "guild_id")} type="button" onClick={() => openEntity({ kind: "guild", id: rowId(x, "guild_id"), label: guildName(x) })} className="flex w-full items-center gap-2.5 rounded-lg px-1.5 py-1.5 text-left hover:bg-white/[0.03]">
-                    <Glyph name={guildName(x)} hue={hueFor(guildName(x))} size={22} />
-                    <span className="w-[38%] min-w-0 truncate text-[12px] text-fg">{guildName(x)}</span>
-                    <span className="h-1 flex-1 overflow-hidden rounded-full bg-white/[0.06]">
-                      <span className="block h-full rounded-full bg-fg-3" style={{ width: `${(m / maxMembers) * 100}%` }} />
-                    </span>
-                    <span className="w-10 text-right text-[11px] text-fg-2 tabular">{m}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </Gate>
-        </Widget>
-        <Widget title="Last sent to players" icon={<Megaphone />} action={<WidgetLink onClick={() => setSection("comms")}>Broadcasts</WidgetLink>} className="min-[1100px]:col-span-2 min-[1760px]:col-span-1">
-          <Gate loading={notices.loading && updates.loading} error={notices.error && updates.error} empty={!notices.data?.length && !updates.data?.length} emptyTitle="Nothing sent yet" emptyBody="Broadcasts and hotfix notices appear here once published." skeleton={4}>
-            <ul className="space-y-3">
-              {[...(notices.data ?? []).slice(0, 2).map((r) => ({ r, kind: "notice" as const })), ...(updates.data ?? []).slice(0, 2).map((r) => ({ r, kind: "hotfix" as const }))].map(({ r, kind }, i) => (
-                <li key={`${kind}-${pickAdminString(r, ["id"], String(i))}`} className="flex gap-3">
-                  <span className={cn("mt-1 w-[3px] shrink-0 self-stretch rounded-full", kind === "hotfix" ? "bg-info/60" : pickAdminString(r, ["user_id"], "") ? "bg-fg-4" : "bg-accent/70")} />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate text-[12.5px] font-medium text-fg">{pickAdminString(r, ["title", "subject", "name"])}</span>
-                      {kind === "hotfix" && pickAdminString(r, ["version"], "") && <span className="font-mono text-[10.5px] text-info">{pickAdminString(r, ["version"])}</span>}
-                    </div>
-                    <div className="truncate text-[11px] text-fg-3">
-                      {kind === "hotfix" ? "Hotfix notice" : pickAdminString(r, ["user_id"], "") ? `To ${pickAdminString(r, ["user_id"])}` : "Broadcast to everyone"} · {relTime(r.created_at)}
-                    </div>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </Gate>
-        </Widget>
-      </div>
+          </Panel>
+        </div>
+      </PageBody>
+
+      <CaseDrawer item={triage.items.find((i) => i.id === caseId) ?? null} onClose={() => setCaseId(null)} />
+      <AuditDrawer r={auditRows.find((r) => auditKey(r) === event) ?? null} onClose={() => setEvent(null)} />
     </div>
   );
 }

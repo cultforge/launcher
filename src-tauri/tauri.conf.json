@@ -1,8 +1,9 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "CultForge",
-  "version": "0.1.0",
-  "identifier": "com.cultforge.gen3",
+  "mainBinaryName": "cultforge",
+  "version": "3.0.0",
+  "identifier": "com.cultforge.app",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:1420",
@@ -28,6 +29,25 @@
       "csp": null
     }
   },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "cultforge"
+        ]
+      }
+    },
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDJFNTY4MzZGMjhGMEZBQkUKUldTKyt2QW9iNE5XTHNKOFN4eG5oWXJXb3k0eTF5UlUyS3NwdTRWT0Z1d25TMkFCTk41UTgvbUIK",
+      "endpoints": [
+        "https://api.cultforge.com/v1/launcher/updates/latest.json",
+        "https://github.com/cultforge/launcher/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  },
   "bundle": {
     "active": true,
     "targets": "all",
@@ -37,6 +57,10 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
+    ],
+    "createUpdaterArtifacts": false,
+    "resources": [
+      "resources/"
     ]
   }
 }
