@@ -750,7 +750,7 @@ export async function fetchInstallManifest(r: GuildRelease): Promise<InstallMani
     throw new Error(`Couldn't load the file list: ${errMsg(e)}`);
   }
   const m = sc.objOf(raw, ["data", "manifest", "install_manifest"]);
-  const unavailable = (Array.isArray(m.unresolved) ? m.unresolved : []).map((u) => (typeof u === "string" ? u : sc.str((u ?? {}) as Row, "name", "slug", "ref"))).filter(Boolean);
+  const unavailable = (Array.isArray(m.unresolved) ? m.unresolved : []).map((u) => (typeof u === "string" ? u : sc.str((u ?? {}) as Row, "name", "slug", "ref") || sc.str(((u as Row)?.entry ?? {}) as Row, "name", "slug"))).filter(Boolean);
   const files = sc.listOf(m, ["files", "items", "entries"]).map(toSyncFile);
   if (sc.str(m, "mode").toLowerCase() === "pending" || !files.length) {
     throw new Error(
