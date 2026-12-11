@@ -353,6 +353,13 @@ export async function restoreBackup(backupId: string) {
   }
   const id = startJob({ kind: "restore", title: `Restoring ${b.name}`, detail: bk.label, totalMB: 0, buildId: b.id, indeterminate: true, doneMsg: `${b.name} restored` });
   try {
+    // Restoring wipes the build folder first, so save what's there now; no copy, no restore.
+    try {
+      await nb.createBackup(b.id, false);
+      await refreshBackups(b.id);
+    } catch (e) {
+      throw new Error(`Couldn't save a copy of the build first, so nothing was restored: ${errMsg(e)}`);
+    }
     await nb.restoreBackup(b.id, backupId);
     await refreshContent(b.id);
     finish(id, { ok: true });
