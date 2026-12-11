@@ -220,7 +220,7 @@ pub fn plan_manifest(files: &[GuildManifestSyncFile], excludes: &[String], sync_
             continue;
         }
         let Some(sha) = digest_of(f) else {
-            out.rejected.push(issue(&rel, &name, "The manifest has no SHA-512 or SHA-256 hash for it, so it can't be verified"));
+            out.rejected.push(issue(&rel, &name, "The guild's file list has no SHA-512 or SHA-256 hash for it, so it can't be verified. Ask the guild to refresh the build's file list."));
             continue;
         };
         if f.url.trim().is_empty() {
@@ -760,6 +760,8 @@ pub async fn run_guild_sync_job(
         let first = report.failed[0].clone();
         let msg = if n == 1 {
             format!("{} wasn't installed: {}", first.name, first.reason)
+        } else if report.failed.iter().all(|f| f.reason == first.reason) {
+            format!("{n} files weren't installed: {}", first.reason)
         } else {
             format!("{n} files weren't installed (first: {}: {})", first.name, first.reason)
         };

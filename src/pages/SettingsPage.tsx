@@ -1,10 +1,14 @@
-import { useState, type ReactNode } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Bell, Box, CloudUpload, Coffee, FolderOpen, Gamepad2, HardDrive, Info, Keyboard, Layers, Palette, Trash, User } from "lucide-react";
 import { DiscordWidget } from "@/components/discord/DiscordWidget";
 import { CloudBackup } from "@/components/settings/CloudBackup";
 import { PasswordSection, ProfileIdentity, SessionSection, SignInMethods } from "@/components/settings/AccountManage";
 import { UpdateCard } from "@/components/settings/UpdateCard";
+import { LICENSES_ONLINE } from "@/components/settings/licensesLink";
+import { openLink } from "@/components/guilds/RichText";
+
+const Licenses = lazy(() => import("@/components/settings/Licenses"));
 import { useProfileLink } from "@/components/friends/FindPeople";
 import { RankingsCard, StandingCard } from "@/components/standing/Standing";
 import { useProfile } from "@/stores/profile";
@@ -387,6 +391,7 @@ function Shortcuts() {
 function About() {
   const prefs = useUi((s) => s.prefs);
   const set = useUi((s) => s.setPref);
+  const [legal, setLegal] = useState(false);
   return (
     <>
       <section className="mb-8">
@@ -399,12 +404,29 @@ function About() {
         <Row title="Share anonymous usage data" hint="Crash counts and which pages are used. Never your worlds or files.">
           <Switch checked={prefs.telemetry} onChange={(v) => set("telemetry", v)} />
         </Row>
-        <Row title="Open-source licenses">
-          <Button size="sm" variant="ghost" onClick={() => toast({ title: "Licenses", body: "React, Tauri, Motion, Lucide, Geist and more." })}>
+        <Row title="Licenses and legal" hint="End user license, terms, privacy policy and open-source notices for this build.">
+          <Button size="sm" variant="ghost" onClick={() => setLegal(true)}>
             View
           </Button>
         </Row>
       </Section>
+      <Modal open={legal} onClose={() => setLegal(false)} label="Licenses and legal" className="flex max-h-[min(820px,calc(100vh-64px))] w-[min(860px,calc(100vw-48px))] flex-col">
+        <ModalHeader
+          title="Licenses and legal"
+          sub={
+            <>
+              The copy that ships with this build.{" "}
+              <button type="button" className="text-accent hover:underline" onClick={() => openLink(LICENSES_ONLINE)}>
+                Latest version on GitHub
+              </button>
+            </>
+          }
+          onClose={() => setLegal(false)}
+        />
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <Suspense fallback={<p className="px-6 py-8 text-[13px] text-fg-3">Loading…</p>}>{legal && <Licenses />}</Suspense>
+        </div>
+      </Modal>
     </>
   );
 }

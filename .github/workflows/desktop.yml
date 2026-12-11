@@ -53,6 +53,9 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
+      - name: Legal file (the current licenses.md from the launcher repo ships with the build)
+        shell: bash
+        run: curl -fsSL https://raw.githubusercontent.com/cultforge/launcher/main/licenses.md -o public/licenses.md
       - name: Helper (check + freeze)
         run: |
           python -m pip install -r sidecar/requirements.txt nuitka ordered-set zstandard
