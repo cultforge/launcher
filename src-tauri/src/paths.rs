@@ -135,20 +135,9 @@ pub fn companion_search_dirs() -> Vec<PathBuf> {
                 push_unique(resources.join("resources"));
             }
 
-            // Gen3 dev builds borrow v2's companions (client.py, client.exe,
-            // scanner.exe, ctfgbroker.exe) from the sibling checkout instead of
-            // vendoring binaries. Override with CULTFORGE_V2_DIR.
-            #[cfg(debug_assertions)]
-            {
-                let v2 = std::env::var("CULTFORGE_V2_DIR")
-                    .ok()
-                    .filter(|s| !s.trim().is_empty())
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("cultforge"));
-                push_unique(v2.clone());
-                push_unique(v2.join("src-tauri").join("resources"));
-                push_unique(v2.join("dist-sidecar"));
-            }
+            // Linux packages (deb, AppImage) keep resources in <exe>/../lib/<productName>/.
+            #[cfg(all(unix, not(target_os = "macos")))]
+            push_unique(exe_dir.join("..").join("lib").join("CultForge").join("resources"));
 
             let mut dir = exe_dir.parent().map(|p| p.to_path_buf());
             for _ in 0..4 {

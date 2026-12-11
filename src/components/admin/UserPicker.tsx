@@ -31,8 +31,8 @@ export function UserPicker({ onPick, placeholder = "Find a person", exclude, cla
 
   return (
     <div className={cn("relative", className)}>
-      <label className="flex h-9 items-center gap-2 rounded-[10px] border border-line bg-ink-2 px-3 transition-colors focus-within:border-accent/60 focus-within:bg-ink-1">
-        <Search className="size-4 shrink-0 text-fg-3" />
+      <label className="flex h-8 items-center gap-2 rounded-md border border-line bg-ink-2 px-2.5 transition-colors focus-within:border-accent/60">
+        <Search className="size-3.5 shrink-0 text-fg-3" />
         <input
           ref={input}
           autoFocus={autoFocus}
@@ -72,7 +72,7 @@ export function UserPicker({ onPick, placeholder = "Find a person", exclude, cla
         )}
       </label>
       {open && dq && (
-        <div className="absolute inset-x-0 top-full z-30 mt-1 overflow-hidden rounded-xl border border-line-2 bg-ink-3 p-1 shadow-[0_20px_60px_-10px_rgb(0_0_0/0.9)]">
+        <div className="absolute inset-x-0 top-full z-30 mt-1 overflow-hidden rounded-lg border border-line-2 bg-ink-3 p-1 shadow-[0_20px_60px_-10px_rgb(0_0_0/0.9)]">
           {users.loading && !hits.length && <div className="px-3 py-2 text-[12px] text-fg-3">Searching…</div>}
           {!users.loading && !hits.length && !rawId && <div className="px-3 py-2 text-[12px] text-fg-3">No one matches "{dq}"</div>}
           {hits.map((u, i) => {
@@ -84,7 +84,7 @@ export function UserPicker({ onPick, placeholder = "Find a person", exclude, cla
                 onMouseDown={(e) => e.preventDefault()}
                 onMouseMove={() => setCursor(i)}
                 onClick={() => pick({ id: rowId(u, "user_id"), label: userTarget(u) })}
-                className={cn("flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left", i === active && "bg-white/[0.07]")}
+                className={cn("flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left", i === active && "bg-white/[0.07]")}
               >
                 <Avatar name={name} hue={hueFor(name)} size={22} />
                 <span className="min-w-0 flex-1">

@@ -95,6 +95,14 @@ fn look_for_sidecar_named(name: &str) -> Option<PathBuf> {
     }
 
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    // Dev builds run Gen3's own helper source (sidecar/client.py) first.
+    #[cfg(debug_assertions)]
+    if name == CLIENT_PY_NAME {
+        let own = manifest.join("..").join("sidecar").join(name);
+        if own.is_file() {
+            return Some(own);
+        }
+    }
     let mut extras = vec![
         manifest.join("..").join(name),
         manifest.join("resources").join(name),
@@ -290,6 +298,13 @@ fn kill_client() {
     win_proc::kill_image("client");
 }
 
+/// Called by the update flow before it installs: the helpers would otherwise
+/// keep resources/client.exe, scanner.exe and ctfgbroker.exe locked.
+#[tauri::command]
+fn stop_helpers() {
+    cleanup_helpers();
+}
+
 fn cleanup_helpers() {
     kill_client();
     mping::kill_mping_broker();
@@ -336,6 +351,8 @@ pub fn run() {
 
     #[cfg(desktop)]
     {
+        // Registered first so a second launch (e.g. a cultforge:// link) reaches this
+        // instance; with the "deep-link" feature it forwards the URL to the plugin below.
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             eprintln!("[cultforge] secondary instance argv={argv:?}");
             if let Some(window) = app.get_webview_window("main") {
@@ -347,8 +364,10 @@ pub fn run() {
     }
 
     builder
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -356,6 +375,7 @@ pub fn run() {
             get_port,
             get_loopback_secret,
             get_sidecar_info,
+            stop_helpers,
             downloads::start_modrinth_install,
             downloads::start_guild_manifest_sync,
             downloads::check_guild_manifest_sync,

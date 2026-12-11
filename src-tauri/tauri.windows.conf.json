@@ -1,6 +1,22 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "bundle": {
-    "targets": ["nsis", "msi"]
+    "targets": [
+      "nsis",
+      "msi"
+    ],
+    "resources": [
+      "installer-scripts/",
+      "resources/"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "./windows/hooks.nsh"
+      },
+      "wix": {
+        "template": "./windows/main.wxs"
+      }
+    }
   }
 }

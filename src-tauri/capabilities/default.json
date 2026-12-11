@@ -21,6 +21,8 @@
     "store:default",
     "dialog:default",
     "process:allow-restart",
+    "updater:default",
+    "deep-link:default",
     "allow-get-port",
     "allow-greet",
     "modrinth-downloads",

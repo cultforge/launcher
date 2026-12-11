@@ -1,0 +1,3 @@
+# Fetched/frozen helper binaries (npm run companions:fetch, npm run sidecar:freeze); never committed.
+*
+!.gitignore

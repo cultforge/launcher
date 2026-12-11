@@ -14,7 +14,7 @@ import { LOADER_LABEL } from "@/lib/format";
 import { javaFor, useLoaderVersion, useMcVersions } from "@/lib/mcVersions";
 import { useApp } from "@/stores/app";
 import { useGuilds } from "@/stores/guilds";
-import { go } from "@/stores/nav";
+import { go, startDeepLinks } from "@/stores/nav";
 import { useServers } from "@/stores/servers";
 import { startAccountManage } from "@/stores/accountManage";
 import { startChloe } from "@/stores/chloe";
@@ -474,6 +474,7 @@ function ServerWiring() {
     startGlobalChat();
     startAccountManage();
     startLauncherUpdates();
+    void startDeepLinks();
   }, []);
   return null;
 }

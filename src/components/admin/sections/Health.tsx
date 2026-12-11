@@ -1,14 +1,27 @@
 /** Health: traffic, latency and every service, refreshed while you watch. */
-import { CircleCheck, HeartPulse, RefreshCw, TrendingUp, TriangleExclamationPoint } from "lucide-react";
+import { CircleCheck, RefreshCw, TriangleExclamationPoint } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { relTime } from "@/lib/adminParse";
 import { cn } from "@/lib/cn";
 import { useNow } from "@/lib/hooks";
+import { RelTime, StatusPill } from "@/components/adminkit/bits";
+import { Callout, PageBody, PageHeader, Panel, StatStrip } from "@/components/adminkit/shell";
+import { DataTable, type Column } from "@/components/adminkit/table";
 import { AreaChart } from "../charts";
-import { deltaOf, fmt, useLive, useServices } from "../feeds";
+import { fmt, useLive, useServices, type LivePoint } from "../feeds";
 import { toneOf } from "../hooks";
-import { Gate, Kpi, PageHead, RawJson, Widget } from "../ui";
-import { ServiceBoard } from "../widgets";
+import { RawJson } from "../ui";
+import { serviceColumns } from "./opsColumns";
+
+const t2 = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+const sampleColumns: Column<LivePoint>[] = [
+  { id: "at", header: "Time", sort: (p) => p.at, cell: (p) => <span className="text-fg-3 tabular">{t2(p.at)}</span> },
+  { id: "rpm", header: "Req/min", align: "right", sort: (p) => p.rpm, cell: (p) => <span className="tabular">{fmt(p.rpm)}</span> },
+  { id: "p95", header: "p95", align: "right", sort: (p) => p.p95, cell: (p) => <span className={cn("tabular", p.p95 && p.p95 > 150 && "text-warn")}>{fmt(p.p95, " ms")}</span> },
+  { id: "db", header: "DB", align: "right", sort: (p) => p.db, cell: (p) => <span className="tabular">{fmt(p.db, " ms")}</span> },
+  { id: "e5xx", header: "5xx", align: "right", sort: (p) => p.e5xx, cell: (p) => <span className={cn("tabular", p.e5xx ? "text-bad" : "")}>{fmt(p.e5xx)}</span> },
+  { id: "ws", header: "Sockets", align: "right", sort: (p) => p.ws, cell: (p) => <span className="tabular">{fmt(p.ws)}</span> },
+];
 
 export function HealthSection() {
   useNow(15_000);
@@ -18,13 +31,14 @@ export function HealthSection() {
   const s = services.data;
   const bad = (s?.list ?? []).filter((x) => toneOf(x.status) !== "ok");
   const hist = l?.history ?? [];
-  const series = (k: "p95" | "db" | "ws" | "e5xx" | "rpm") => hist.map((p) => p[k]).filter((v): v is number => v !== null);
+  const n = l?.rpmSeries.length ?? 0;
 
   return (
     <div>
-      <PageHead
+      <PageHeader
         title="Health"
-        desc="Live API metrics refresh every 15 seconds and services every 30. Small charts under each number show what this console has seen since you opened it."
+        desc="Live API metrics refresh every 15 seconds and services every 30."
+        meta={s && <StatusPill tone={bad.length ? "warn" : "ok"}>{bad.length ? `${bad.length} of ${s.list.length} need attention` : "All healthy"}</StatusPill>}
         actions={
           <Button
             size="sm"
@@ -39,81 +53,72 @@ export function HealthSection() {
           </Button>
         }
       />
-
-      {s && (
-        <div className={cn("mb-3 flex items-center gap-3 rounded-2xl border px-4 py-3", bad.length ? "border-warn/25 bg-warn/[0.05]" : "border-ok/20 bg-ok/[0.04]")}>
-          {bad.length ? <TriangleExclamationPoint className="size-5 shrink-0 text-warn" /> : <CircleCheck className="size-5 shrink-0 text-ok" />}
-          <div className="min-w-0 flex-1">
-            <div className="text-[13.5px] font-semibold text-fg">{bad.length ? `${bad.length} of ${s.list.length} services need attention` : `All ${s.list.length} services are healthy`}</div>
-            <div className="truncate text-[12px] text-fg-3">{bad.length ? bad.map((b) => `${b.name}: ${b.note || b.status}`).join(" · ") : "Nothing to do. This page keeps checking."}</div>
-          </div>
-          <span className="shrink-0 text-[11px] text-fg-3 tabular">checked {services.at ? relTime(services.at) : "—"}</span>
-        </div>
-      )}
-
-      <div className="grid grid-cols-3 gap-3 min-[1760px]:grid-cols-6">
-        <Kpi label="Uptime" value={l?.uptime ?? "—"} loading={live.loading} foot="API process" />
-        <Kpi label="Requests / min" value={fmt(l?.rpm)} loading={live.loading} spark={l?.rpmSeries} sparkTone="accent" delta={l ? deltaOf(l.rpmSeries, "the last 30 minutes' average", "none") : undefined} foot="Server-reported" />
-        <Kpi label="API latency p95" value={fmt(l?.p95)} unit="ms" loading={live.loading} spark={series("p95")} alert={l?.p95 && l.p95 > 300 ? "bad" : l?.p95 && l.p95 > 150 ? "warn" : undefined} foot="Under 150 ms is healthy" />
-        <Kpi label="Database ping" value={fmt(l?.db)} unit="ms" loading={live.loading} spark={series("db")} alert={l?.db && l.db > 50 ? "warn" : undefined} foot="Round trip from the API" />
-        <Kpi label="Server errors (5xx)" value={fmt(l?.e5xx)} loading={live.loading} spark={series("e5xx")} sparkTone="bad" alert={l?.e5xx ? (l.e5xx > 10 ? "bad" : "warn") : undefined} foot="Last minute" />
-        <Kpi label="Realtime connections" value={fmt(l?.ws)} loading={live.loading} spark={series("ws")} foot="Open sockets" />
-      </div>
-
-      <div className="mt-3 grid gap-3 xl:grid-cols-[minmax(0,1.5fr)_minmax(380px,1fr)]">
-        <Widget title="Requests per minute" icon={<TrendingUp />} meta={live.at ? `updated ${relTime(live.at)}` : undefined} bodyClassName="flex flex-col">
-          <Gate loading={live.loading} error={live.error} empty={!l?.rpmSeries.length} onRetry={() => void live.reload()} emptyTitle="No traffic series" emptyBody="The metrics endpoint answered without a per-minute history." skeleton={5}>
-            <AreaChart data={l?.rpmSeries ?? []} height={280} fill labelAt={(i) => (i === (l?.rpmSeries.length ?? 0) - 1 ? "now" : `-${(l?.rpmSeries.length ?? 0) - 1 - i}m`)} />
-          </Gate>
-        </Widget>
-        <Widget title="Services" icon={<HeartPulse />} meta={s ? `aggregate: ${s.aggregate}` : undefined}>
-          <Gate loading={services.loading} error={services.error} empty={!s?.list.length} onRetry={() => void services.reload()} emptyTitle="No services reported" skeleton={6}>
-            <ServiceBoard list={s?.list ?? []} />
-            <div className="mt-3 flex items-center gap-4 border-t border-line pt-3 text-[10.5px] text-fg-3">
-              <span className="flex items-center gap-1.5"><span className="h-1.5 w-4 rounded-full bg-ok" /> fast</span>
-              <span className="flex items-center gap-1.5"><span className="h-1.5 w-4 rounded-full bg-warn/[0.35]" /> slow zone (150 ms+)</span>
-              <span className="ml-auto">log scale to 1 s</span>
-            </div>
-          </Gate>
-        </Widget>
-      </div>
-
-      <Widget title="Samples this session" className="mt-3" meta={`${hist.length} poll${hist.length === 1 ? "" : "s"}`} bodyClassName="p-0">
-        {hist.length ? (
-          <div className="max-h-[260px] overflow-y-auto">
-            <table className="w-full text-left text-[12px]">
-              <thead className="sticky top-0 bg-ink-1">
-                <tr className="border-b border-line text-[10.5px] uppercase tracking-[0.08em] text-fg-3">
-                  {["Time", "Req/min", "p95", "DB", "5xx", "Sockets"].map((h) => (
-                    <th key={h} className="px-4 py-2 font-medium">
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {[...hist].reverse().map((p) => (
-                  <tr key={p.at} className="border-b border-line text-fg-2 last:border-0 tabular">
-                    <td className="px-4 py-1.5 text-fg-3">{new Date(p.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</td>
-                    <td className="px-4 py-1.5">{fmt(p.rpm)}</td>
-                    <td className={cn("px-4 py-1.5", p.p95 && p.p95 > 150 && "text-warn")}>{fmt(p.p95, " ms")}</td>
-                    <td className="px-4 py-1.5">{fmt(p.db, " ms")}</td>
-                    <td className={cn("px-4 py-1.5", p.e5xx ? "text-bad" : "")}>{fmt(p.e5xx)}</td>
-                    <td className="px-4 py-1.5">{fmt(p.ws)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <div className="px-4 py-6 text-center text-[12px] text-fg-3">The first sample arrives with the next refresh.</div>
+      <PageBody>
+        {bad.length > 0 && (
+          <Callout tone="warn" icon={<TriangleExclamationPoint />} title={`${bad.length} of ${s!.list.length} services need attention`}>
+            {bad.map((b) => `${b.name}: ${b.note || b.status}`).join(" · ")}
+          </Callout>
         )}
-      </Widget>
 
-      <div className="mt-4 grid gap-3 lg:grid-cols-2">
-        <RawJson value={l?.rec} title="metrics/live response" />
-        <RawJson value={s} title="metrics/services (parsed)" />
-      </div>
+        <StatStrip
+          items={[
+            { label: "Uptime", value: l?.uptime ?? "—", sub: "API process" },
+            { label: "Requests / min", value: fmt(l?.rpm), sub: "Server-reported" },
+            { label: "API latency p95", value: fmt(l?.p95, " ms"), sub: "Under 150 ms is healthy", tone: l?.p95 && l.p95 > 300 ? "bad" : l?.p95 && l.p95 > 150 ? "warn" : undefined },
+            { label: "Database ping", value: fmt(l?.db, " ms"), sub: "Round trip from the API", tone: l?.db && l.db > 50 ? "warn" : undefined },
+            { label: "Server errors (5xx)", value: fmt(l?.e5xx), sub: "Last minute", tone: l?.e5xx ? (l.e5xx > 10 ? "bad" : "warn") : undefined },
+            { label: "Realtime connections", value: fmt(l?.ws), sub: "Open sockets" },
+          ]}
+        />
+
+        <div className="grid gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(420px,1fr)]">
+          <Panel title="Requests per minute" meta={live.at ? <>updated <RelTime at={live.at} /></> : undefined} bodyClassName="flex h-[300px] flex-col">
+            {l?.rpmSeries.length ? (
+              <AreaChart data={l.rpmSeries} height={260} fill labelAt={(i) => (i === n - 1 ? "now" : `-${n - 1 - i}m`)} />
+            ) : (
+              <div className="grid flex-1 place-items-center text-center text-[12px] text-fg-3">{live.error ? `Couldn't load metrics: ${live.error}` : live.loading ? "Loading…" : "The metrics endpoint answered without a per-minute history."}</div>
+            )}
+          </Panel>
+          <Panel title="Services" meta={s ? `aggregate: ${s.aggregate}` : undefined} flush actions={services.at ? <span className="text-[11.5px] text-fg-3">checked <RelTime at={services.at} /></span> : undefined}>
+            <DataTable
+              label="Services"
+              bare
+              quietFooter
+              pageSize={0}
+              rows={s?.list ?? []}
+              columns={serviceColumns}
+              rowKey={(x) => x.name}
+              loading={services.loading}
+              error={services.error}
+              onRetry={() => void services.reload()}
+              rowTone={(x) => (toneOf(x.status) === "bad" ? "bad" : toneOf(x.status) === "warn" ? "warn" : undefined)}
+              empty={{ title: "No services reported" }}
+            />
+          </Panel>
+        </div>
+
+        <Panel title="Samples this session" meta={`${hist.length} poll${hist.length === 1 ? "" : "s"}`} flush>
+          <DataTable
+            label="Samples"
+            bare
+            pageSize={10}
+            rows={[...hist].reverse()}
+            columns={sampleColumns}
+            rowKey={(p) => String(p.at)}
+            empty={{ title: "No samples yet", body: "The first sample arrives with the next refresh." }}
+          />
+        </Panel>
+
+        <div className="grid gap-3 lg:grid-cols-2">
+          <RawJson value={l?.rec} title="metrics/live response" />
+          <RawJson value={s} title="metrics/services (parsed)" />
+        </div>
+        {!bad.length && s && (
+          <p className="flex items-center gap-1.5 text-[11.5px] text-fg-3">
+            <CircleCheck className="size-3.5 text-ok" /> Nothing to do. This page keeps checking.
+          </p>
+        )}
+      </PageBody>
     </div>
   );
 }

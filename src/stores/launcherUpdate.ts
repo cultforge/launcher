@@ -1,15 +1,16 @@
 /**
- * "Check for updates": compares this launcher's version (from Tauri, or
- * package.json in the preview) with the latest published release that
- * CultForge's API reports (`GET /v1/launcher/latest`, helper command
- * `api/latest_community_launcher_version_and_binary_url`, sourced from
- * GitHub Releases). There is no Tauri updater plugin in this build, so an
- * update is a download link plus the release page, never a silent install.
+ * "Check for updates". On desktop the Tauri updater reads the signed feed
+ * (`plugins.updater.endpoints` in tauri.conf.json) and can download, install
+ * and relaunch. CultForge's API (`GET /v1/launcher/latest`, helper command
+ * `api/latest_community_launcher_version_and_binary_url`) is asked too, for the
+ * release page and notes, and is the fallback when the feed has nothing
+ * signed: then an update is a download link, not an install.
  */
+import type { Update } from "@tauri-apps/plugin-updater";
 import { create } from "zustand";
 import pkgRaw from "../../package.json?raw";
 import * as sc from "@/backend/sidecar";
-import { native } from "@/backend/tauri";
+import { call, native } from "@/backend/tauri";
 import { isLinux, isMac } from "@/lib/platform";
 import { compareVersions } from "@/lib/semver";
 import { toast, useUi } from "./ui";
@@ -33,6 +34,9 @@ export type UpdateStatus =
   /** Same or newer than the latest release. */
   | "current"
   | "available"
+  | "downloading"
+  /** Installed; the app is about to restart. */
+  | "restarting"
   /** No release yet, or versions that can't be compared. */
   | "unknown"
   | "error";
@@ -41,6 +45,10 @@ interface UpdateState {
   appVersion: string | null;
   status: UpdateStatus;
   latest: LatestRelease | null;
+  /** The signed feed has this update, so it can be installed in place. */
+  canInstall: boolean;
+  /** Download progress 0..1, null when the size isn't known. */
+  progress: number | null;
   error?: string;
   checkedAt: number;
 }
@@ -54,14 +62,29 @@ const PKG_VERSION = (() => {
 })();
 
 const OS = isMac ? "mac" : isLinux ? "linux" : "windows";
-const RELEASES_PAGE = "https://github.com/cultforge/CultForge/releases";
+const RELEASES_PAGE = "https://github.com/cultforge/launcher/releases";
 
 export const useLauncherUpdate = create<UpdateState>()(() => ({
   appVersion: native ? null : PKG_VERSION,
   status: "idle",
   latest: null,
+  canInstall: false,
+  progress: null,
   checkedAt: 0,
 }));
+
+/** The signed update found by the last check (a Tauri resource, kept out of the store). */
+let pending: Update | null = null;
+
+/** Ask the signed feed. Null when there's no newer signed build or the feed can't be read. */
+async function checkSigned(): Promise<Update | null> {
+  try {
+    const { check } = await import("@tauri-apps/plugin-updater");
+    return await check();
+  } catch {
+    return null;
+  }
+}
 
 let versionLoad: Promise<string | null> | null = null;
 /** The running app's version: Tauri's (tauri.conf.json) on desktop. */
@@ -92,9 +115,10 @@ function toRelease(raw: unknown): LatestRelease {
   };
 }
 
-/** Ask the API for the latest release and compare. Returns the resulting status. */
+/** Ask the signed feed and the API for the latest release and compare. Returns the resulting status. */
 export async function checkForUpdates(): Promise<UpdateStatus> {
-  if (useLauncherUpdate.getState().status === "checking") return "checking";
+  const now = useLauncherUpdate.getState().status;
+  if (now === "checking" || now === "downloading" || now === "restarting") return now;
   useLauncherUpdate.setState({ status: "checking", error: undefined });
   const current = await appVersion();
   if (!native) {
@@ -107,15 +131,65 @@ export async function checkForUpdates(): Promise<UpdateStatus> {
     });
     return "current";
   }
-  try {
-    const latest = toRelease(await sc.send("api", "latest_community_launcher_version_and_binary_url", { os: OS }));
-    const cmp = compareVersions(current, latest.version);
-    const status: UpdateStatus = !latest.version || cmp === null ? "unknown" : cmp < 0 ? "available" : "current";
-    useLauncherUpdate.setState({ status, latest, checkedAt: Date.now() });
-    return status;
-  } catch (e) {
-    useLauncherUpdate.setState({ status: "error", error: e instanceof Error ? e.message : String(e), checkedAt: Date.now() });
+  const [signed, api] = await Promise.all([
+    checkSigned(),
+    sc.send("api", "latest_community_launcher_version_and_binary_url", { os: OS }).then(toRelease, (e: unknown) => (e instanceof Error ? e : new Error(String(e)))),
+  ]);
+  pending = signed;
+  if (signed) {
+    const info = api instanceof Error ? null : api;
+    const date = Date.parse(signed.date ?? "");
+    const latest: LatestRelease = {
+      version: signed.version,
+      tag: info?.tag ?? `v${signed.version}`,
+      binaryUrl: info?.binaryUrl ?? null,
+      binaryName: info?.binaryName ?? null,
+      pageUrl: info?.pageUrl ?? RELEASES_PAGE,
+      publishedAt: info?.publishedAt ?? (Number.isFinite(date) ? date : null),
+      prerelease: info?.prerelease ?? false,
+      note: info?.note ?? signed.body ?? null,
+    };
+    useLauncherUpdate.setState({ status: "available", latest, canInstall: true, checkedAt: Date.now() });
+    return "available";
+  }
+  if (api instanceof Error) {
+    useLauncherUpdate.setState({ status: "error", canInstall: false, error: api.message, checkedAt: Date.now() });
     return "error";
+  }
+  const cmp = compareVersions(current, api.version);
+  const status: UpdateStatus = !api.version || cmp === null ? "unknown" : cmp < 0 ? "available" : "current";
+  useLauncherUpdate.setState({ status, latest: api, canInstall: false, checkedAt: Date.now() });
+  return status;
+}
+
+/** Download the signed update with progress, install it and restart. */
+export async function installUpdate() {
+  const update = pending;
+  if (!update || useLauncherUpdate.getState().status === "downloading") return;
+  useLauncherUpdate.setState({ status: "downloading", progress: 0, error: undefined });
+  let total = 0;
+  let done = 0;
+  let shown = -1;
+  try {
+    await update.download((e) => {
+      if (e.event === "Started") total = e.data.contentLength ?? 0;
+      else if (e.event === "Progress") {
+        done += e.data.chunkLength;
+        const pct = total ? Math.floor((done * 100) / total) : -1;
+        if (pct !== shown) {
+          shown = pct;
+          useLauncherUpdate.setState({ progress: total ? Math.min(1, done / total) : null });
+        }
+      }
+    });
+    await call("stop_helpers").catch(() => {});
+    await update.install();
+    // Windows quits into the installer above; macOS/Linux restart here.
+    useLauncherUpdate.setState({ status: "restarting", progress: 1 });
+    const { relaunch } = await import("@tauri-apps/plugin-process");
+    await relaunch();
+  } catch (e) {
+    useLauncherUpdate.setState({ status: "error", progress: null, error: e instanceof Error ? e.message : String(e) });
   }
 }
 
@@ -142,7 +216,12 @@ export function startLauncherUpdates() {
   window.setTimeout(async () => {
     if (!useUi.getState().prefs.autoUpdate) return;
     if ((await checkForUpdates()) !== "available") return;
-    const l = useLauncherUpdate.getState().latest;
-    toast({ title: `CultForge ${l?.version} is available`, body: `You have ${useLauncherUpdate.getState().appVersion}.`, tone: "ok", action: { label: "Download", run: openDownload } });
+    const { latest: l, canInstall, appVersion: have } = useLauncherUpdate.getState();
+    toast({
+      title: `CultForge ${l?.version} is available`,
+      body: `You have ${have}.`,
+      tone: "ok",
+      action: canInstall ? { label: "Install and restart", run: () => void installUpdate() } : { label: "Download", run: openDownload },
+    });
   }, 45_000);
 }

@@ -26,3 +26,9 @@ src-tauri/gen
 *.njsproj
 *.sln
 *.sw?
+
+# Helper build
+.venv-sidecar
+dist-sidecar
+dist-release
+__pycache__
