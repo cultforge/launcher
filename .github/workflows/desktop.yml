@@ -139,7 +139,7 @@ jobs:
           set -euo pipefail
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --latest --title "CultForge $TAG" --notes "CultForge $TAG" || true
           find src-tauri/target -path '*/release/bundle/*' -type f \
-            \( -name '*-setup.exe' -o -name '*.msi' -o -name '*.dmg' -o -name '*.app.tar.gz' -o -name '*.deb' -o -name '*.AppImage' -o -name '*.sig' \) \
+            \( -name '*-setup.exe' -o -name '*.msi' -o -name '*.dmg' -o -name '*.app.tar.gz' -o -name '*.deb' -o -name '*.AppImage' -o -name '*.sig' \) ! -name 'linuxdeploy*' \
             -print0 | xargs -0 gh release upload "$TAG" --clobber
 
   latest-json:
