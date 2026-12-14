@@ -4,9 +4,9 @@
  * a sticky save bar. Gating comes from ManageConsole (rightsOf).
  */
 import { useEffect, useRef, useState } from "react";
-import { Copy, Crown, Hash, ImageUp, LogOut, Pin, PinOff, Plus, Rocket, Server as ServerIcon, SquarePen, Trash, UserCheck } from "lucide-react";
+import { ArrowDown, ArrowUp, Copy, Crown, Hash, ImageUp, LogOut, Pin, PinOff, Plus, Rocket, Server as ServerIcon, SquarePen, Trash, UserCheck } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { Switch } from "@/components/ui/kit";
+import { Segmented, Switch } from "@/components/ui/kit";
 import type { Guild, GuildPost, GuildRelease } from "@/data/types";
 import { copy } from "@/lib/actions";
 import { size as fmtSize } from "@/lib/format";
@@ -18,7 +18,9 @@ import {
   deleteServer,
   leaveGuild,
   loadChannels,
+  loadRoles,
   loadServerRecs,
+  reorderChannels,
   loadSettings,
   plainDescription,
   saveChannel,
@@ -296,27 +298,54 @@ export function PostsAdmin({ guild }: { guild: Guild }) {
 
 /* ----------------------------------------------------------------- channels */
 
-const CHANNEL_LABEL: Record<ChannelRec["type"], string> = { text: "Chat", news: "Announcements", forum: "Forum", guildhall: "Guild hall" };
+const CHANNEL_LABEL: Record<ChannelRec["type"], string> = { text: "Chat", news: "Announcements", forum: "Forum", guildhall: "Main channel" };
 
-function ChannelDrawer({ guild, ch, onClose }: { guild: Guild; ch: ChannelRec | "new" | null; onClose: () => void }) {
+const NAME_RULE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+type Over = "" | "allow" | "deny";
+const overOf = (v: boolean | undefined): Over => (v === true ? "allow" : v === false ? "deny" : "");
+const OVER_OPTS: { value: Over; label: string }[] = [
+  { value: "", label: "Default" },
+  { value: "allow", label: "Allow" },
+  { value: "deny", label: "Deny" },
+];
+
+/** Create or edit a text channel: name, topic, type, who can see and post, archive. Used by Manage and the chat channel list. */
+export function ChannelDrawer({ guild, ch, onClose }: { guild: Guild; ch: ChannelRec | "new" | null; onClose: () => void }) {
+  const roles = useManage((s) => s.roles[guild.id]);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [type, setType] = useState<ChannelRec["type"]>("text");
+  const [archived, setArchived] = useState(false);
+  const [over, setOver] = useState<ChannelRec["overwrites"]>({});
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!ch) return;
     setName(ch === "new" ? "" : ch.name);
     setDescription(ch === "new" ? "" : ch.description);
     setType(ch === "new" ? "text" : ch.type);
-  }, [ch]);
+    setArchived(ch !== "new" && ch.archived);
+    setOver(ch === "new" ? {} : ch.overwrites);
+    void loadRoles(guild.id);
+  }, [ch, guild.id]);
   const hall = ch !== "new" && ch?.type === "guildhall";
-  const err = name.trim().length < 2 ? "At least 2 characters" : null;
+  const slug = name.trim().toLowerCase().replace(/^#/, "").replace(/\s+/g, "-");
+  const err = !slug ? "Give it a name" : NAME_RULE.test(slug) ? null : "1–32 characters: lowercase letters, numbers, - and _";
+  const setRule = (roleId: string, key: "view" | "post", v: Over) =>
+    setOver((o) => {
+      const next = { ...(o[roleId] ?? {}) };
+      if (v) next[key] = v === "allow";
+      else delete next[key];
+      const out = { ...o, [roleId]: next };
+      if (!Object.keys(next).length) delete out[roleId];
+      return out;
+    });
+  const list = [...(roles ?? [])].filter((r) => r.name.toLowerCase() !== "guildmaster").sort((a, b) => b.rank - a.rank);
   return (
     <DetailDrawer
       open={!!ch}
       onClose={onClose}
       label="Channel"
-      header={<EntityHeader lead={<Hash className="mt-1 size-4 text-fg-3" />} title={ch === "new" ? "New channel" : (ch?.name ?? "")} id={ch && ch !== "new" ? ch.id : undefined} status={hall ? <StatusPill tone="info">Always kept</StatusPill> : undefined} />}
+      header={<EntityHeader lead={<Hash className="mt-1 size-4 text-fg-3" />} title={ch === "new" ? "New channel" : (ch?.name ?? "")} id={ch && ch !== "new" ? ch.id : undefined} status={hall ? <StatusPill tone="info">Always kept</StatusPill> : archived ? <StatusPill tone="neutral">Archived</StatusPill> : undefined} />}
       footer={
         <>
           <div className="flex-1" />
@@ -330,7 +359,16 @@ function ChannelDrawer({ guild, ch, onClose }: { guild: Guild; ch: ChannelRec | 
             disabled={!!err}
             onClick={async () => {
               setBusy(true);
-              const ok = await saveChannel(guild.id, { id: ch && ch !== "new" ? ch.id : undefined, name, description, type, position: ch && ch !== "new" ? ch.position : undefined });
+              const old = ch && ch !== "new" ? ch : null;
+              const ok = await saveChannel(guild.id, {
+                id: old?.id,
+                name,
+                description,
+                type,
+                position: old?.position,
+                archived: old && old.archived !== archived ? archived : undefined,
+                overwrites: JSON.stringify(over) !== JSON.stringify(old?.overwrites ?? {}) ? over : undefined,
+              });
               setBusy(false);
               if (ok) onClose();
             }}
@@ -341,20 +379,46 @@ function ChannelDrawer({ guild, ch, onClose }: { guild: Guild; ch: ChannelRec | 
       }
     >
       <div className="space-y-4">
-        <Field label="Name" error={name ? err : null} aside={`${name.length}/100`}>
-          <TextInput placeholder="channel-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={100} invalid={!!name && !!err} />
+        <Field label="Name" error={name ? err : null} hint="Lowercase letters, numbers, - and _. Spaces become dashes." aside={`${slug.length}/32`}>
+          <TextInput placeholder="channel-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} invalid={!!name && !!err} />
         </Field>
         <Field label="Topic" hint="Optional. Shown at the top of the channel.">
           <TextInput value={description} onChange={(e) => setDescription(e.target.value)} maxLength={255} />
         </Field>
-        <Field label="Type" hint={hall ? "The guild hall channel keeps its type." : undefined}>
+        <Field label="Type" hint={hall ? "The guild's main channel keeps its type." : undefined}>
           <Select value={type} onChange={(e) => setType(e.target.value as ChannelRec["type"])} disabled={hall}>
-            {hall && <option value="guildhall">Guild hall</option>}
+            {hall && <option value="guildhall">Main channel</option>}
             <option value="text">Chat</option>
             <option value="news">Announcements</option>
             <option value="forum">Forum</option>
           </Select>
         </Field>
+        {!hall && ch !== "new" && (
+          <ToggleRow label="Archived" hint="Read-only and hidden from the channel list. History stays.">
+            <Switch checked={archived} onChange={setArchived} label="Archived" />
+          </ToggleRow>
+        )}
+        <SubHeading>Who can see and post</SubHeading>
+        <p className="-mt-2 text-[11.5px] text-fg-3">Default follows each role's permissions (View channels, Post messages). Allow on any role wins over Deny; @everyone is the base.</p>
+        {roles ? (
+          <div className="divide-y divide-line rounded-lg border border-line">
+            {list.map((r) => (
+              <div key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2">
+                <span className="flex min-w-[110px] flex-1 items-center gap-1.5 text-[12.5px]">
+                  <span className="size-2 rounded-full" style={{ background: r.color }} /> {r.name}
+                </span>
+                <span className="flex items-center gap-1.5 text-[11px] text-fg-3">
+                  See <Segmented size="sm" value={overOf(over[r.id]?.view)} onChange={(v) => setRule(r.id, "view", v)} options={OVER_OPTS} />
+                </span>
+                <span className="flex items-center gap-1.5 text-[11px] text-fg-3">
+                  Post <Segmented size="sm" value={overOf(over[r.id]?.post)} onChange={(v) => setRule(r.id, "post", v)} options={OVER_OPTS} />
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="text-[12px] text-fg-3">Loading roles…</div>
+        )}
       </div>
     </DetailDrawer>
   );
@@ -366,6 +430,19 @@ export function ChannelsAdmin({ guild }: { guild: Guild }) {
   useEffect(() => {
     void loadChannels(guild.id);
   }, [guild.id]);
+  const sorted = [...(list ?? [])].sort((a, b) => a.position - b.position);
+  const move = (c: ChannelRec) => {
+    const i = sorted.findIndex((x) => x.id === c.id);
+    const swap = (j: number) => {
+      const ids = sorted.map((x) => x.id);
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+      void reorderChannels(guild.id, ids);
+    };
+    return [
+      ...(i > 0 ? [{ label: "Move up", icon: <ArrowUp />, onSelect: () => swap(i - 1) }] : []),
+      ...(i >= 0 && i < sorted.length - 1 ? [{ label: "Move down", icon: <ArrowDown />, onSelect: () => swap(i + 1) }] : []),
+    ];
+  };
   const askDelete = (c: ChannelRec) =>
     confirmAction({ title: "Delete channel", target: `#${c.name}`, targetSub: c.id, effects: ["The channel and its messages go away for everyone.", "This can't be undone."], confirmLabel: "Delete channel", danger: true, run: () => deleteChannel(guild.id, c) });
   return (
@@ -373,7 +450,7 @@ export function ChannelsAdmin({ guild }: { guild: Guild }) {
       <PageHeader
         title="Channels"
         meta={count(list?.length)}
-        desc="Chat, announcement and forum channels. The guild hall channel always stays."
+        desc="Text channels, with who can see and post in each. The main channel (#general) always stays; archived ones are read-only."
         actions={
           <Button size="sm" variant="primary" icon={<Plus className="size-3.5" />} onClick={() => setEdit("new")}>
             New channel
@@ -404,12 +481,13 @@ export function ChannelsAdmin({ guild }: { guild: Guild }) {
                 </span>
               ),
             },
-            { id: "type", header: "Type", width: 140, sort: (c) => c.type, cell: (c) => <StatusPill tone={c.type === "guildhall" ? "info" : "neutral"} dot={false}>{CHANNEL_LABEL[c.type]}</StatusPill> },
+            { id: "type", header: "Type", width: 140, sort: (c) => c.type, cell: (c) => (c.archived ? <StatusPill tone="neutral">Archived</StatusPill> : <StatusPill tone={c.type === "guildhall" ? "info" : "neutral"} dot={false}>{CHANNEL_LABEL[c.type]}</StatusPill>) },
             { id: "topic", header: "Topic", cell: (c) => <span className="block truncate text-fg-3">{c.description || "—"}</span> },
             { id: "id", header: "Channel id", width: 150, cell: (c) => <CopyId id={c.id} short={12} /> },
           ]}
           rowMenu={(c) => [
             { label: "Edit", icon: <SquarePen />, onSelect: () => setEdit(c) },
+            ...move(c),
             { label: "Copy channel id", icon: <Copy />, onSelect: () => copy(c.id, "Id copied") },
             ...(c.type !== "guildhall" ? ["sep" as const, { label: "Delete…", icon: <Trash />, danger: true, onSelect: () => askDelete(c) }] : []),
           ]}

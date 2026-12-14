@@ -26,6 +26,8 @@ export interface MatrixPerm {
   id: string;
   group: string;
   description: string;
+  /** Plain name shown above the id, when the catalog has one. */
+  label?: string;
 }
 
 export function PermissionMatrix({
@@ -38,6 +40,8 @@ export function PermissionMatrix({
   onToggle,
   onRoleClick,
   roleAside,
+  groupLabels,
+  cantGrant,
 }: {
   roles: MatrixRole[];
   perms: MatrixPerm[];
@@ -51,6 +55,10 @@ export function PermissionMatrix({
   onToggle: (roleId: string, permId: string, on: boolean) => void;
   onRoleClick?: (roleId: string) => void;
   roleAside?: (role: MatrixRole) => ReactNode;
+  /** Group id -> section title (falls back to the id). */
+  groupLabels?: Record<string, string>;
+  /** Why the viewer can't switch this permission on for anyone (null = they can). Removing stays allowed. */
+  cantGrant?: (permId: string) => string | null;
 }) {
   const groups = [...new Set(perms.map((p) => p.group))];
   const base = new Set(inherited ?? []);
@@ -87,7 +95,7 @@ export function PermissionMatrix({
             <Fragment key={g}>
               <tr>
                 <td colSpan={roles.length + 1} className="sticky left-0 border-b border-line bg-ink-2/60 px-3.5 py-1.5 text-[11.5px] font-semibold capitalize text-fg-2">
-                  {g}
+                  {groupLabels?.[g] || g}
                 </td>
               </tr>
               {perms
@@ -95,7 +103,14 @@ export function PermissionMatrix({
                 .map((p) => (
                   <tr key={p.id} className="group/perm hover:bg-white/[0.02]">
                     <td className="sticky left-0 z-[1] border-b border-line bg-void px-3.5 py-2 group-hover/perm:bg-ink-1">
-                      <div className="font-mono text-[11.5px] text-fg">{p.id}</div>
+                      {p.label ? (
+                        <div className="flex items-baseline gap-2">
+                          <span className="text-[12.5px] font-medium text-fg">{p.label}</span>
+                          <span className="font-mono text-[10.5px] text-fg-4">{p.id}</span>
+                        </div>
+                      ) : (
+                        <div className="font-mono text-[11.5px] text-fg">{p.id}</div>
+                      )}
                       <div className="text-[11.5px] leading-snug text-fg-3">{p.description}</div>
                     </td>
                     {roles.map((r) => {
@@ -106,10 +121,10 @@ export function PermissionMatrix({
                         <td key={r.id} className="border-b border-l border-line px-2 py-2 text-center">
                           <Cell
                             state={r.all ? "all" : own ? "on" : viaBase ? "inherited" : "off"}
-                            locked={r.all ? `${r.name} has every permission` : r.locked ?? null}
+                            locked={r.all ? `${r.name} has every permission` : r.locked ?? (own ? null : cantGrant?.(p.id) ?? null)}
                             dirty={dirty}
                             inheritedFrom={inheritedFrom}
-                            label={`${p.id} for ${r.name}`}
+                            label={`${p.label ?? p.id} for ${r.name}`}
                             onToggle={() => onToggle(r.id, p.id, !own)}
                           />
                         </td>
