@@ -28,7 +28,7 @@ UI-first rewrite of the CultForge launcher. Sibling of
 | Type | Geist + Geist Mono (fontsource, bundled) |
 | Desktop | Tauri 2, frameless window (`src-tauri`). Ships as CultForge 3.0.0 with v2's identity (`com.cultforge.app`) |
 
-Run: `npm run desktop` (Tauri window) · `npm run dev` (browser only, :1420) ·
+Run: `npm run desktop` (Tauri window) · `npm run dev` (browser only, http://127.0.0.1:8892) ·
 `npm run build` · `npm run lint`.
 
 ## Design decisions (locked)
@@ -237,7 +237,7 @@ Goals in `patch_nodes/MX03.md` (the user's file; never commit it).
 
 ## Previewing
 
-- Deep link a page: `http://localhost:1420/#/home`, `#/space`, `#/guilds/chat/general`, `#/build/b-sky/content`,
+- Deep link a page: `http://127.0.0.1:8892/#/home`, `#/space`, `#/guilds/chat/general`, `#/build/b-sky/content`,
   `#/store`, `#/store/p/<modrinth-slug>`, `#/guilds`, `#/friends/requests`,
   `#/settings/java`.
 - Open an overlay on load: `?open=palette|activity|notifications|messages|

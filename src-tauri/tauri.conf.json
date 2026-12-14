@@ -6,7 +6,7 @@
   "identifier": "com.cultforge.app",
   "build": {
     "frontendDist": "../dist",
-    "devUrl": "http://localhost:1420",
+    "devUrl": "http://127.0.0.1:8892",
     "beforeDevCommand": "npm run dev",
     "beforeBuildCommand": "npm run build"
   },

@@ -15,7 +15,7 @@ npm run desktop
 Opens the **Tauri desktop window** (Vite is started automatically for HMR).
 
 ```bash
-npm run dev           # browser-only Vite on http://localhost:1420
+npm run dev           # browser-only Vite on http://127.0.0.1:8892
 npm run build         # type-check + production bundle
 npm run build:desktop # Tauri installer / binary
 npm run lint
