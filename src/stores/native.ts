@@ -22,6 +22,7 @@ import type { Build, FileIssue, GuildRelease, GuildSyncReport, Job, Loader, Plan
 import { LOADER_LABEL, plural } from "@/lib/format";
 import { reportLine } from "@/lib/guildBuild";
 import { uid } from "@/lib/rng";
+import { skipWhileBusy } from "@/lib/timeout";
 import { useApp } from "./app";
 import { useGuilds } from "./guilds";
 import { checkGuildBuilds, serversForBuild } from "./guildsLive";
@@ -47,32 +48,38 @@ export async function hydrate(): Promise<void> {
   try {
     const overrides = useLocal.getState().overrides;
     const afterLaunch = useUi.getState().prefs.afterLaunch;
+    // Everything independent starts at once: this used to be one IPC round trip after another per build,
+    // and the splash (and Play) waited for all of it. Java (java -version per runtime) no longer blocks the list.
+    const managedP = nb.listManaged().catch(() => []);
+    void nb
+      .listJava()
+      .then((list) => toJava(list))
+      .then((java) => java.length && useApp.setState({ java }))
+      .catch(() => {});
     localBuilds = await nb.listLocalBuilds();
 
-    const builds: Build[] = [];
-    for (const l of localBuilds) {
-      const loader = toLoader(l.loader);
-      let location: string | undefined;
-      try {
-        location = (await nb.ensureInstance(l.id, l.loader)).path;
-      } catch {
-        /* still list it; launching will surface the error */
-      }
-      const meta = await nb.readMeta(l.id).catch(() => null);
-      builds.push(
-        toBuild(
+    const builds: Build[] = await Promise.all(
+      localBuilds.map(async (l) => {
+        const loader = toLoader(l.loader);
+        const [location, meta] = await Promise.all([
+          // Still list it on failure; launching will surface the error.
+          nb.ensureInstance(l.id, l.loader).then((r) => r.path as string | undefined, () => undefined),
+          nb.readMeta(l.id).catch(() => null),
+        ]);
+        return toBuild(
           { id: l.id, mc: l.mc, loader, kind: "local", createdMs: l.createdMs, versionPath: l.path, location },
           meta?.config ?? null,
           meta?.notes ?? "",
           overrides[l.id],
           { afterLaunch },
-        ),
-      );
-    }
+        );
+      }),
+    );
 
-    const managed = await nb.listManaged().catch(() => []);
-    for (const m of managed) {
-      const meta = await nb.readMeta(m.instanceId).catch(() => null);
+    const managed = await managedP;
+    const managedMeta = await Promise.all(managed.map((m) => nb.readMeta(m.instanceId).catch(() => null)));
+    for (const [mi, m] of managed.entries()) {
+      const meta = managedMeta[mi];
       const b = toBuild(
         { id: m.instanceId, mc: m.mc, loader: toLoader(m.loader), kind: "guild", guildId: m.guildId, location: m.path, name: m.name },
         meta?.config ?? null,
@@ -98,14 +105,14 @@ export async function hydrate(): Promise<void> {
       if (b.kind === "guild" && b.status === "installing" && activeGuildJob(b.id) && !builds.some((x) => x.id === b.id)) builds.unshift(b);
     }
 
-    const scans = await Promise.all(builds.map((b) => (b.location ? nb.listContent(b.location).then((lc) => toContent(b.id, lc)).catch(() => null) : null)));
-    const backups = await Promise.all(builds.map((b) => nb.listBackups(b.id).then((list) => list.map((x) => toBackup(b.id, x))).catch(() => [])));
+    const [scans, backups] = await Promise.all([
+      Promise.all(builds.map((b) => (b.location ? nb.listContent(b.location).then((lc) => toContent(b.id, lc)).catch(() => null) : null))),
+      Promise.all(builds.map((b) => nb.listBackups(b.id).then((list) => list.map((x) => toBackup(b.id, x))).catch(() => []))),
+    ]);
     scans.forEach((scan, i) => {
       if (!scan) return;
       builds[i].sizeMB = Math.round(scan.content.reduce((a, c) => a + c.sizeKB / 1024, 0) + scan.worlds.reduce((a, w) => a + w.sizeMB, 0));
     });
-    const java = toJava(await nb.listJava().catch(() => []));
-
     const prev = useApp.getState().selectedId;
     const recent = [...builds].sort((a, b) => (b.lastPlayed ?? b.createdAt) - (a.lastPlayed ?? a.createdAt))[0];
     useApp.setState({
@@ -116,7 +123,6 @@ export async function hydrate(): Promise<void> {
       worlds: scans.flatMap((s) => s?.worlds ?? []),
       backups: backups.flat(),
       sessions: [],
-      java: java.length ? java : useApp.getState().java,
       selectedId: builds.some((b) => b.id === prev) ? prev : (recent?.id ?? ""),
     });
     if (useGuilds.getState().releases.length) void checkGuildBuilds();
@@ -548,17 +554,20 @@ export async function launch(buildId: string, joinServer?: string) {
     useApp.getState().patchBuild(b.id, { lastPlayed: Date.now() });
     if (b.afterLaunch === "hide") void nb.minimizeToTray().catch(() => {});
 
-    const pull = async () => {
+    const pull = skipWhileBusy(async () => {
       const text = await nb.logTail(gameDir, "latest").catch(() => "");
       if (text) set({ logs: parseLog(text) });
-    };
+    });
     void pull();
     logTimer = window.setInterval(pull, 1500);
     // Fallback for a missed minecraft-exit event.
-    statusTimer = window.setInterval(async () => {
-      const st = await nb.launchStatus().catch(() => null);
-      if (st && !st.running && useSession.getState().phase === "running" && !stopping) void ended(null);
-    }, 3000);
+    statusTimer = window.setInterval(
+      skipWhileBusy(async () => {
+        const st = await nb.launchStatus().catch(() => null);
+        if (st && !st.running && useSession.getState().phase === "running" && !stopping) void ended(null);
+      }),
+      3000,
+    );
   } catch (e) {
     const tail = gameDir ? await nb.logTail(gameDir, "launch", 6000).catch(() => "") : "";
     if (tail) set({ logs: parseLog(tail) });

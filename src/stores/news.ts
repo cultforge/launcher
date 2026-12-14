@@ -2,6 +2,7 @@ import { create } from "zustand";
 import * as sc from "@/backend/sidecar";
 import { native } from "@/backend/tauri";
 import { compareVersions } from "@/lib/semver";
+import { withTimeout } from "@/lib/timeout";
 import { onSession, useAccount } from "./account";
 import { guildMedia } from "./guildsLive";
 
@@ -45,9 +46,11 @@ export const useNews = create<NewsState>((set, get) => {
       if (!force && Date.now() - get().fetchedAt < 3 * 3600_000 && get().items.length) return;
       set({ status: get().items.length ? "ready" : "loading" });
       try {
-        const r = await fetch(`${BASE}/v2/news.json`, { cache: "no-cache" });
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        const j = (await r.json()) as { entries?: Record<string, unknown>[] };
+        const j = await withTimeout(20_000, async (signal) => {
+          const r = await fetch(`${BASE}/v2/news.json`, { cache: "no-cache", signal });
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          return (await r.json()) as { entries?: Record<string, unknown>[] };
+        });
         const abs = (u: unknown) => (typeof u === "string" && u ? (u.startsWith("http") ? u : `${BASE}${u}`) : undefined);
         const items: NewsItem[] = (j.entries ?? [])
           .filter((e) => Array.isArray(e.newsType) && (e.newsType as string[]).includes("Java"))

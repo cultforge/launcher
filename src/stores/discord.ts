@@ -6,6 +6,7 @@
  */
 import { useEffect, useState } from "react";
 import * as sc from "@/backend/sidecar";
+import { withTimeout } from "@/lib/timeout";
 
 export interface DiscordMember {
   id: string;
@@ -93,7 +94,7 @@ export async function fetchWidget(id: string): Promise<DiscordWidget> {
     if (body?.error === "widget_disabled") throw new DiscordError("This server's widget is turned off. An admin can enable it in Server Settings → Widget.", body.error);
     if (body?.error === "rate_limited") throw new DiscordError("Discord asked us to slow down. Trying again shortly.", body.error);
     // Helper not running (or an old one): Discord allows the public widget cross-origin.
-    const r = await fetch(`https://discord.com/api/guilds/${id}/widget.json`).catch(() => null);
+    const r = await withTimeout(15_000, (signal) => fetch(`https://discord.com/api/guilds/${id}/widget.json`, { signal })).catch(() => null);
     if (r?.status === 404 || r?.status === 403) throw new DiscordError("This server's widget is turned off. An admin can enable it in Server Settings → Widget.", "widget_disabled");
     if (!r?.ok) throw new DiscordError("Couldn't reach Discord.", "fetch_failed");
     return mapWidget(await r.json());

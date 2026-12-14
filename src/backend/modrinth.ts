@@ -4,6 +4,7 @@
  * Docs: https://docs.modrinth.com/api/
  */
 import type { Loader, ProjectKind, ProjectVersion, StoreProject } from "@/data/types";
+import { TimeoutError, withTimeout } from "@/lib/timeout";
 
 const BASE = "https://api.modrinth.com/v2";
 const MOD_LOADERS: Loader[] = ["fabric", "quilt", "forge", "neoforge"];
@@ -19,17 +20,25 @@ export class ModrinthError extends Error {
   }
 }
 
+const TIMEOUT_MS = 20_000;
+
 async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
-  let res: Response;
   try {
-    res = await fetch(`${BASE}${path}`, { headers: { Accept: "application/json" }, signal });
+    return await withTimeout(
+      TIMEOUT_MS,
+      async (s) => {
+        const res = await fetch(`${BASE}${path}`, { headers: { Accept: "application/json" }, signal: s });
+        if (res.status === 429) throw new ModrinthError("Modrinth is rate limiting us. Try again in a minute.", 429);
+        if (!res.ok) throw new ModrinthError(`Modrinth returned ${res.status}`, res.status);
+        return (await res.json()) as T;
+      },
+      signal,
+    );
   } catch (e) {
-    if ((e as Error).name === "AbortError") throw e;
+    if ((e as Error).name === "AbortError" || e instanceof ModrinthError) throw e;
+    if (e instanceof TimeoutError) throw new ModrinthError("Modrinth is taking too long to answer. Try again.");
     throw new ModrinthError("Couldn't reach Modrinth");
   }
-  if (res.status === 429) throw new ModrinthError("Modrinth is rate limiting us. Try again in a minute.", 429);
-  if (!res.ok) throw new ModrinthError(`Modrinth returned ${res.status}`, res.status);
-  return res.json() as Promise<T>;
 }
 
 /* ------------------------------------------------------------------ helpers */
@@ -339,15 +348,20 @@ export async function versionsByHash(hashes: string[], signal?: AbortSignal): Pr
     const chunk = hashes.slice(i, i + 200);
     let res: Response;
     try {
-      res = await fetch(`${BASE}/version_files`, {
-        method: "POST",
-        headers: { Accept: "application/json", "Content-Type": "application/json" },
-        body: JSON.stringify({ hashes: chunk, algorithm: "sha512" }),
+      res = await withTimeout(
+        TIMEOUT_MS,
+        (s) =>
+          fetch(`${BASE}/version_files`, {
+            method: "POST",
+            headers: { Accept: "application/json", "Content-Type": "application/json" },
+            body: JSON.stringify({ hashes: chunk, algorithm: "sha512" }),
+            signal: s,
+          }),
         signal,
-      });
+      );
     } catch (e) {
       if ((e as Error).name === "AbortError") throw e;
-      throw new ModrinthError("Couldn't reach Modrinth");
+      throw new ModrinthError(e instanceof TimeoutError ? "Modrinth is taking too long to answer. Try again." : "Couldn't reach Modrinth");
     }
     if (res.status === 429) throw new ModrinthError("Modrinth is rate limiting us. Try again in a minute.", 429);
     if (!res.ok) throw new ModrinthError(`Modrinth returned ${res.status}`, res.status);
