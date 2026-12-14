@@ -36,6 +36,8 @@ export interface PermDef {
   id: string;
   group: string;
   description: string;
+  /** Short plain name (API 2026-12-16; older catalogs only have the id). */
+  label?: string;
 }
 
 export interface GuildRole {
@@ -52,6 +54,9 @@ export interface ChannelRec {
   description: string;
   type: "text" | "news" | "forum" | "guildhall";
   position: number;
+  archived: boolean;
+  /** role id -> {view, post}: true allows, false denies, missing = role default. */
+  overwrites: Record<string, { view?: boolean; post?: boolean }>;
 }
 
 export interface GuildServerRec {
@@ -193,6 +198,8 @@ export interface JoinCheck {
 interface ManageState {
   perms: Record<string, GuildPerms>;
   catalog: PermDef[];
+  /** Catalog group id -> section title. */
+  groups: Record<string, string>;
   roles: Record<string, GuildRole[]>;
   channels: Record<string, ChannelRec[]>;
   servers: Record<string, GuildServerRec[]>;
@@ -212,6 +219,7 @@ const EMPTY_PERMS: GuildPerms = { owner: false, list: [], roles: [] };
 export const useManage = create<ManageState>()((): ManageState => ({
   perms: {},
   catalog: [],
+  groups: {},
   roles: {},
   channels: {},
   servers: {},
@@ -241,9 +249,9 @@ export function rightsOf(p: GuildPerms) {
     /** News, events, servers, forms, hotfixes, settings (owner / guild.edit). */
     editor,
     channels: has(p, "channels.create"),
-    members: has(p, "members.manage"),
+    members: has(p, "members.manage") || has(p, "members.kick"),
     roles: has(p, "roles.manage"),
-    assign: has(p, "roles.manage") || has(p, "members.manage"),
+    assign: has(p, "roles.manage") || has(p, "members.manage") || has(p, "members.roles"),
     invites: has(p, "invites.create") || editor,
     /** Full game-log view: console lines, coordinates. */
     staffView: editor || has(p, "agent.view") || has(p, "agent.manage"),
@@ -287,8 +295,9 @@ const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : N
 export async function loadCatalog() {
   if (!native || useManage.getState().catalog.length) return;
   const raw = await sc.send("guilds", "guild_role_permission_catalog").catch(() => null);
-  const catalog = sc.listOf(raw).map((p): PermDef => ({ id: sc.str(p, "id"), group: sc.str(p, "group") || "guild", description: sc.str(p, "description") })).filter((p) => p.id);
-  useManage.setState({ catalog });
+  const catalog = sc.listOf(raw).map((p): PermDef => ({ id: sc.str(p, "id"), group: sc.str(p, "group") || "guild", description: sc.str(p, "description"), label: sc.str(p, "label") || undefined })).filter((p) => p.id);
+  const groups = Object.fromEntries(sc.listOf(sc.objOf(raw, []).groups ?? []).map((g) => [sc.str(g, "id"), sc.str(g, "label")]));
+  useManage.setState({ catalog, groups });
 }
 
 const toRole = (o: Row): GuildRole => ({ id: sc.str(o, "id"), name: sc.str(o, "name"), color: sc.str(o, "color_hex") || "#B8B6CC", rank: num(o.rank), permissions: strs(o.permissions) });
@@ -396,19 +405,29 @@ const toChannel = (o: Row): ChannelRec => ({
   description: sc.str(o, "description"),
   type: (["text", "news", "forum", "guildhall"].includes(sc.str(o, "channel_type")) ? sc.str(o, "channel_type") : "text") as ChannelRec["type"],
   position: num(o.position),
+  archived: o.archived === true,
+  overwrites: (o.overwrites && typeof o.overwrites === "object" ? o.overwrites : {}) as ChannelRec["overwrites"],
 });
 
 export async function loadChannels(guildId: string) {
-  const raw = await sc.send("guilds", "list_guild_channels", { guild_id: guildId }).catch(() => null);
+  const raw = await sc.send("guilds", "list_guild_channels", { guild_id: guildId, include_archived: true }).catch(() => null);
   patchMap("channels", guildId, sc.listOf(raw, ["data", "channels", "items"]).map(toChannel).filter((c) => c.id).sort((a, b) => a.position - b.position));
 }
 
-export async function saveChannel(guildId: string, ch: { id?: string; name: string; description: string; type: ChannelRec["type"]; position?: number }) {
-  const name = ch.name.trim().toLowerCase().replace(/\s+/g, "-");
-  const body: Row = { guild_id: guildId, name, channel_type: ch.type, description: ch.description.trim() || undefined };
+export async function saveChannel(guildId: string, ch: { id?: string; name: string; description: string; type: ChannelRec["type"]; position?: number; archived?: boolean; overwrites?: ChannelRec["overwrites"] }) {
+  const name = ch.name.trim().toLowerCase().replace(/^#/, "").replace(/\s+/g, "-");
+  // Topics can be cleared (""), so send it as is; overwrites/archived only when set (older APIs ignore them).
+  const body: Row = { guild_id: guildId, name, channel_type: ch.type, description: ch.id ? ch.description.trim() : ch.description.trim() || undefined, archived: ch.archived, overwrites: ch.overwrites };
   const ok = await run(ch.id ? "Couldn't save the channel" : "Couldn't create the channel", () =>
     ch.id ? sc.mutate("guilds", "update_guild_channel", { ...body, channel_id: ch.id, position: ch.position }, "PATCH") : sc.mutate("guilds", "create_guild_channel", body),
   ch.id ? `Saved #${name}` : `Created #${name}`);
+  if (ok) await Promise.all([loadChannels(guildId), refreshChannels(guildId)]);
+  return !!ok;
+}
+
+/** New channel order (ids top to bottom). */
+export async function reorderChannels(guildId: string, ids: string[]) {
+  const ok = await run("Couldn't reorder the channels", () => sc.mutate("guilds", "reorder_guild_channels", { guild_id: guildId, ids }));
   if (ok) await Promise.all([loadChannels(guildId), refreshChannels(guildId)]);
   return !!ok;
 }

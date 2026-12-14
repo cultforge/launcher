@@ -4,7 +4,7 @@ import type { ContentKind, ProjectKind } from "@/data/types";
 
 export type SpaceTab = "overview" | "achievements" | "titles";
 export type BuildTab = "overview" | "content" | "worlds" | "settings" | "backups";
-export type GuildTab = "home" | "chat" | "events" | "builds" | "servers" | "members" | "rankings" | "discord" | "manage";
+export type GuildTab = "home" | "chat" | "lobby" | "events" | "builds" | "servers" | "members" | "rankings" | "discord" | "manage";
 export type FriendsTab = "online" | "all" | "requests" | "find" | "chat";
 export type ServersTab = "list" | "party" | "lobby" | "nodes" | "agent";
 export type SettingsSection = "appearance" | "behaviour" | "game" | "profiles" | "downloads" | "notifications" | "privacy" | "accessibility" | "advanced" | "java" | "storage" | "account" | "backup" | "shortcuts" | "about";

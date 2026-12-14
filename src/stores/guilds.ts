@@ -25,6 +25,17 @@ interface GuildState {
   /** Last time each channel (guildId/channel) was read, for unread badges. */
   lastRead: Record<string, number>;
   markRead: (guildId: string, channel: string) => void;
+  /** Server-side channel state per "guildId/channel" (unread, mentions, rights); empty on older APIs. */
+  channelInfo: Record<string, ChannelInfo>;
+}
+
+export interface ChannelInfo {
+  unread: number;
+  mentions: number;
+  canPost: boolean;
+  canManage: boolean;
+  /** The API sent read state for this channel (so it takes mark-read calls). */
+  fromServer: boolean;
 }
 
 const READ_KEY = "cf-gen3-guild-read";
@@ -53,12 +64,15 @@ export const useGuilds = create<GuildState>()((set) => ({
   releases: [],
   loading: false,
   lastRead: typeof localStorage === "undefined" ? {} : loadRead(),
-  markRead: (guildId, channel) =>
+  channelInfo: {},
+  markRead: (guildId, channel) => {
+    if (native) live.markChannelRead(guildId, channel);
     set((s) => {
       const lastRead = { ...s.lastRead, [`${guildId}/${channel}`]: Date.now() };
       localStorage.setItem(READ_KEY, JSON.stringify(lastRead));
       return { lastRead };
-    }),
+    });
+  },
 
   openChannel: (guildId, channel) => {
     if (native) void live.openChannel(guildId, channel);

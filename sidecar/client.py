@@ -1493,9 +1493,7 @@ async def guilds_chat_bridge_loop() -> None:
                         except json.JSONDecodeError:
                             frame = {"type": "guild_chat_raw", "payload": raw}
                         event_type = str(frame.get("type") or "")
-                        if event_type.startswith("guild.chat") or event_type.startswith(
-                            "guild.channel"
-                        ):
+                        if event_type.startswith(("guild.chat", "guild.channel", "guild.lobby")):
                             await broadcast_ws(frame)
                 finally:
                     ping_task.cancel()
@@ -2331,9 +2329,7 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str = "default"):
             if not isinstance(frame, dict):
                 continue
             event_type = str(frame.get("type") or "").lower()
-            if event_type.startswith("guild.channel") or event_type.startswith(
-                "guild.chat"
-            ):
+            if event_type.startswith(("guild.channel", "guild.chat", "guild.lobby")):
                 await forward_to_guilds_ws(frame)
             elif event_type in ("join", "leave", "live_share.join", "live_share.leave"):
                 # Live share room subscribe on api /v1/ws (data.room from GET live).

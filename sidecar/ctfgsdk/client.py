@@ -570,12 +570,6 @@ class Client:
         self._ensure_api_command(
             "cancel_party_lobby", "/v1/lobbies/{lobby_id}/cancel", "post"
         )
-        self._ensure_module_command(
-            "guilds",
-            "list_guild_lobbies",
-            "/v1/guilds/{guild_id}/lobbies",
-            "get",
-        )
 
     def _override_api_path(self, command_id: str, new_path: str) -> None:
         api_skel = self.__skel.get("api")

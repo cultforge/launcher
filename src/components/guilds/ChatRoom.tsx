@@ -110,7 +110,8 @@ function MemberList({ members }: { members: GuildMember[] }) {
  * markdown, @mentions, inline GIFs/images/videos, emoji and GIF pickers,
  * quote replies, jump-to-latest, and a member list.
  */
-export function ChatRoom({ guild, channel }: { guild: Guild; channel: string }) {
+/** A guild text channel. `title` replaces "#channel" (lobby chats); `readOnly` explains why the box is off. */
+export function ChatRoom({ guild, channel, title, members: showMemberList = true, readOnly }: { guild: Guild; channel: string; title?: string; members?: boolean; readOnly?: string }) {
   const chat = useGuilds((s) => s.chat);
   const send = useGuilds((s) => s.sendChat);
   const openChannel = useGuilds((s) => s.openChannel);
@@ -118,7 +119,10 @@ export function ChatRoom({ guild, channel }: { guild: Guild; channel: string }) 
   const allMembers = useGuilds((s) => s.members);
   const me = useSocial((s) => s.me);
   const [text, setText] = useState("");
-  const [showMembers, setShowMembers] = useState(true);
+  const [showMembers, setShowMembers] = useState(showMemberList);
+  const info = useGuilds((s) => s.channelInfo[`${guild.id}/${channel}`]);
+  const locked = readOnly ?? (info && !info.canPost ? "You can read this channel but not post in it." : undefined);
+  const label = title ?? `#${channel}`;
   const [picker, setPicker] = useState<"emoji" | "gif" | null>(null);
   const [atBottom, setAtBottom] = useState(true);
   const scroller = useRef<HTMLDivElement>(null);
@@ -180,8 +184,8 @@ export function ChatRoom({ guild, channel }: { guild: Guild; channel: string }) 
     <div className="flex h-full min-h-0">
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-12 shrink-0 items-center gap-2.5 border-b border-line px-5">
-          <Hash className="size-[18px] text-fg-3" />
-          <span className="text-[14.5px] font-semibold">{channel}</span>
+          {!title && <Hash className="size-[18px] text-fg-3" />}
+          <span className="text-[14.5px] font-semibold">{title ?? channel}</span>
           {topic && (
             <>
               <span className="h-4 w-px bg-line-2" />
@@ -209,8 +213,8 @@ export function ChatRoom({ guild, channel }: { guild: Guild; channel: string }) 
                   <div className="grid size-14 place-items-center rounded-full bg-ink-3 text-fg-2">
                     <Hash className="size-7" />
                   </div>
-                  <div className="mt-3 text-[22px] font-bold tracking-tight">Welcome to #{channel}</div>
-                  <div className="text-[13px] text-fg-3">The start of #{channel} in {guild.name}. Only recent messages load here.</div>
+                  <div className="mt-3 text-[22px] font-bold tracking-tight">Welcome to {label}</div>
+                  <div className="text-[13px] text-fg-3">The start of {label} in {guild.name}. Only recent messages load here.</div>
                 </div>
                 {msgs.map((m, i) => {
                   const prev = msgs[i - 1];
@@ -231,7 +235,7 @@ export function ChatRoom({ guild, channel }: { guild: Guild; channel: string }) 
                 })}
               </>
             ) : (
-              <Empty className="h-full" icon={<Hash className="size-5" />} title={`#${channel} is quiet`} body="Say something to get it going. GIFs and emoji welcome." />
+              <Empty className="h-full" icon={<Hash className="size-5" />} title={`${label} is quiet`} body="Say something to get it going. GIFs and emoji welcome." />
             )}
           </div>
           <AnimatePresence>
@@ -253,6 +257,11 @@ export function ChatRoom({ guild, channel }: { guild: Guild; channel: string }) 
           </AnimatePresence>
         </div>
 
+        {locked ? (
+          <div className="shrink-0 px-4 pb-4">
+            <div className="rounded-xl border border-line bg-ink-2 px-4 py-3 text-[12.5px] text-fg-3">{locked}</div>
+          </div>
+        ) : (
         <form
           className="relative shrink-0 px-4 pb-4"
           onSubmit={(e) => {
@@ -292,7 +301,7 @@ export function ChatRoom({ guild, channel }: { guild: Guild; channel: string }) 
                   submit();
                 }
               }}
-              placeholder={`Message #${channel}`}
+              placeholder={`Message ${label}`}
               spellCheck
               className="max-h-[180px] min-h-9 flex-1 resize-none bg-transparent px-1.5 py-2 text-[13.5px] leading-snug outline-none placeholder:text-fg-4"
             />
@@ -318,6 +327,7 @@ export function ChatRoom({ guild, channel }: { guild: Guild; channel: string }) 
             }}
           />
         </form>
+        )}
       </div>
       <AnimatePresence initial={false}>{showMembers && <MemberList members={members} />}</AnimatePresence>
     </div>
