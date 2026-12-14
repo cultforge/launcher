@@ -18,7 +18,8 @@ import { rememberInvite, setPerms, type GuildPerms } from "./guildsManage";
 import { installGuildBuild, type GuildFileList, type GuildSyncFile } from "./native";
 import { useServers } from "./servers";
 import { useSocial } from "./social";
-import { toast } from "./ui";
+import { notify } from "@/lib/notify";
+import { toast, useUi } from "./ui";
 
 type Row = Record<string, unknown>;
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -440,6 +441,7 @@ async function startPings(addresses: string[]) {
   } catch {
     return; // pings are a nice-to-have
   }
+  let pingedOnce = false;
   const tick = skipWhileBusy(async () => {
     const servers = useServers.getState().servers;
     const results = await Promise.all(
@@ -457,6 +459,12 @@ async function startPings(addresses: string[]) {
       }),
     );
     const byId = new Map(results.filter((x): x is NonNullable<typeof x> => !!x));
+    const before = new Map(useServers.getState().servers.map((s) => [s.id, s.status]));
+    queueMicrotask(() => {
+      if (!pingedOnce) return void (pingedOnce = true);
+      for (const s of useServers.getState().servers)
+        if ((s.favorite || s.scope === "guild") && before.get(s.id) === "offline" && s.status === "online") notify("servers", { title: `${s.name} is online`, body: s.players ? `${s.players} playing` : undefined }, `srv-${s.id}`);
+    });
     useServers.setState((st) => ({
       servers: st.servers.map((s) => {
         const q = byId.get(s.id);
@@ -811,9 +819,9 @@ export function installRelease(releaseId: string, opts: { reinstall?: boolean } 
  * or files missing/changed on this PC, flags the build so Play and Guilds offer
  * an Update. Read-only: nothing is downloaded here.
  */
-export async function checkGuildBuilds() {
+export async function checkGuildBuilds(only?: string) {
   const { releases } = useGuilds.getState();
-  const builds = useApp.getState().builds.filter((b) => b.kind === "guild" && b.location && b.status !== "installing" && b.status !== "syncing");
+  const builds = useApp.getState().builds.filter((b) => b.kind === "guild" && b.location && b.status !== "installing" && b.status !== "syncing" && (!only || b.id === only));
   for (const b of builds) {
     const r = releases.find((x) => guildInstanceId(x.guildId, x.id) === b.id);
     if (!r) continue;
@@ -826,6 +834,8 @@ export async function checkGuildBuilds() {
         syncMode: "full",
       });
       const guildSync = { missing: check.missing.length, changed: check.mismatched.length, checkedAt: Date.now() };
+      const wasReady = useApp.getState().builds.find((x) => x.id === b.id)?.status === "ready";
+      if (wasReady && b.releaseVersion && b.releaseVersion !== r.version) notify("updates", { title: `${b.name} ${r.version} is out`, body: "Update it from Play or the guild." }, `gb-${b.id}`);
       useApp.setState((s) => ({
         builds: s.builds.map((x) =>
           x.id === b.id ? { ...x, guildSync, status: x.status === "ready" && (guildSync.missing || guildSync.changed || (x.releaseVersion && x.releaseVersion !== r.version)) ? "update" : x.status } : x,
@@ -936,9 +946,14 @@ export async function hashLocalFile(path: string): Promise<{ sha512: string; sha
 /** Load guilds and servers whenever a session starts; clear them when it ends. Desktop only. */
 export function startGuildsLive() {
   onSession({ signedIn: () => void hydrateGuilds(), signedOut: clearGuilds });
+  // "Check guild builds for changes": every N minutes (0 = off), looked at once a minute.
+  let lastCheck = Date.now();
   window.setInterval(() => {
+    const every = useUi.getState().prefs.guildCheckMinutes;
+    if (!every || Date.now() - lastCheck < every * 60_000) return;
+    lastCheck = Date.now();
     if (useGuilds.getState().releases.length) void checkGuildBuilds();
-  }, 10 * 60_000);
+  }, 60_000);
   sc.onFrame(handleGuildFrame);
   sc.onFrame(handleActivityFrame);
   // Backstop for missed live_share frames: the open guild every 2 minutes.

@@ -1,7 +1,11 @@
 import { useEffect } from "react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { AdminConsole } from "@/components/admin/AdminConsole";
-import { ConfirmRoot } from "@/components/adminkit/confirm";
+import { ConfirmRoot, confirmAction } from "@/components/adminkit/confirm";
+import { AppBackground, Captions } from "@/components/shell/AppBackground";
+import { opts } from "@/backend/options";
+import { native } from "@/backend/tauri";
+import { reducedMotion, startHiddenIfAsked, useApplyPrefs } from "@/lib/options/applyPrefs";
 import { CommandPalette } from "@/components/shell/CommandPalette";
 import { ErrorBoundary } from "@/components/shell/ErrorBoundary";
 import { GlobalModals } from "@/components/shell/GlobalModals";
@@ -63,18 +67,26 @@ function Page({ route }: { route: Route }) {
 
 export default function App() {
   const route = useNav((s) => s.route);
-  const accent = useUi((s) => s.prefs.accent);
-  const surface = useUi((s) => s.prefs.surface);
   const motionPref = useUi((s) => s.prefs.motion);
   const adminOpen = useAdmin((s) => s.isAdmin === true && s.open);
 
+  useApplyPrefs();
   useEffect(() => {
-    const el = document.documentElement;
-    el.dataset.accent = accent;
-    el.dataset.surface = surface;
-    el.dataset.motion = motionPref;
-    el.dataset.platform = isMac ? "mac" : isLinux ? "linux" : "windows";
-  }, [accent, surface, motionPref]);
+    document.documentElement.dataset.platform = isMac ? "mac" : isLinux ? "linux" : "windows";
+    void startHiddenIfAsked();
+    if (!native) return;
+    // Closing the window while Minecraft runs, with "Ask before quitting" on.
+    const off = opts.onQuitRequested(() =>
+      confirmAction({
+        title: "Quit CultForge?",
+        target: "Minecraft is still running",
+        effects: ["Minecraft closes too; save your world first", "Playtime for this session isn't recorded"],
+        confirmLabel: "Quit",
+        run: () => void opts.quitNow(),
+      }),
+    );
+    return () => void off.then((f) => f());
+  }, []);
 
   useEffect(() => {
     startNative();
@@ -104,14 +116,15 @@ export default function App() {
   }, []);
 
   return (
-    <MotionConfig reducedMotion={motionPref === "reduced" ? "always" : "user"}>
+    <MotionConfig reducedMotion={reducedMotion(motionPref)}>
       <div className="flex h-full flex-col">
         <TitleBar />
         <OfflineBanner />
-        <div className="relative flex min-h-0 flex-1">
+        <div id="shell-row" className="relative flex min-h-0 flex-1">
           <SignInScreen />
           <Rail />
           <main className="relative min-w-0 flex-1">
+            <AppBackground />
             <AnimatePresence mode="wait" initial={false}>
               <motion.div
                 key={routeKey(route)}
@@ -140,6 +153,7 @@ export default function App() {
         <ConfirmRoot />
         <StatusTray />
         <Toaster />
+        <Captions />
         <Splash />
       </div>
     </MotionConfig>

@@ -57,7 +57,9 @@ function currentProfile(id: string, face: string | null, viewing: string | null 
   const session = useSession.getState();
   const host = Object.values(useHost.getState().hosts).find((h) => h.state === "running");
   const hostBuild = host && builds.find((b) => b.id === host.buildId);
-  const playBuild = session.phase !== "idle" && session.buildId ? builds.find((b) => b.id === session.buildId) : undefined;
+  // "Share what you are playing" off: the beacon says idle while you play.
+  const share = useUi.getState().prefs.shareActivity;
+  const playBuild = share && session.phase !== "idle" && session.buildId ? builds.find((b) => b.id === session.buildId) : undefined;
   const hosting = host && hostBuild ? { world: host.worldName, port: host.port, mc: hostBuild.mc, loader: hostBuild.loader, build: hostBuild.name } : undefined;
   const playing = playBuild ? { build: playBuild.name, mc: playBuild.mc, loader: playBuild.loader } : undefined;
   const name = me.name && me.name !== "You" ? me.name : "CultForge player";
@@ -124,6 +126,9 @@ export const useLobby = create<LobbyStore>()(
         });
         useApp.subscribe((s, p) => {
           if (s.builds !== p.builds) scheduleProfile();
+        });
+        useUi.subscribe((s, p) => {
+          if (s.prefs.shareActivity !== p.prefs.shareActivity) scheduleProfile();
         });
 
         setViewerSource(() =>

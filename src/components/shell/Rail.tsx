@@ -109,9 +109,10 @@ function SurfaceSwitch() {
 export function Rail() {
   const requests = useSocial((s) => s.requests.filter((r) => r.direction === "in").length);
   const playing = useSession((s) => s.phase === "running" || s.phase === "launching");
+  const top = useUi((s) => s.prefs.railAlign === "top");
   return (
     <nav aria-label="Primary" className="relative flex w-16 shrink-0 flex-col items-center border-r border-line bg-void pb-4">
-      <div className="flex w-full flex-1 flex-col items-center justify-center gap-2">
+      <div className={cn("flex w-full flex-1 flex-col items-center gap-2", top ? "justify-start pt-4" : "justify-center")}>
         {ITEMS.map((n) => (
           <RailItem key={n.area} {...n} badge={n.area === "friends" ? requests : undefined} live={n.area === "play" && playing} />
         ))}

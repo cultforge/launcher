@@ -1,12 +1,15 @@
-import { useMemo, useRef, useState } from "react";
-import { ChevronDown, Keyboard, RotateCcw, TriangleAlert } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, Info, Keyboard, RotateCcw, TriangleAlert } from "lucide-react";
 import { Button, Spinner } from "@/components/ui/Button";
 import { Card, Chip, Empty, Segmented, Slider, Switch } from "@/components/ui/kit";
 import { Menu } from "@/components/ui/Overlay";
 import type { Build } from "@/data/types";
 import { cn } from "@/lib/cn";
 import { sameValue, setValue, setValues, type ConfigEntry } from "@/lib/configFormats";
+import type { InstanceOverrides } from "@/lib/options/profiles";
 import { resetFile, writeFile } from "@/stores/gameSettings";
+import { planLaunch, readOverrides } from "@/stores/native";
+import { useUi } from "@/stores/ui";
 import { GroupLabel, Heading, Hi, ResetButton, Select, SettingRow, ShowMore, TextField } from "./controls";
 import { fileNumber, matches } from "./logic";
 import { keybindInfo, keyFromCode, keyFromMouse, keyLabel, MC_GROUPS, MC_OPTION, MC_OPTIONS, VANILLA_KEYS, type McOption } from "./mcOptions";
@@ -89,9 +92,36 @@ export function MinecraftSection({ build, q }: { build: Build; q: string }) {
           </>
         }
       />
+      <ManagedNote build={build} />
       {view === "settings" && <SettingsView entries={byKey} q={q} set={set} writeAll={(changes) => void writeFile(build.id, PATH, setValues(text, PATH, changes))} />}
       {view === "keys" && <KeysView entries={parsed.entries} q={q} set={set} defaultFor={vanillaDefault} />}
       {view === "all" && <AllView entries={parsed.entries} q={q} set={set} defaultFor={vanillaDefault} />}
+    </div>
+  );
+}
+
+/** Options a profile or override sets at launch: edits to them here are replaced at the next start. */
+function ManagedNote({ build }: { build: Build }) {
+  const game = useUi((s) => s.prefs.game);
+  const [inst, setInst] = useState<InstanceOverrides | null>(null);
+  useEffect(() => {
+    let live = true;
+    void readOverrides(build.id).then((o) => live && setInst(o));
+    return () => {
+      live = false;
+    };
+  }, [build.id]);
+  if (!inst) return null;
+  const plan = planLaunch(game, null, inst);
+  const keys = Object.keys(plan.values).map((k) => MC_OPTION.get(k)?.label ?? k);
+  if (!keys.length) return null;
+  return (
+    <div className="flex items-start gap-2.5 rounded-xl border border-line bg-white/[0.02] px-3 py-2 text-[12.5px] text-fg-3">
+      <Info className="mt-0.5 size-3.5 shrink-0" />
+      <span>
+        Set at each launch ({plan.profile ? `${plan.profile === "offline" ? "offline" : "online"} profile` : "no profile"}): {keys.slice(0, 8).join(", ")}
+        {keys.length > 8 ? ` and ${keys.length - 8} more` : ""}. Change them in Profiles &amp; overrides or Settings → Play profiles.
+      </span>
     </div>
   );
 }

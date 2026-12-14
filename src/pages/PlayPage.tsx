@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import { LaunchProfileNote } from "@/components/build/LaunchProfileNote";
 import {
   Archive,
   ArrowDown,
@@ -171,6 +172,9 @@ function Hero({ build }: { build: Build }) {
                 Manage
               </Button>
               <BuildMenu build={build} className="size-14 rounded-2xl" />
+            </div>
+            <div className="-ml-2 mt-2">
+              <LaunchProfileNote build={build} />
             </div>
           </div>
         </Cover>

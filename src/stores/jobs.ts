@@ -3,6 +3,7 @@ import type { Job } from "@/data/types";
 import { nb } from "@/backend/native";
 import { uid } from "@/lib/rng";
 import { useApp } from "./app";
+import { notify } from "@/lib/notify";
 import { toast, useUi } from "./ui";
 
 export type NewJob = Pick<Job, "kind" | "title"> & Partial<Omit<Job, "id" | "kind" | "title">>;
@@ -52,7 +53,7 @@ export const useJobs = create<JobsState>()((set, get) => ({
     if (!job || job.state === "done") return;
     if (result.ok) {
       set((s) => ({ jobs: s.jobs.map((j) => (j.id === id ? { ...j, state: "done", progress: 1, finishedAt: Date.now() } : j)) }));
-      if (useUi.getState().panel !== "activity") toast({ title: result.msg ?? job.doneMsg ?? `${job.title} finished`, tone: "ok" });
+      if (useUi.getState().panel !== "activity") notify("downloads", { title: result.msg ?? job.doneMsg ?? `${job.title} finished`, tone: "ok" }, `job-${id}`);
     } else {
       set((s) => ({ jobs: s.jobs.map((j) => (j.id === id ? { ...j, state: "failed", error: result.error, finishedAt: Date.now() } : j)) }));
       const again = retryHandlers.get(id);

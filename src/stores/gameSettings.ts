@@ -241,7 +241,7 @@ export function activeShader(kind: ShaderBackend, text: string, file: string): s
 }
 
 export async function setActiveShader(buildId: string, kind: ShaderBackend, file: string, pack: string | null) {
-  const cur = (await loadFile(buildId, file))?.text ?? "";
+  const cur = (await loadFile(buildId, file, true))?.text ?? ""; // fresh: the game rewrites this file
   let text = cur;
   if (kind === "optifine") text = upsertFlat(text, file, "shaderPack", pack ?? "OFF");
   else {

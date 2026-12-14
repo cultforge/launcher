@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, ChevronDown, Copy, Square, Terminal } from "lucide-react";
 import { Cover } from "@/components/ui/Art";
@@ -11,12 +11,14 @@ import { clock, timeOfDay } from "@/lib/format";
 import { useNow } from "@/lib/hooks";
 import { useApp } from "@/stores/app";
 import { LAUNCH_STEPS, useSession, type LogLine } from "@/stores/session";
+import { useUi } from "@/stores/ui";
 
 const LEVEL_TONE: Record<LogLine["level"], string> = { INFO: "text-fg-3", WARN: "text-warn", ERROR: "text-bad" };
 
 function LogConsole() {
   const logs = useSession((s) => s.logs);
-  const [level, setLevel] = useState<"all" | "warn">("all");
+  const level = useUi((s) => s.prefs.consoleLevel);
+  const setLevel = (v: "all" | "warn") => useUi.getState().setPref("consoleLevel", v);
   const ref = useRef<HTMLDivElement>(null);
   const shown = useMemo(() => (level === "all" ? logs : logs.filter((l) => l.level !== "INFO")), [logs, level]);
   useEffect(() => {

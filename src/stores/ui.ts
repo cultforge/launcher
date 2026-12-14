@@ -1,10 +1,13 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { uid } from "@/lib/rng";
+import { cleanGame, cleanPref, DEFAULT_PREFS, migratePrefs, PREFS_VERSION, sanitizePrefs, type Accent, type Prefs } from "@/lib/options/prefsSchema";
+import type { GameModel } from "@/lib/options/profiles";
 
-export type Accent = "ember" | "volt" | "ion" | "bloom" | "aurum";
+export type { Accent, Prefs };
+export { DEFAULT_PREFS };
 
-export const ACCENTS: { id: Accent; name: string; hex: string }[] = [
+export const ACCENTS: { id: Exclude<Accent, "custom">; name: string; hex: string }[] = [
   { id: "ember", name: "Ember", hex: "#ff6b2c" },
   { id: "volt", name: "Volt", hex: "#c4f542" },
   { id: "ion", name: "Ion", hex: "#46b6ff" },
@@ -26,61 +29,13 @@ export interface Toast {
   image?: string;
 }
 
-export interface Prefs {
-  accent: Accent;
-  surface: "oled" | "dim";
-  motion: "full" | "reduced";
-  afterLaunch: "hide" | "minimize" | "keep";
-  defaultMemoryMB: number;
-  defaultJava: "auto" | "17" | "21";
-  autoJava: boolean;
-  concurrentDownloads: number;
-  music: boolean;
-  startOnBoot: boolean;
-  autoUpdate: boolean;
-  weeklyBackups: boolean;
-  notifyUpdates: boolean;
-  notifyFriends: boolean;
-  notifyGuild: boolean;
-  osNotifications: boolean;
-  telemetry: boolean;
-  /** Tenor API key for the GIF picker (empty = GIF search off). */
-  tenorKey: string;
-  /** Discord server shown on Home (id or widget link). */
-  discordSource: string;
-  /** Splash screen on start. */
-  splash: boolean;
-  /** Bottom-right status tray. */
-  tray: boolean;
-}
-
-const DEFAULT_PREFS: Prefs = {
-  accent: "ember",
-  surface: "oled",
-  motion: "full",
-  afterLaunch: "hide",
-  defaultMemoryMB: 6144,
-  defaultJava: "auto",
-  autoJava: true,
-  concurrentDownloads: 3,
-  music: false,
-  startOnBoot: false,
-  autoUpdate: true,
-  weeklyBackups: true,
-  notifyUpdates: true,
-  notifyFriends: true,
-  notifyGuild: true,
-  osNotifications: false,
-  telemetry: false,
-  tenorKey: "",
-  discordSource: "",
-  splash: true,
-  tray: true,
-};
-
 interface UiState {
   prefs: Prefs;
   setPref: <K extends keyof Prefs>(key: K, value: Prefs[K]) => void;
+  /** Change the game profiles (validated before it's stored). */
+  setGame: (fn: (g: GameModel) => GameModel) => void;
+  /** Put a group's options back to their defaults. */
+  resetPrefs: (keys: (keyof Prefs)[]) => void;
   palette: boolean;
   setPalette: (open: boolean) => void;
   panel: Panel;
@@ -103,7 +58,9 @@ export const useUi = create<UiState>()(
   persist(
     (set, get) => ({
       prefs: DEFAULT_PREFS,
-      setPref: (key, value) => set((s) => ({ prefs: { ...s.prefs, [key]: value } })),
+      setPref: (key, value) => set((s) => ({ prefs: { ...s.prefs, [key]: cleanPref(key, value) } })),
+      setGame: (fn) => set((s) => ({ prefs: { ...s.prefs, game: cleanGame(fn(s.prefs.game)) } })),
+      resetPrefs: (keys) => set((s) => ({ prefs: { ...s.prefs, ...Object.fromEntries(keys.map((k) => [k, DEFAULT_PREFS[k]])) } })),
       palette: false,
       setPalette: (open) => set({ palette: open }),
       panel: null,
@@ -129,10 +86,12 @@ export const useUi = create<UiState>()(
     }),
     {
       name: "cultforge.gen3.ui",
+      version: PREFS_VERSION,
       partialize: (s) => ({ prefs: s.prefs }),
+      migrate: (persisted, version) => ({ prefs: migratePrefs((persisted as { prefs?: unknown } | undefined)?.prefs, version) }),
       merge: (persisted, current) => ({
         ...current,
-        prefs: { ...DEFAULT_PREFS, ...((persisted as { prefs?: Partial<Prefs> } | undefined)?.prefs ?? {}) },
+        prefs: sanitizePrefs((persisted as { prefs?: unknown } | undefined)?.prefs),
       }),
     },
   ),

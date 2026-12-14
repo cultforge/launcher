@@ -16,13 +16,14 @@
   --color-ink-2: var(--s-2);
   --color-ink-3: var(--s-3);
   --color-ink-4: var(--s-4);
-  --color-line: rgb(255 255 255 / 0.07);
-  --color-line-2: rgb(255 255 255 / 0.12);
+  --color-line: var(--t-line);
+  --color-line-2: var(--t-line-2);
 
-  --color-fg: #f3f3f5;
-  --color-fg-2: #a6a6b1;
-  --color-fg-3: #6e6e7a;
-  --color-fg-4: #46464f;
+  --color-fg: var(--t-fg);
+  --color-fg-2: var(--t-fg-2);
+  --color-fg-3: var(--t-fg-3);
+  --color-fg-4: var(--t-fg-4);
+  --color-white: var(--t-white);
 
   --color-accent: var(--a);
   --color-accent-ink: var(--a-ink);
@@ -41,6 +42,70 @@
   --s-2: #0c0c0f;
   --s-3: #141418;
   --s-4: #1d1d23;
+  --t-line: rgb(255 255 255 / 0.07);
+  --t-line-2: rgb(255 255 255 / 0.12);
+  --t-fg: #f3f3f5;
+  --t-fg-2: #a6a6b1;
+  --t-fg-3: #6e6e7a;
+  --t-fg-4: #46464f;
+  /* Tints (bg-white/[0.06] …) are drawn with this: white on dark, ink on light. */
+  --t-white: #ffffff;
+}
+
+/* Light theme: surfaces go light, tints and text go dark. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --s-void: #f3f3f6;
+  --s-1: #ffffff;
+  --s-2: #f7f7f9;
+  --s-3: #ececf1;
+  --s-4: #e1e1e8;
+  --t-line: rgb(10 10 20 / 0.09);
+  --t-line-2: rgb(10 10 20 / 0.16);
+  --t-fg: #121218;
+  --t-fg-2: #45454f;
+  --t-fg-3: #6b6b77;
+  --t-fg-4: #9a9aa6;
+  --t-white: #0b0b12;
+}
+
+/* High contrast: brighter text, stronger lines. */
+:root[data-contrast="high"] {
+  --t-line: rgb(255 255 255 / 0.2);
+  --t-line-2: rgb(255 255 255 / 0.32);
+  --t-fg-2: #d4d4dc;
+  --t-fg-3: #b2b2bc;
+  --t-fg-4: #8a8a96;
+}
+:root[data-contrast="high"][data-theme="light"] {
+  --t-line: rgb(0 0 0 / 0.28);
+  --t-line-2: rgb(0 0 0 / 0.42);
+  --t-fg: #000000;
+  --t-fg-2: #202028;
+  --t-fg-3: #34343e;
+  --t-fg-4: #50505a;
+}
+
+/* Focus rings for mouse users too. */
+:root[data-focus="always"] :focus {
+  outline: 2px solid var(--a);
+  outline-offset: 2px;
+}
+
+/* Reduce transparency: frosted glass becomes solid. */
+:root[data-glass="off"] .glass::before {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: var(--s-2);
+}
+
+/* Sidebar on the right. */
+:root[data-rail="right"] #shell-row {
+  flex-direction: row-reverse;
+}
+:root[data-rail="right"] nav[aria-label="Primary"] {
+  border-right-width: 0;
+  border-left-width: 1px;
 }
 
 :root[data-surface="dim"] {
@@ -64,6 +129,9 @@ body,
   height: 100%;
 }
 
+/* html and #root too: index.html paints them black before the app loads. */
+html,
+#root,
 body {
   background: var(--color-void);
   color: var(--color-fg);

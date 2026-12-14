@@ -1,6 +1,9 @@
 import { lazy, Suspense, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Bell, Box, CloudUpload, Coffee, FolderOpen, Gamepad2, HardDrive, Info, Keyboard, Layers, Palette, Trash, User } from "lucide-react";
+import { Accessibility, Bell, Box, CloudUpload, Gamepad2, HardDrive, Info, Keyboard, Layers, MousePointerClick, Palette, Search, Shield, SlidersHorizontal, User, Wrench } from "lucide-react";
+import { AdvancedTools, SoundTest, StorageCard } from "@/components/settings/options/Custom";
+import { Group, GroupRows, keysOf, SearchResults } from "@/components/settings/options/PrefRows";
+import { GameDefaultsEditor, PlayProfiles, Presets } from "@/components/settings/options/Profiles";
 import { DiscordWidget } from "@/components/discord/DiscordWidget";
 import { CloudBackup } from "@/components/settings/CloudBackup";
 import { PasswordSection, ProfileIdentity, SessionSection, SignInMethods } from "@/components/settings/AccountManage";
@@ -14,37 +17,128 @@ import { RankingsCard, StandingCard } from "@/components/standing/Standing";
 import { useProfile } from "@/stores/profile";
 import { RankBadge, RankLadder } from "@/components/ui/Rank";
 import { Modal, ModalHeader } from "@/components/ui/Overlay";
-import { dataDirLabel, platformName } from "@/lib/platform";
 import { useAchievements, useMyRank } from "@/stores/achievements";
 import { AchievementsPanel } from "@/components/achievements/Achievements";
 import { SHORTCUTS } from "@/components/shell/GlobalModals";
 import { Cover } from "@/components/ui/Art";
-import { Button, HoldButton } from "@/components/ui/Button";
-import { Avatar, Card, Chip, Row, Segmented, Slider, Switch } from "@/components/ui/kit";
+import { Button } from "@/components/ui/Button";
+import { Avatar, Card, Chip, Row, Switch } from "@/components/ui/kit";
 import { Kbd } from "@/components/ui/Tooltip";
 import { native } from "@/backend/tauri";
 import { copy } from "@/lib/actions";
 import { cn } from "@/lib/cn";
-import { useApp } from "@/stores/app";
-import { desktopOnly } from "@/lib/instanceActions";
-import { installJava } from "@/stores/native";
 import { useNav, type Route, type SettingsSection } from "@/stores/nav";
 import { useSocial } from "@/stores/social";
-import { ACCENTS, toast, useUi } from "@/stores/ui";
+import { useUi } from "@/stores/ui";
 
 type SettingsRoute = Extract<Route, { to: "settings" }>;
 
-const SECTIONS: { id: SettingsSection; label: string; icon: ReactNode }[] = [
+type Shown = Exclude<SettingsSection, "java" | "storage">;
+const SECTIONS: { id: Shown; label: string; icon: ReactNode }[] = [
   { id: "appearance", label: "Appearance", icon: <Palette className="size-4" /> },
-  { id: "game", label: "Game defaults", icon: <Gamepad2 className="size-4" /> },
-  { id: "java", label: "Java", icon: <Coffee className="size-4" /> },
-  { id: "storage", label: "Storage", icon: <HardDrive className="size-4" /> },
+  { id: "behaviour", label: "Behaviour", icon: <MousePointerClick className="size-4" /> },
+  { id: "game", label: "Game", icon: <Gamepad2 className="size-4" /> },
+  { id: "profiles", label: "Play profiles", icon: <SlidersHorizontal className="size-4" /> },
+  { id: "downloads", label: "Downloads & storage", icon: <HardDrive className="size-4" /> },
   { id: "notifications", label: "Notifications", icon: <Bell className="size-4" /> },
+  { id: "privacy", label: "Privacy", icon: <Shield className="size-4" /> },
+  { id: "accessibility", label: "Accessibility", icon: <Accessibility className="size-4" /> },
+  { id: "advanced", label: "Advanced", icon: <Wrench className="size-4" /> },
   { id: "account", label: "Account", icon: <User className="size-4" /> },
   { id: "backup", label: "Backup", icon: <CloudUpload className="size-4" /> },
   { id: "shortcuts", label: "Shortcuts", icon: <Keyboard className="size-4" /> },
   { id: "about", label: "About", icon: <Info className="size-4" /> },
 ];
+
+/** Old links: Java now lives in Game, Storage in Downloads. */
+const ALIAS: Partial<Record<SettingsSection, Shown>> = { java: "game", storage: "downloads" };
+
+function Appearance() {
+  return (
+    <Group title="Appearance" hint="Theme, colour, size and what's behind every page." keys={keysOf("appearance")}>
+      <GroupRows group="appearance" />
+    </Group>
+  );
+}
+
+function Behaviour() {
+  return (
+    <Group title="Behaviour" hint="Starting, closing, and what CultForge does while you play." keys={keysOf("behaviour")}>
+      <GroupRows group="behaviour" />
+    </Group>
+  );
+}
+
+function Game() {
+  return (
+    <>
+      <Group title="Java and memory" hint="Used for new builds and every launch. Each build can override these on its own page." keys={["defaultMemoryMB", "autoJava", "javaPath", "defaultJvmArgs", "wrapper"]}>
+        <GroupRows group="game" only={["defaultMemoryMB", "autoJava", "javaPath", "defaultJvmArgs", "wrapper"]} />
+      </Group>
+      <Group title="Window" hint="For new builds." keys={["defaultResolution", "defaultFullscreen"]}>
+        <GroupRows group="game" only={["defaultResolution", "defaultFullscreen"]} />
+      </Group>
+      <Group title="After the game closes" keys={["crashOpenLog", "crashSafeMode", "screenshotNotice"]}>
+        <GroupRows group="game" only={["crashOpenLog", "crashSafeMode", "screenshotNotice"]} />
+      </Group>
+      <Presets />
+      <GameDefaultsEditor />
+    </>
+  );
+}
+
+function Downloads() {
+  return (
+    <>
+      <Group title="Downloads" hint="Applies to Minecraft, Java, loaders, mods and guild files." keys={keysOf("downloads")}>
+        <GroupRows group="downloads" />
+      </Group>
+      <section className="mb-8">
+        <h2 className="text-[20px] font-semibold tracking-tight">Storage</h2>
+        <p className="mt-1 text-[13px] text-fg-3">Measured from the folders on this PC.</p>
+        <Card className="mt-4 px-5 py-1">
+          <StorageCard />
+        </Card>
+      </section>
+    </>
+  );
+}
+
+function Notifications() {
+  return (
+    <Group title="Notifications" hint="Pick what reaches you, when, and how it sounds." keys={keysOf("notifications")}>
+      <GroupRows group="notifications" />
+      <SoundTest />
+    </Group>
+  );
+}
+
+function Privacy() {
+  return (
+    <Group title="Privacy" hint="What others see of you, and who reaches you." keys={keysOf("privacy")}>
+      <GroupRows group="privacy" />
+    </Group>
+  );
+}
+
+function Access() {
+  return (
+    <Group title="Accessibility" hint="Contrast, text, focus and sound. Motion and interface size are in Appearance." keys={keysOf("accessibility")}>
+      <GroupRows group="accessibility" />
+    </Group>
+  );
+}
+
+function Advanced() {
+  return (
+    <>
+      <Group title="Advanced" keys={["consoleLevel"]}>
+        <GroupRows group="advanced" />
+        <AdvancedTools />
+      </Group>
+    </>
+  );
+}
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
@@ -53,219 +147,6 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
       {hint && <p className="mt-1 text-[13px] text-fg-3">{hint}</p>}
       <Card className="mt-4 px-5 py-1">{children}</Card>
     </section>
-  );
-}
-
-function Appearance() {
-  const prefs = useUi((s) => s.prefs);
-  const set = useUi((s) => s.setPref);
-  return (
-    <>
-      <Section title="Appearance" hint="CultForge is built for dark rooms and OLED screens.">
-        <div className="border-b border-line py-5">
-          <div className="text-[13px] font-medium">Accent</div>
-          <div className="mt-0.5 text-[12px] text-fg-3">Used for Play, progress and anything you can act on.</div>
-          <div className="mt-4 flex gap-3">
-            {ACCENTS.map((a) => {
-              const on = prefs.accent === a.id;
-              return (
-                <button key={a.id} type="button" onClick={() => set("accent", a.id)} className="group flex flex-col items-center gap-2">
-                  <span
-                    className={cn("relative grid size-12 place-items-center rounded-2xl transition-transform group-hover:scale-105", on && "ring-2 ring-offset-4 ring-offset-ink-1")}
-                    style={{ background: `radial-gradient(120% 120% at 30% 20%, ${a.hex}, color-mix(in oklab, ${a.hex} 40%, black))`, ...(on ? { ["--tw-ring-color" as string]: a.hex } : {}) }}
-                  >
-                    {on && <motion.span layoutId="accent-dot" className="size-2 rounded-full bg-black/70" />}
-                  </span>
-                  <span className={cn("text-[11.5px]", on ? "font-semibold text-fg" : "text-fg-3")}>{a.name}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-        <div className="border-b border-line py-5">
-          <div className="text-[13px] font-medium">Surfaces</div>
-          <div className="mt-0.5 text-[12px] text-fg-3">Pure black turns pixels fully off on OLED displays.</div>
-          <div className="mt-4 grid max-w-[520px] grid-cols-2 gap-3">
-            {(
-              [
-                ["oled", "Pure black", "#000000", "#0c0c0f"],
-                ["dim", "Dim", "#0b0b0e", "#17171c"],
-              ] as const
-            ).map(([id, label, bg, card]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => set("surface", id)}
-                className={cn("overflow-hidden rounded-xl border text-left transition-colors", prefs.surface === id ? "border-accent" : "border-line-2 hover:border-fg-4")}
-              >
-                <div className="h-20 p-3" style={{ background: bg }}>
-                  <div className="h-3 w-16 rounded" style={{ background: card }} />
-                  <div className="mt-2 h-8 rounded-lg" style={{ background: card }} />
-                </div>
-                <div className="flex items-center justify-between border-t border-line px-3 py-2 text-[12.5px]">
-                  {label}
-                  {prefs.surface === id && <Chip tone="accent" className="h-5">On</Chip>}
-                </div>
-              </button>
-            ))}
-          </div>
-        </div>
-        <Row title="Motion" hint="Reduced keeps fades and drops slides, springs and parallax.">
-          <Segmented
-            size="sm"
-            value={prefs.motion}
-            onChange={(v) => set("motion", v)}
-            options={[
-              { value: "full", label: "Full" },
-              { value: "reduced", label: "Reduced" },
-            ]}
-          />
-        </Row>
-        <Row title="Lobby music" hint="Plays quietly in the launcher, stops when the game starts.">
-          <Switch checked={prefs.music} onChange={(v) => set("music", v)} />
-        </Row>
-        <Row title="Splash screen" hint="The CultForge intro while the launcher starts its services.">
-          <Switch checked={prefs.splash} onChange={(v) => set("splash", v)} />
-        </Row>
-        <Row title="Status tray" hint="The small always-on bar at the bottom right: connection, downloads, friends, Discord, memory.">
-          <Switch checked={prefs.tray} onChange={(v) => set("tray", v)} />
-        </Row>
-      </Section>
-    </>
-  );
-}
-
-function GameDefaults() {
-  const prefs = useUi((s) => s.prefs);
-  const set = useUi((s) => s.setPref);
-  return (
-    <Section title="Game defaults" hint="Used for new builds. Each build can override these.">
-      <Row title="Memory for new builds">
-        <div className="w-[300px]">
-          <div className="mb-1 text-right text-[13px] font-semibold tabular">{prefs.defaultMemoryMB / 1024} GB</div>
-          <Slider value={prefs.defaultMemoryMB} min={2048} max={16384} step={512} band={[4096, 8192]} onChange={(v) => set("defaultMemoryMB", v)} />
-        </div>
-      </Row>
-      <Row title="While you play" hint="What CultForge does after the game window opens.">
-        <Segmented
-          size="sm"
-          value={prefs.afterLaunch}
-          onChange={(v) => set("afterLaunch", v)}
-          options={[
-            { value: "hide", label: "Hide to tray" },
-            { value: "minimize", label: "Minimize" },
-            { value: "keep", label: "Stay open" },
-          ]}
-        />
-      </Row>
-      <Row title="Parallel downloads" hint="More is faster on good connections.">
-        <Segmented size="sm" value={String(prefs.concurrentDownloads)} onChange={(v) => set("concurrentDownloads", Number(v))} options={["1", "2", "3", "4"].map((n) => ({ value: n, label: n }))} />
-      </Row>
-      <Row title="Weekly world backups" hint="Keeps the last 5 per build.">
-        <Switch checked={prefs.weeklyBackups} onChange={(v) => set("weeklyBackups", v)} />
-      </Row>
-      <Row title="Start with Windows">
-        <Switch checked={prefs.startOnBoot} onChange={(v) => set("startOnBoot", v)} />
-      </Row>
-    </Section>
-  );
-}
-
-function Java() {
-  const prefs = useUi((s) => s.prefs);
-  const set = useUi((s) => s.setPref);
-  const runtimes = useApp((s) => s.java);
-  const missing = [21, 17, 8].filter((m) => !runtimes.some((j) => j.major === m));
-  const getJava = (major: number) => (native ? void installJava(major) : desktopOnly("Installing Java"));
-  return (
-    <Section title="Java" hint="Minecraft needs Java. CultForge picks the right version for each build.">
-      <Row title="Download Java when a build needs it" hint="Installs Temurin runtimes into CultForge's own folder.">
-        <Switch checked={prefs.autoJava} onChange={(v) => set("autoJava", v)} />
-      </Row>
-      <Row title="Default runtime">
-        <Segmented
-          size="sm"
-          value={prefs.defaultJava}
-          onChange={(v) => set("defaultJava", v)}
-          options={[
-            { value: "auto", label: "Match the version" },
-            { value: "17", label: "Java 17" },
-            { value: "21", label: "Java 21" },
-          ]}
-        />
-      </Row>
-      <div className="py-4">
-        <div className="mb-2 text-[13px] font-medium">Installed runtimes</div>
-        <div className="divide-y divide-line rounded-xl border border-line">
-          {runtimes.map((j) => (
-            <div key={j.path} className="flex items-center gap-3 px-3 py-2.5 text-[12.5px]">
-              <Coffee className="size-4 text-fg-3" />
-              <span className="w-20 font-medium">Java {j.major}</span>
-              <span className="font-mono text-fg-3">{j.version}</span>
-              <span className="flex-1 truncate font-mono text-[11px] text-fg-4">{j.path}</span>
-              <Chip className="h-5" tone={j.managed ? "ok" : "neutral"}>
-                {j.managed ? "Managed" : "System"}
-              </Chip>
-            </div>
-          ))}
-        </div>
-        {!runtimes.length && <div className="rounded-xl border border-line px-3 py-4 text-[12.5px] text-fg-3">No Java found yet. CultForge downloads one the first time you play.</div>}
-        {missing.length > 0 && (
-          <div className="mt-3 flex flex-wrap gap-2">
-            {missing.map((m) => (
-              <Button key={m} size="sm" variant="secondary" onClick={() => getJava(m)}>
-                Get Java {m}
-              </Button>
-            ))}
-          </div>
-        )}
-      </div>
-    </Section>
-  );
-}
-
-function Storage() {
-  return (
-    <Section title="Storage" hint="Where builds and downloads live.">
-      {[
-        ["Builds", `${dataDirLabel}/instances`, "9.8 GB"],
-        ["Shared cache", `${dataDirLabel}/cache`, "2.1 GB"],
-        ["Java runtimes", `${dataDirLabel}/runtimes`, "640 MB"],
-      ].map(([label, path, used]) => (
-        <Row key={label} title={label} hint={<span className="font-mono text-[11.5px]">{path}</span>}>
-          <span className="text-[12.5px] text-fg-3 tabular">{used}</span>
-          <Button size="sm" variant="ghost" icon={<FolderOpen className="size-3.5" />} onClick={() => copy(path, "Path copied")}>
-            Open
-          </Button>
-        </Row>
-      ))}
-      <Row title="Clear download cache" hint="Files are re-downloaded and re-verified when needed. Your builds aren't touched.">
-        <HoldButton size="sm" icon={<Trash className="size-3.5" />} onConfirm={() => toast({ title: "Cleared 2.1 GB of cache", tone: "ok" })}>
-          Hold to clear
-        </HoldButton>
-      </Row>
-    </Section>
-  );
-}
-
-function Notifications() {
-  const prefs = useUi((s) => s.prefs);
-  const set = useUi((s) => s.setPref);
-  return (
-    <Section title="Notifications">
-      <Row title="Build and mod updates" hint="When a guild publishes a release or your mods have new versions.">
-        <Switch checked={prefs.notifyUpdates} onChange={(v) => set("notifyUpdates", v)} />
-      </Row>
-      <Row title="Friends" hint="Requests, and friends starting a game you can join.">
-        <Switch checked={prefs.notifyFriends} onChange={(v) => set("notifyFriends", v)} />
-      </Row>
-      <Row title="Guild news and events" hint="Pinned posts and event reminders.">
-        <Switch checked={prefs.notifyGuild} onChange={(v) => set("notifyGuild", v)} />
-      </Row>
-      <Row title={`${platformName} notifications`} hint="Show them even while CultForge is in the tray.">
-        <Switch checked={prefs.osNotifications} onChange={(v) => set("osNotifications", v)} />
-      </Row>
-    </Section>
   );
 }
 
@@ -397,9 +278,6 @@ function About() {
         <Row title="Check for updates on start" hint="A minute after CultForge opens, it checks for a new release and lets you know. Installing is up to you.">
           <Switch checked={prefs.autoUpdate} onChange={(v) => set("autoUpdate", v)} />
         </Row>
-        <Row title="Share anonymous usage data" hint="Crash counts and which pages are used. Never your worlds or files.">
-          <Switch checked={prefs.telemetry} onChange={(v) => set("telemetry", v)} />
-        </Row>
         <Row title="Licenses and legal" hint="End user license, terms, privacy policy and open-source notices for this build.">
           <Button size="sm" variant="ghost" onClick={() => setLegal(true)}>
             View
@@ -434,22 +312,31 @@ function AchToastSwitch() {
 
 export function SettingsPage({ route }: { route: SettingsRoute }) {
   const replace = useNav((s) => s.replace);
-  const section = route.section ?? "appearance";
+  const section: Shown = ALIAS[route.section ?? "appearance"] ?? (route.section as Shown) ?? "appearance";
+  const [q, setQ] = useState("");
+  const searching = q.trim().length > 0;
   return (
     <div className="mx-auto flex max-w-[1100px] gap-10 px-8 pb-36 pt-7">
       <nav className="sticky top-7 h-fit w-[200px] shrink-0">
         <h1 className="mb-4 px-2 text-[26px] font-semibold tracking-[-0.02em]">Settings</h1>
+        <label className="mb-3 flex h-9 items-center gap-2 rounded-lg border border-line bg-ink-2 px-2.5 focus-within:border-line-2">
+          <Search className="size-3.5 text-fg-3" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setQ("")} placeholder="Search options" aria-label="Search options" className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-fg-4" />
+        </label>
         <div className="space-y-0.5">
           {SECTIONS.map((s) => {
-            const on = s.id === section;
+            const on = !searching && s.id === section;
             return (
               <button
                 key={s.id}
                 type="button"
-                onClick={() => replace({ to: "settings", section: s.id })}
+                onClick={() => {
+                  setQ("");
+                  replace({ to: "settings", section: s.id });
+                }}
                 className={cn("relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition-colors", on ? "text-fg" : "text-fg-3 hover:text-fg-2")}
               >
-                {on && <motion.span layoutId="settings-active" className="absolute inset-0 rounded-lg bg-white/[0.06]" transition={{ type: "spring", bounce: 0.15, duration: 0.35 }} />}
+                {on && <motion.span layoutId="settings-active" className="absolute inset-0 rounded-lg bg-white/[0.06]" transition={{ duration: 0.2, ease: "easeOut" }} />}
                 <span className="relative">{s.icon}</span>
                 <span className="relative">{s.label}</span>
               </button>
@@ -459,16 +346,29 @@ export function SettingsPage({ route }: { route: SettingsRoute }) {
       </nav>
       <div className="min-w-0 flex-1">
         <AnimatePresence mode="wait" initial={false}>
-          <motion.div key={section} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.15 }}>
-            {section === "appearance" && <Appearance />}
-            {section === "game" && <GameDefaults />}
-            {section === "java" && <Java />}
-            {section === "storage" && <Storage />}
-            {section === "notifications" && <Notifications />}
-            {section === "account" && <Account />}
-            {section === "backup" && <CloudBackup />}
-            {section === "shortcuts" && <Shortcuts />}
-            {section === "about" && <About />}
+          <motion.div key={searching ? "search" : section} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12 }}>
+            {searching && (
+              <SearchResults
+                q={q}
+                onOpen={(g) => {
+                  setQ("");
+                  replace({ to: "settings", section: g });
+                }}
+              />
+            )}
+            {!searching && section === "appearance" && <Appearance />}
+            {!searching && section === "behaviour" && <Behaviour />}
+            {!searching && section === "game" && <Game />}
+            {!searching && section === "profiles" && <PlayProfiles />}
+            {!searching && section === "downloads" && <Downloads />}
+            {!searching && section === "notifications" && <Notifications />}
+            {!searching && section === "privacy" && <Privacy />}
+            {!searching && section === "accessibility" && <Access />}
+            {!searching && section === "advanced" && <Advanced />}
+            {!searching && section === "account" && <Account />}
+            {!searching && section === "backup" && <CloudBackup />}
+            {!searching && section === "shortcuts" && <Shortcuts />}
+            {!searching && section === "about" && <About />}
           </motion.div>
         </AnimatePresence>
       </div>
