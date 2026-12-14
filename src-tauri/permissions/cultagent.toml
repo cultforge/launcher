@@ -1,0 +1,9 @@
+[[permission]]
+identifier = "allow-cultagent-local-probe"
+description = "Find this PC's CultAgent: read the panel port from its config.yaml and check its loopback /health"
+commands.allow = ["cultagent_local_probe"]
+
+[[set]]
+identifier = "cultagent-local"
+description = "Detect the CultAgent controller panel running on this PC"
+permissions = ["allow-cultagent-local-probe"]

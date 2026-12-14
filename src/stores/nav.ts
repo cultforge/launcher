@@ -6,7 +6,7 @@ export type SpaceTab = "overview" | "achievements" | "titles";
 export type BuildTab = "overview" | "content" | "worlds" | "settings" | "backups";
 export type GuildTab = "home" | "chat" | "events" | "builds" | "servers" | "members" | "rankings" | "discord" | "manage";
 export type FriendsTab = "online" | "all" | "requests" | "find" | "chat";
-export type ServersTab = "list" | "party" | "lobby" | "nodes";
+export type ServersTab = "list" | "party" | "lobby" | "nodes" | "agent";
 export type SettingsSection = "appearance" | "game" | "java" | "storage" | "notifications" | "account" | "backup" | "shortcuts" | "about";
 
 export type Route =

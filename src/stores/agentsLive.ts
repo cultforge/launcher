@@ -424,8 +424,14 @@ const ACTION_LABEL: Record<string, string> = {
   "node.status": "Node status",
   "node.metrics": "Node metrics",
   "server.list": "List servers",
+  "server.config.read": "Read properties",
+  "server.config.update": "Change properties",
+  "builds.provision": "Install build",
 };
 export const actionLabel = (a: string) => ACTION_LABEL[a] ?? a;
+
+/** cf-agent answers `{ ok, command, data, error }`; the handler's own result is `data`. */
+export const commandData = (c?: AgentCommand): Row => asRow(dataOf(c?.result ?? {}));
 
 /** The launcher must pass `confirm: true` for these (server LAUNCHER_HIGH_RISK). */
 const HIGH_RISK = new Set(["server.stop", "server.restart", "server.config.update", "builds.provision", "server.player.ban"]);
@@ -703,13 +709,24 @@ function mockBind(node: AgentNode, t: BindTarget, primary: boolean) {
   return Promise.resolve();
 }
 
+/** What the preview's fake node answers (shaped like cf-agent's dispatch result). */
+const PREVIEW_RESULT: Record<string, Row> = {
+  "server.status": { ok: true, data: { state: "running", pid: 18244, uptime_seconds: 5400, players_online: 2 } },
+  "node.status": { ok: true, data: { running: true, servers: 1, network: "playit" } },
+  "server.list": { ok: true, data: { servers: [{ id: "skyforge", name: "Skyforge Co-op", state: "running", port: 25565 }] } },
+  "server.config.read": {
+    ok: true,
+    data: { properties: { motd: "Skyforge Co-op", "max-players": "6", difficulty: "normal", gamemode: "survival", pvp: "true", "white-list": "true", "view-distance": "10", "simulation-distance": "8", "spawn-protection": "16", "online-mode": "true", "rcon.password": "[redacted]" } },
+  },
+};
+
 function simulate(node: AgentNode, input: CommandInput): AgentCommand {
   const cmd: AgentCommand = { id: `c-${Math.random().toString(36).slice(2, 8)}`, nodeId: node.id, workloadId: input.workloadId, action: input.action, status: "queued", created: Date.now() };
   upsertCommand(cmd);
   useAgents.setState((s) => ({ inflight: { ...s.inflight, [cmd.id]: true } }));
   window.setTimeout(() => upsertCommand({ ...cmd, status: "dispatched" }), 900);
   window.setTimeout(() => {
-    const done = { ...cmd, status: node.status === "online" ? "succeeded" : "expired", finished: Date.now(), error: node.status === "online" ? undefined : "Command expired (agent offline or timed out)." };
+    const done = { ...cmd, status: node.status === "online" ? "succeeded" : "expired", finished: Date.now(), error: node.status === "online" ? undefined : "Command expired (agent offline or timed out).", result: node.status === "online" ? (PREVIEW_RESULT[input.action] ?? { ok: true }) : undefined };
     upsertCommand(done);
     useAgents.setState((s) => {
       const inflight = { ...s.inflight };

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Cpu, PartyPopper, Plus, Search, Server as ServerIcon, Wifi } from "lucide-react";
 import { native } from "@/backend/tauri";
+import { AgentController } from "@/components/agents/LocalAgent";
 import { NodesPanel } from "@/components/agents/NodesPanel";
 import { LanLobby } from "@/components/lobby/LanLobby";
 import { NetworkCheckWidget, NetworkWorldsWidget, RecentlyMetWidget } from "@/components/lobby/LobbyExtras";
@@ -30,6 +31,7 @@ const SUB: Record<ServersTab, string> = {
   party: "Get friends or guildmates together online and go into a server as one.",
   lobby: "Launchers on your network, who you can reach, and the worlds they host.",
   nodes: "The machines that host your servers, and what runs on them.",
+  agent: "",
 };
 
 export function ServersPage({ route }: { route: Extract<Route, { to: "servers" }> }) {
@@ -72,6 +74,8 @@ export function ServersPage({ route }: { route: Extract<Route, { to: "servers" }
   const nearby = useLobbyCount();
   const party = usePartyCount();
   const nodesOnline = useAgents((s) => s.nodes.filter((n) => n.status === "online").length);
+
+  if (tab === "agent") return <AgentController />;
 
   return (
     <div className="mx-auto max-w-[1280px] px-8 pb-36 pt-7 min-[1700px]:max-w-[2200px]">

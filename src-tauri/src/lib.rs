@@ -34,6 +34,7 @@ mod system_info;
 mod settings_backup;
 mod world_host;
 mod lan_lobby;
+mod cultagent_local;
 
 static PORT: Lazy<Mutex<u16>> = Lazy::new(|| {
     let listener = TcpListener::bind("127.0.0.1:0").expect("Failed to bind to free port");
@@ -471,6 +472,7 @@ pub fn run() {
             settings_backup::list_settings_backups,
             settings_backup::read_settings_backup,
             settings_backup::delete_settings_backup,
+            cultagent_local::cultagent_local_probe,
         ])
         .setup(move |app| {
             if cfg!(debug_assertions) {
