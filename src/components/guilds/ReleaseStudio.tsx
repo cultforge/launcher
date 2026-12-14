@@ -1,10 +1,11 @@
 /**
- * Release studio: publish a guild build release from one of your own builds.
- * Pick where it goes and where it comes from, see exactly what changes for
- * members, write the version and notes, review what members will see, then
- * publish through the job queue.
+ * Release studio: publish a guild build release. Pick where it goes and what
+ * the list starts from (the last release, one of your builds, or nothing),
+ * then add, remove and re-version mods, shaders and resource packs right
+ * here from Modrinth (required dependencies come along, marked), see exactly
+ * what changes for members, write the version and notes, review, publish.
  */
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   ArrowDownToLine,
@@ -13,8 +14,10 @@ import {
   Check,
   CircleCheck,
   CircleExclamationPoint,
+  FilePlus2,
   GitCompareArrows,
   ImagePlus,
+  Link2,
   Megaphone,
   Minus,
   PackageCheck,
@@ -22,39 +25,54 @@ import {
   RefreshCw,
   Rocket,
   RotateCcw,
+  RotateCw,
+  Search,
+  Trash2,
   TriangleExclamationPoint,
+  Undo2,
   X,
 } from "lucide-react";
+import { gameVersions } from "@/backend/modrinth";
+import { hueOf } from "@/backend/native";
 import { ReleaseBanner, ReleaseIcon } from "@/components/guilds/ReleaseArt";
 import { Cover } from "@/components/ui/Art";
 import { Button, Spinner } from "@/components/ui/Button";
-import { Chip, Input, Progress, Segmented, Switch } from "@/components/ui/kit";
+import { Chip, Glyph, Input, Progress, Segmented, Switch } from "@/components/ui/kit";
 import { Modal } from "@/components/ui/Overlay";
 import { Select } from "@/components/adminkit/forms";
-import type { Build, Guild, GuildRelease, ReleaseRef, ReleaseRefKind, SideSetting } from "@/data/types";
+import type { Build, Guild, GuildRelease, Loader, ReleaseRef, ReleaseRefKind, SideSetting, StoreProject } from "@/data/types";
 import { cn } from "@/lib/cn";
-import { LOADER_LABEL, ago, size } from "@/lib/format";
+import { compat } from "@/lib/compat";
+import { isInstalled, missingDeps, versionFits } from "@/lib/deps";
+import { LOADER_LABEL, ago, compact, size } from "@/lib/format";
 import { autoSides, bumpVersion, changeCount, diffRelease, draftChangelog, keepSideSettings, sideChanges, sideSetting, suggestBump, type Bump, type RefChange, type ReleaseDiff } from "@/lib/releaseDiff";
+import { useStoreSearch } from "@/lib/useStoreSearch";
 import { useApp } from "@/stores/app";
+import { getProject, loadDetail, resolvePlan, useCatalog } from "@/stores/catalog";
 import { useGuilds } from "@/stores/guilds";
 import { useJobs } from "@/stores/jobs";
 import { useNav } from "@/stores/nav";
-import { publishRelease, readImage, scanSource, type ImagePick, type PublishResult, type SourceScan } from "@/stores/publish";
+import { completeDeps, listKeys, publishRelease, readImage, refFor, refsFromPlan, scanSource, type ImagePick, type PublishResult, type SourceScan } from "@/stores/publish";
 
-type Step = "source" | "changes" | "details" | "review" | "publishing" | "done";
+type Step = "source" | "content" | "details" | "review" | "publishing" | "done";
+type Start = "release" | "build" | "empty";
+type Runtime = { mc: string; loader: Loader };
 const STEPS: { id: Step; label: string; hint: string }[] = [
-  { id: "source", label: "Source", hint: "What to publish" },
-  { id: "changes", label: "Changes", hint: "Against the last release" },
+  { id: "source", label: "Start", hint: "Where it goes, what it starts from" },
+  { id: "content", label: "Content", hint: "Add, remove, change versions" },
   { id: "details", label: "Details", hint: "Version and notes" },
   { id: "review", label: "Review", hint: "What members see" },
 ];
 const KIND_LABEL: Record<ReleaseRefKind, string> = { mod: "Mods", shader: "Shaders", resourcepack: "Resource packs" };
+const KINDS: ReleaseRefKind[] = ["mod", "shader", "resourcepack"];
+const LOADERS: Loader[] = ["fabric", "quilt", "forge", "neoforge", "vanilla"];
 const NEW = "__new";
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function ReleaseStudio({ open, guild, releaseId, onClose }: { open: boolean; guild: Guild; releaseId?: string; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   return (
-    <Modal open={open} onClose={() => !busy && onClose()} label="Release studio" className="max-w-[980px]">
+    <Modal open={open} onClose={() => !busy && onClose()} label="Release studio" className="max-w-[1040px]">
       {open && <Studio guild={guild} initialRelease={releaseId} onClose={onClose} onBusy={setBusy} />}
     </Modal>
   );
@@ -69,17 +87,24 @@ function Studio({ guild, initialRelease, onClose, onBusy }: { guild: Guild; init
   const [step, setStep] = useState<Step>("source");
   const [targetId, setTargetId] = useState<string>(initialRelease ?? releases[0]?.id ?? NEW);
   const target = releases.find((r) => r.id === targetId);
+  const [start, setStart] = useState<Start>(target ? "release" : locals.length ? "build" : "empty");
   const [sourceId, setSourceId] = useState<string>(() => pickSource(locals, releases.find((r) => r.id === (initialRelease ?? releases[0]?.id))));
   const source = locals.find((b) => b.id === sourceId);
   const [newName, setNewName] = useState("");
+  const [pickRt, setPickRt] = useState<Runtime>(() => (target ? { mc: target.mc, loader: target.loader } : { mc: "", loader: "fabric" }));
+  const runtime: Runtime = start === "release" && target ? { mc: target.mc, loader: target.loader } : start === "build" && source ? { mc: source.mc, loader: source.loader } : pickRt;
 
+  // The working list: what gets published.
   const [scan, setScan] = useState<SourceScan | null>(null);
   const [scanFor, setScanFor] = useState("");
   const [scanStep, setScanStep] = useState<{ label: string; frac: number } | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
+  const [deps, setDeps] = useState<{ busy: boolean; error?: string; added: number }>({ busy: false, added: 0 });
 
   const [version, setVersion] = useState("");
+  const [versionTouched, setVersionTouched] = useState(false);
   const [changelog, setChangelog] = useState("");
+  const [changelogTouched, setChangelogTouched] = useState(false);
   const [published, setPublished] = useState(true);
   const [publicCatalog, setPublicCatalog] = useState(false);
   const [announce, setAnnounce] = useState(true);
@@ -89,53 +114,84 @@ function Studio({ guild, initialRelease, onClose, onBusy }: { guild: Guild; init
   const [jobId, setJobId] = useState<string | null>(null);
   const [result, setResult] = useState<PublishResult | null>(null);
 
-  const runtimeChange = target && source && (target.mc !== source.mc || target.loader !== source.loader) ? `Moves to ${LOADER_LABEL[source.loader]} ${source.mc} (was ${LOADER_LABEL[target.loader]} ${target.mc})` : undefined;
-  const diff = useMemo<ReleaseDiff | null>(() => (scan ? diffRelease(target?.content ?? [], scan.refs) : null), [scan, target]);
+  const prev = useMemo(() => target?.content ?? [], [target]);
+  const runtimeChange = target && (target.mc !== runtime.mc || target.loader !== runtime.loader) ? `Moves to ${LOADER_LABEL[runtime.loader]} ${runtime.mc} (was ${LOADER_LABEL[target.loader]} ${target.mc})` : undefined;
+  const diff = useMemo<ReleaseDiff | null>(() => (scan ? diffRelease(prev, scan.refs) : null), [scan, prev]);
   const suggested: Bump = diff ? suggestBump(diff, !!runtimeChange) : "patch";
   const baseVersion = target?.version ?? "0.0.0";
-  const name = target?.name ?? (newName.trim() || source?.name || "");
+  const name = target?.name ?? (newName.trim() || (start === "build" ? source?.name : "") || "");
+  const fromLabel = start === "release" && target ? `${target.name} ${target.version}` : start === "build" && source ? source.name : "An empty list";
 
-  // A new source or target means a new scan and a fresh draft.
-  const scanKey = `${sourceId}|${targetId}`;
-  const runScan = async () => {
-    if (!source) return;
-    setScanError(null);
-    setScanStep({ label: "Reading files", frac: 0 });
+  // A new target, starting point or runtime means a fresh list.
+  const scanKey = `${targetId}|${start}|${start === "build" ? sourceId : ""}|${runtime.mc}|${runtime.loader}`;
+
+  /** Pull in whatever the list's mods need; quiet when nothing is missing. */
+  const checkDeps = async (refs: ReleaseRef[]) => {
+    setDeps((d) => ({ ...d, busy: true, error: undefined }));
     try {
-      const scanned = await scanSource(source.id, (label, frac) => setScanStep({ label, frac }));
-      // Client/server settings the publisher made on the last release stay on the same projects.
-      const s = { ...scanned, refs: keepSideSettings(target?.content ?? [], scanned.refs) };
-      const d = diffRelease(target?.content ?? [], s.refs);
-      const rc = target && (target.mc !== source.mc || target.loader !== source.loader) ? `Moved to ${LOADER_LABEL[source.loader]} ${source.mc}` : undefined;
-      setScan(s);
-      setScanFor(scanKey);
-      setVersion(target ? bumpVersion(target.version, suggestBump(d, !!rc)) : "1.0.0");
-      setChangelog(target ? draftChangelog(d, rc) : "- First release");
+      const out = await completeDeps(refs, runtime);
+      setScan((cur) => {
+        if (!cur) return cur;
+        // Keep edits made while this ran; take the learned `needs` and the additions.
+        const byKey = new Map(out.refs.map((r) => [refKey(r), r]));
+        const have = new Set(cur.refs.map(refKey));
+        return { ...cur, refs: [...cur.refs.map((r) => (r.needs ? r : { ...r, needs: byKey.get(refKey(r))?.needs })), ...out.added.filter((r) => !have.has(refKey(r)))] };
+      });
+      setDeps((d) => ({ busy: false, added: d.added + out.added.length }));
     } catch (e) {
-      setScanError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setScanStep(null);
+      setDeps((d) => ({ ...d, busy: false, error: errText(e) }));
     }
   };
 
-  const goChanges = () => {
-    setStep("changes");
-    if (scanFor !== scanKey) void runScan();
+  const loadList = async () => {
+    setScanError(null);
+    setDeps({ busy: false, added: 0 });
+    let next: SourceScan;
+    try {
+      if (start === "build") {
+        if (!source) return;
+        setScanStep({ label: "Reading files", frac: 0 });
+        const scanned = await scanSource(source.id, (label, frac) => setScanStep({ label, frac }));
+        // Client/server settings the publisher made on the last release stay on the same projects.
+        next = { ...scanned, refs: keepSideSettings(prev, scanned.refs) };
+      } else {
+        next = { refs: start === "release" ? prev.map((r) => ({ ...r })) : [], left: [], skipped: 0 };
+      }
+    } catch (e) {
+      setScanError(errText(e));
+      return;
+    } finally {
+      setScanStep(null);
+    }
+    setScan(next);
+    setScanFor(scanKey);
+    void checkDeps(next.refs);
   };
 
-  const setSides = (i: number, patch: SidesPatch) => setScan((cur) => cur && { ...cur, refs: cur.refs.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
+  const goContent = () => {
+    setStep("content");
+    if (scanFor !== scanKey) void loadList();
+  };
+  const goDetails = () => {
+    if (diff && !versionTouched) setVersion(target ? bumpVersion(target.version, suggested) : "1.0.0");
+    if (diff && !changelogTouched) setChangelog(target ? draftChangelog(diff, runtimeChange && `Moved to ${LOADER_LABEL[runtime.loader]} ${runtime.mc}`) : "- First release");
+    setStep("details");
+  };
+
+  const edit = (fn: (refs: ReleaseRef[]) => ReleaseRef[]) => setScan((cur) => cur && { ...cur, refs: fn(cur.refs) });
+  const setSides = (i: number, patch: SidesPatch) => edit((refs) => refs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
   const job = useJobs((s) => (jobId ? s.jobs.find((j) => j.id === jobId) : undefined));
   const publish = () => {
-    if (!source || !scan) return;
+    if (!scan) return;
     const { jobId: id, done } = publishRelease({
       guildId: guild.id,
       release: target,
       name,
       version: version.trim(),
-      mc: source.mc,
-      loader: source.loader,
-      hues: target?.hues ?? source.hues,
+      mc: runtime.mc,
+      loader: runtime.loader,
+      hues: target?.hues ?? source?.hues ?? guild.hues,
       changelog,
       published,
       publicCatalog: guild.canPublishPublic ? publicCatalog : undefined,
@@ -156,17 +212,18 @@ function Studio({ guild, initialRelease, onClose, onBusy }: { guild: Guild; init
 
   const versionClash = !!target && version.trim() === target.version;
   const canNext: Record<Step, boolean> = {
-    source: !!source && (!!target || newName.trim().length >= 2),
-    changes: !!scan && scanFor === scanKey && !scanStep,
+    source: (!!target || newName.trim().length >= 2) && (start !== "build" || !!source) && (start !== "release" || !!target) && !!runtime.mc,
+    content: !!scan && scanFor === scanKey && !scanStep && !deps.busy && scan.refs.length > 0,
     details: /\S/.test(version) && !versionClash,
     review: true,
     publishing: false,
     done: false,
   };
-  const order: Step[] = ["source", "changes", "details", "review"];
+  const order: Step[] = ["source", "content", "details", "review"];
   const idx = order.indexOf(step);
   const next = () => {
-    if (step === "source") return goChanges();
+    if (step === "source") return goContent();
+    if (step === "content") return goDetails();
     if (step === "review") return publish();
     setStep(order[idx + 1]);
   };
@@ -181,7 +238,7 @@ function Studio({ guild, initialRelease, onClose, onBusy }: { guild: Guild; init
   };
 
   return (
-    <div className="grid h-[min(720px,86vh)] grid-cols-[250px_minmax(0,1fr)]">
+    <div className="grid h-[min(760px,88vh)] grid-cols-[236px_minmax(0,1fr)]">
       {/* Rail: the release's banner and icon, then the steps. */}
       <aside className="flex min-h-0 flex-col border-r border-line bg-black">
         <ReleaseBanner release={art} className="h-[132px] shrink-0" dim={0.7}>
@@ -191,7 +248,7 @@ function Studio({ guild, initialRelease, onClose, onBusy }: { guild: Guild; init
               <div className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-accent">Release studio</div>
               <div className="truncate text-[14px] font-semibold">{art.name}</div>
               <div className="truncate font-mono text-[11px] text-fg-3">
-                {step === "done" ? `${version} · ${published ? "live" : "draft"}` : target ? `${target.version}${version && step !== "source" ? ` → ${version}` : ""}` : "First release"}
+                {step === "done" ? `${version} · ${published ? "live" : "draft"}` : target ? `${target.version}${version && (step === "details" || step === "review") ? ` → ${version}` : ""}` : "First release"}
               </div>
             </div>
           </div>
@@ -226,7 +283,7 @@ function Studio({ guild, initialRelease, onClose, onBusy }: { guild: Guild; init
           })}
         </ol>
         <div className="border-t border-line p-3 text-[11px] leading-relaxed text-fg-4">
-          Members get the mods from Modrinth; the guild only lists them. Your worlds and settings never leave this PC.
+          Members get everything from Modrinth; the guild only lists it. Your worlds and settings never leave this PC.
         </div>
       </aside>
 
@@ -234,7 +291,7 @@ function Studio({ guild, initialRelease, onClose, onBusy }: { guild: Guild; init
         <header className="flex items-start justify-between gap-4 border-b border-line px-6 pb-3 pt-5">
           <div>
             <h2 className="text-[17px] font-semibold tracking-tight">{HEAD[step].title}</h2>
-            <p className="mt-0.5 text-[12.5px] text-fg-3">{HEAD[step].sub(guild.name)}</p>
+            <p className="mt-0.5 text-[12.5px] text-fg-3">{HEAD[step].sub(guild.name, runtime)}</p>
           </div>
           {step !== "publishing" && (
             <button type="button" onClick={onClose} aria-label="Close" className="-mr-2 grid size-8 place-items-center rounded-lg text-fg-3 hover:bg-white/[0.06] hover:text-fg">
@@ -253,18 +310,39 @@ function Studio({ guild, initialRelease, onClose, onBusy }: { guild: Guild; init
                   setTarget={(id) => {
                     setTargetId(id);
                     const r = releases.find((x) => x.id === id);
-                    if (r) setSourceId((cur) => (locals.some((b) => b.id === cur) ? cur : pickSource(locals, r)));
+                    if (r) {
+                      setSourceId((cur) => (locals.some((b) => b.id === cur) ? cur : pickSource(locals, r)));
+                      setPickRt({ mc: r.mc, loader: r.loader });
+                    } else if (start === "release") setStart(locals.length ? "build" : "empty");
                   }}
+                  start={start}
+                  setStart={setStart}
                   locals={locals}
                   sourceId={sourceId}
                   setSource={setSourceId}
                   target={target}
                   newName={newName}
                   setNewName={setNewName}
+                  runtime={pickRt}
+                  setRuntime={setPickRt}
                 />
               )}
-              {step === "changes" && (
-                <ChangesStep scanStep={scanStep} scanError={scanError} retry={() => void runScan()} scan={scan} diff={diff} target={target} runtimeChange={runtimeChange} setSides={setSides} />
+              {step === "content" && (
+                <ContentStep
+                  runtime={runtime}
+                  scanStep={scanStep}
+                  scanError={scanError}
+                  retry={() => void loadList()}
+                  scan={scan}
+                  diff={diff}
+                  prev={prev}
+                  target={target}
+                  runtimeChange={runtimeChange}
+                  deps={deps}
+                  checkDeps={(refs) => void checkDeps(refs)}
+                  edit={edit}
+                  setSides={setSides}
+                />
               )}
               {step === "details" && (
                 <DetailsStep
@@ -273,10 +351,16 @@ function Studio({ guild, initialRelease, onClose, onBusy }: { guild: Guild; init
                   isNew={!target}
                   suggested={suggested}
                   version={version}
-                  setVersion={setVersion}
+                  setVersion={(v) => {
+                    setVersion(v);
+                    setVersionTouched(true);
+                  }}
                   versionClash={versionClash}
                   changelog={changelog}
-                  setChangelog={setChangelog}
+                  setChangelog={(v) => {
+                    setChangelog(v);
+                    setChangelogTouched(true);
+                  }}
                   published={published}
                   setPublished={setPublished}
                   publicCatalog={publicCatalog}
@@ -290,8 +374,8 @@ function Studio({ guild, initialRelease, onClose, onBusy }: { guild: Guild; init
                   setBanner={setBanner}
                 />
               )}
-              {step === "review" && source && diff && (
-                <ReviewStep art={art} target={target} source={source} version={version} changelog={changelog} diff={diff} scan={scan!} published={published} announce={announce} error={result && !result.ok ? result.error : undefined} />
+              {step === "review" && diff && scan && (
+                <ReviewStep art={art} target={target} runtime={runtime} from={fromLabel} version={version} changelog={changelog} diff={diff} scan={scan} published={published} announce={announce} error={result && !result.ok ? result.error : undefined} />
               )}
               {step === "publishing" && <PublishingStep progress={job?.progress ?? 0} detail={job?.detail ?? "Starting"} failed={job?.state === "failed"} />}
               {step === "done" && result && <DoneStep art={art} version={version} published={published} result={result} isUpdate={!!target} guildName={guild.name} />}
@@ -325,7 +409,7 @@ function Studio({ guild, initialRelease, onClose, onBusy }: { guild: Guild; init
                     Back
                   </Button>
                 )}
-                <div className="flex-1 text-right text-[11.5px] text-fg-4">{FOOT[step]?.(diff, scan)}</div>
+                <div className="flex-1 text-right text-[11.5px] text-fg-4">{step === "content" ? contentFoot(diff, scan, deps.busy) : ""}</div>
                 <Button
                   variant="primary"
                   disabled={!canNext[step]}
@@ -344,24 +428,29 @@ function Studio({ guild, initialRelease, onClose, onBusy }: { guild: Guild; init
   );
 }
 
-const HEAD: Record<Step, { title: string; sub: (guild: string) => string }> = {
-  source: { title: "What are you releasing?", sub: (g) => `Pick the ${g} build to update and the build of yours it comes from.` },
-  changes: { title: "What changes for members", sub: () => "Compared file by file with the last release." },
+const HEAD: Record<Step, { title: string; sub: (guild: string, rt: Runtime) => string }> = {
+  source: { title: "What are you releasing?", sub: (g) => `Pick the ${g} build to update and what its content starts from.` },
+  content: { title: "Content", sub: (_, rt) => `Add from Modrinth, remove, or change versions. Everything fits ${LOADER_LABEL[rt.loader]} ${rt.mc}.` },
   details: { title: "Version and notes", sub: () => "Members see these on the build card and in guild news." },
   review: { title: "Review", sub: () => "This is what members will see." },
   publishing: { title: "Publishing", sub: () => "Keep this open; it takes a few seconds." },
   done: { title: "Released", sub: (g) => `${g} can update now.` },
 };
 
-const FOOT: Partial<Record<Step, (d: ReleaseDiff | null, s: SourceScan | null) => string>> = {
-  changes: (d, s) => (d && s ? `${changeCount(d)} changes · ${s.refs.length} items in the release` : ""),
-};
+function contentFoot(d: ReleaseDiff | null, s: SourceScan | null, busy: boolean): string {
+  if (busy) return "Checking dependencies…";
+  if (!d || !s) return "";
+  const n = changeCount(d);
+  return s.refs.length ? `${n} ${n === 1 ? "change" : "changes"} · ${s.refs.length} items in the release` : "Add something to release";
+}
 
 function pickSource(locals: Build[], r?: GuildRelease): string {
   const same = r ? locals.filter((b) => b.mc === r.mc && b.loader === r.loader) : [];
   const pool = same.length ? same : locals;
   return [...pool].sort((a, b) => (b.lastPlayed ?? b.createdAt) - (a.lastPlayed ?? a.createdAt))[0]?.id ?? "";
 }
+
+const refKey = (r: ReleaseRef) => `${r.kind}/${(r.projectId || r.slug || r.name).toLowerCase()}`;
 
 /* ---------------------------------------------------------------- source */
 
@@ -374,18 +463,41 @@ function Label({ children, hint }: { children: ReactNode; hint?: ReactNode }) {
   );
 }
 
+let mcList: Promise<string[]> | null = null;
+function useGameVersions(): string[] {
+  const [list, setList] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    mcList ??= gameVersions().catch((e: unknown) => {
+      mcList = null;
+      throw e;
+    });
+    mcList.then((v) => live && setList(v)).catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  return list;
+}
+
 function SourceStep(p: {
   releases: GuildRelease[];
   targetId: string;
   setTarget: (id: string) => void;
+  start: Start;
+  setStart: (s: Start) => void;
   locals: Build[];
   sourceId: string;
   setSource: (id: string) => void;
   target?: GuildRelease;
   newName: string;
   setNewName: (v: string) => void;
+  runtime: Runtime;
+  setRuntime: (rt: Runtime) => void;
 }) {
   const content = useApp((s) => s.content);
+  const versions = useGameVersions();
+  const mcOptions = p.runtime.mc && !versions.includes(p.runtime.mc) ? [p.runtime.mc, ...versions] : versions;
   return (
     <div className="space-y-6">
       <div>
@@ -423,8 +535,38 @@ function SourceStep(p: {
       </div>
 
       <div>
-        <Label hint="Its mods, shaders and resource packs become the release">Take content from</Label>
-        {p.locals.length ? (
+        <Label hint="Add, remove and change anything on the next step">Start from</Label>
+        <div className="grid grid-cols-3 gap-2">
+          {p.target && (
+            <Pick on={p.start === "release"} onClick={() => p.setStart("release")}>
+              <RefreshCw className="size-4 shrink-0 text-fg-3" />
+              <span className="min-w-0 flex-1">
+                <span className="block text-[13px] font-medium">Current release</span>
+                <span className="block truncate text-[11px] text-fg-3">
+                  {p.target.version} · {p.target.content?.length ?? 0} items
+                </span>
+              </span>
+            </Pick>
+          )}
+          <Pick on={p.start === "build"} onClick={() => p.setStart("build")}>
+            <PackageCheck className="size-4 shrink-0 text-fg-3" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13px] font-medium">One of my builds</span>
+              <span className="block truncate text-[11px] text-fg-3">{p.locals.length ? "Its files, found on Modrinth" : "You have none yet"}</span>
+            </span>
+          </Pick>
+          <Pick on={p.start === "empty"} onClick={() => p.setStart("empty")}>
+            <FilePlus2 className="size-4 shrink-0 text-fg-3" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13px] font-medium">Empty list</span>
+              <span className="block truncate text-[11px] text-fg-3">Pick everything here</span>
+            </span>
+          </Pick>
+        </div>
+      </div>
+
+      {p.start === "build" &&
+        (p.locals.length ? (
           <div className="space-y-1.5">
             {p.locals.map((b) => {
               const items = content.filter((c) => c.buildId === b.id && c.kind !== "datapack");
@@ -448,9 +590,25 @@ function SourceStep(p: {
             })}
           </div>
         ) : (
-          <div className="rounded-xl border border-dashed border-line-2 p-5 text-center text-[12.5px] text-fg-3">Make a build of your own first (Ctrl+N), add the mods, then come back.</div>
-        )}
-      </div>
+          <div className="rounded-xl border border-dashed border-line-2 p-5 text-center text-[12.5px] text-fg-3">No builds of your own here. Start from an empty list and add mods on the next step.</div>
+        ))}
+
+      {p.start === "empty" && (
+        <div>
+          <Label hint={p.target && (p.target.mc !== p.runtime.mc || p.target.loader !== p.runtime.loader) ? "Changes Minecraft or loader for members" : undefined}>Runs on</Label>
+          <div className="flex flex-wrap items-center gap-2">
+            <Select aria-label="Minecraft version" value={p.runtime.mc} onChange={(e) => p.setRuntime({ ...p.runtime, mc: e.target.value })} className="h-8 w-[130px] text-[12.5px]">
+              {!p.runtime.mc && <option value="">{mcOptions.length ? "Minecraft…" : "Loading…"}</option>}
+              {mcOptions.map((v) => (
+                <option key={v} value={v}>
+                  {v}
+                </option>
+              ))}
+            </Select>
+            <Segmented size="sm" value={p.runtime.loader} onChange={(loader) => p.setRuntime({ ...p.runtime, loader })} options={LOADERS.map((l) => ({ value: l, label: LOADER_LABEL[l] }))} />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -473,26 +631,36 @@ function Pick({ on, onClick, children, row }: { on: boolean; onClick: () => void
   );
 }
 
-/* --------------------------------------------------------------- changes */
+/* --------------------------------------------------------------- content */
 
-function ChangesStep({
+function ContentStep({
+  runtime,
   scanStep,
   scanError,
   retry,
   scan,
   diff,
+  prev,
   target,
   runtimeChange,
+  deps,
+  checkDeps,
+  edit,
   setSides,
 }: {
-  setSides: (i: number, patch: SidesPatch) => void;
+  runtime: Runtime;
   scanStep: { label: string; frac: number } | null;
   scanError: string | null;
   retry: () => void;
   scan: SourceScan | null;
   diff: ReleaseDiff | null;
+  prev: ReleaseRef[];
   target?: GuildRelease;
   runtimeChange?: string;
+  deps: { busy: boolean; error?: string; added: number };
+  checkDeps: (refs: ReleaseRef[]) => void;
+  edit: (fn: (refs: ReleaseRef[]) => ReleaseRef[]) => void;
+  setSides: (i: number, patch: SidesPatch) => void;
 }) {
   if (scanStep) {
     return (
@@ -518,9 +686,16 @@ function ChangesStep({
     );
   }
   if (!scan || !diff) return null;
-  const total = changeCount(diff);
-  const resided = target ? sideChanges(target.content ?? [], scan.refs) : [];
-  const kinds: ReleaseRefKind[] = ["mod", "shader", "resourcepack"];
+  const resided = target ? sideChanges(prev, scan.refs) : [];
+  const added = new Set(diff.added.map((c) => `${c.kind}/${c.name}`));
+  const updated = new Set(diff.updated.map((c) => `${c.kind}/${c.name}`));
+  const missing = missingDeps(scan.refs);
+  const titleOf = (id: string) => getProject(id)?.title ?? "A required mod";
+  const remove = (i: number) => edit((refs) => refs.filter((_, j) => j !== i));
+  const putBack = (c: RefChange) => {
+    const r = prev.find((x) => x.kind === c.kind && x.name === c.name);
+    if (r) edit((refs) => [...refs, { ...r }]);
+  };
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-4 gap-2">
@@ -530,35 +705,93 @@ function ChangesStep({
         <Tally tone="neutral" icon={<Check className="size-3.5" />} n={diff.same} label="Unchanged" />
       </div>
 
+      <AddContent runtime={runtime} refs={scan.refs} onAdd={(refs) => edit((cur) => [...cur, ...refs.filter((r) => !cur.some((x) => refKey(x) === refKey(r)))])} />
+
       {runtimeChange && (
         <Note tone="warn" icon={<TriangleExclamationPoint className="size-4" />}>
           {runtimeChange}. Members' worlds may not open on a different Minecraft version, so this suggests a major version.
         </Note>
       )}
-      {!target && <Note icon={<PackageCheck className="size-4" />}>Everything below is new: this is the build's first release.</Note>}
+      {deps.busy && <Note icon={<Spinner className="size-4" />}>Checking what every mod in the list needs…</Note>}
+      {deps.error && (
+        <Note tone="warn" icon={<TriangleExclamationPoint className="size-4" />}>
+          Couldn't check dependencies: {deps.error}{" "}
+          <button type="button" className="font-medium text-accent hover:underline" onClick={() => checkDeps(scan.refs)}>
+            Try again
+          </button>
+        </Note>
+      )}
+      {!deps.busy && deps.added > 0 && (
+        <Note icon={<Link2 className="size-4" />}>
+          {deps.added} required {deps.added === 1 ? "dependency was" : "dependencies were"} added, marked below. Members need them or the game won't start.
+        </Note>
+      )}
+      {!deps.busy && !deps.error && missing.length > 0 && (
+        <Note tone="warn" icon={<TriangleExclamationPoint className="size-4" />}>
+          {missing
+            .slice(0, 3)
+            .map((m) => `${titleOf(m.id)} (needed by ${m.requiredBy})`)
+            .join(", ")}
+          {missing.length > 3 ? ` and ${missing.length - 3} more` : ""} {missing.length === 1 ? "isn't" : "aren't"} in the list, so members' games won't start.{" "}
+          <button type="button" className="font-medium text-accent hover:underline" onClick={() => checkDeps(scan.refs)}>
+            Add {missing.length === 1 ? "it" : "them"}
+          </button>
+        </Note>
+      )}
       {resided.length > 0 && (
         <Note icon={<RefreshCw className="size-4" />}>
           Client and server settings changed for {resided.join(", ")}. Publishing this sends members and servers an update.
         </Note>
       )}
-      {target && total === 0 && !runtimeChange && !resided.length && (
+      {target && changeCount(diff) === 0 && !runtimeChange && !resided.length && scan.refs.length > 0 && (
         <Note icon={<CircleCheck className="size-4 text-ok" />}>Same content as {target.version}. You can still publish to change the notes, images or visibility.</Note>
       )}
 
-      {kinds.map((k) => {
-        const rows = [...diff.added.filter((c) => c.kind === k).map((c) => ["add", c] as const), ...diff.updated.filter((c) => c.kind === k).map((c) => ["upd", c] as const), ...diff.removed.filter((c) => c.kind === k).map((c) => ["rem", c] as const)];
-        if (!rows.length) return null;
+      {KINDS.map((k) => {
+        const rows = scan.refs.map((r, i) => [r, i] as const).filter(([r]) => r.kind === k);
+        const gone = diff.removed.filter((c) => c.kind === k);
+        if (!rows.length && !gone.length) return null;
         return (
           <div key={k}>
-            <Label>{KIND_LABEL[k]}</Label>
+            <Label hint={`${rows.length} in the release`}>{KIND_LABEL[k]}</Label>
             <div className="divide-y divide-line overflow-hidden rounded-xl border border-line">
-              {rows.map(([what, c]) => (
-                <ChangeRow key={`${what}-${c.kind}-${c.name}`} what={what} c={c} />
+              {[...rows]
+                .sort(([a], [b]) => a.name.localeCompare(b.name))
+                .map(([r, i]) => (
+                  <ListRow
+                    key={`${refKey(r)}-${i}`}
+                    r={r}
+                    mark={added.has(`${r.kind}/${r.name}`) ? "add" : updated.has(`${r.kind}/${r.name}`) ? "upd" : undefined}
+                    from={diff.updated.find((c) => c.kind === r.kind && c.name === r.name)?.from}
+                    neededBy={scan.refs.filter((x) => !!r.projectId && !!x.needs?.includes(r.projectId)).map((x) => x.name)}
+                    runtime={runtime}
+                    onRemove={() => remove(i)}
+                    onVersion={(changed) => {
+                      const nextRefs = scan.refs.map((x, j) => (j === i ? changed : x));
+                      edit(() => nextRefs);
+                      if (!changed.needs || changed.needs.length) checkDeps(nextRefs);
+                    }}
+                  />
+                ))}
+              {gone.map((c) => (
+                <div key={`rem-${c.name}`} className="flex items-center gap-3 bg-ink-1 px-3 py-2">
+                  <span className="grid size-5 shrink-0 place-items-center rounded-md bg-bad/10 font-mono text-[12px] font-bold text-bad">−</span>
+                  <span className="min-w-0 flex-1 truncate text-[13px] text-fg-3 line-through decoration-fg-4">{c.name}</span>
+                  <span className="shrink-0 text-[10.5px] font-semibold text-bad">Removed</span>
+                  <span className="shrink-0 font-mono text-[11.5px] text-fg-4">{c.from}</span>
+                  <Button size="xs" variant="ghost" icon={<Undo2 className="size-3" />} onClick={() => putBack(c)}>
+                    Put back
+                  </Button>
+                </div>
               ))}
             </div>
           </div>
         );
       })}
+
+      {!scan.refs.length && !diff.removed.length && (
+        <div className="rounded-xl border border-dashed border-line-2 p-5 text-center text-[12.5px] text-fg-3">Nothing in the release yet. Search above to add mods, shaders or resource packs.</div>
+      )}
 
       {scan.refs.length > 0 && <SidesTable refs={scan.refs} setSides={setSides} />}
 
@@ -581,6 +814,172 @@ function ChangesStep({
       <p className="text-[11.5px] text-fg-4">
         {scan.skipped > 0 ? `${scan.skipped} turned-off mods and datapacks aren't included. ` : ""}Config files aren't part of guild releases yet: members keep their own.
       </p>
+    </div>
+  );
+}
+
+/** One entry of the working list: marks against the last release, why it's there, version, remove. */
+function ListRow({ r, mark, from, neededBy, runtime, onRemove, onVersion }: { r: ReleaseRef; mark?: "add" | "upd"; from?: string; neededBy: string[]; runtime: Runtime; onRemove: () => void; onVersion: (next: ReleaseRef) => void }) {
+  const p = useCatalog((s) => (r.projectId ? s.byId[r.projectId] : undefined));
+  const [loading, setLoading] = useState(false);
+  const loadVersions = () => {
+    if (!r.projectId || p?.detailed || loading) return;
+    setLoading(true);
+    void loadDetail(r.projectId)
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  };
+  const fits = p?.detailed ? p.versions.filter((v) => versionFits(v, p, runtime)) : [];
+  const options = !r.versionId || fits.some((v) => v.id === r.versionId) ? fits : [{ id: r.versionId, name: r.version ?? r.versionId }, ...fits];
+  return (
+    <div className="flex items-center gap-3 bg-ink-1 px-3 py-2">
+      <span className={cn("grid size-5 shrink-0 place-items-center rounded-md font-mono text-[12px] font-bold", mark === "add" ? "bg-ok/10 text-ok" : mark === "upd" ? "bg-info/10 text-info" : "text-fg-4")}>
+        {mark === "add" ? "+" : mark === "upd" ? "~" : "·"}
+      </span>
+      <Glyph name={r.name} hue={hueOf(r.name)} src={p?.iconUrl} size={26} />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2">
+          <span className="truncate text-[13px]">{r.name}</span>
+          {mark === "add" && <span className="shrink-0 text-[10.5px] font-semibold text-ok">Added</span>}
+          {mark === "upd" && <span className="shrink-0 font-mono text-[10.5px] text-info">was {from ?? "?"}</span>}
+        </div>
+        {(r.requiredBy || neededBy.length > 0) && (
+          <div className="truncate text-[11px] text-fg-4">
+            <Link2 className="mr-1 inline size-3 align-[-2px]" />
+            {r.requiredBy ? `Added as a dependency of ${r.requiredBy}` : `Needed by ${neededBy.slice(0, 2).join(", ")}${neededBy.length > 2 ? ` +${neededBy.length - 2}` : ""}`}
+          </div>
+        )}
+      </div>
+      {r.projectId && r.versionId ? (
+        <Select
+          aria-label={`${r.name} version`}
+          value={r.versionId}
+          onFocus={loadVersions}
+          onPointerDown={loadVersions}
+          onChange={(e) => {
+            const v = p?.versions.find((x) => x.id === e.target.value);
+            const changed = p && v && refFor(p, v, { clientSide: r.clientSide, serverSide: r.serverSide }, { client: r.client, server: r.server, requiredBy: r.requiredBy, name: r.name });
+            if (changed) onVersion(changed);
+          }}
+          className="h-7 w-[170px] font-mono text-[11.5px]"
+        >
+          {options.length ? (
+            options.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.name}
+              </option>
+            ))
+          ) : (
+            <option value={r.versionId}>{loading ? "Loading…" : (r.version ?? r.versionId)}</option>
+          )}
+        </Select>
+      ) : (
+        <span className="w-[170px] shrink-0 truncate text-right font-mono text-[11.5px] text-fg-3">{r.version ?? "latest"}</span>
+      )}
+      <button type="button" onClick={onRemove} aria-label={`Remove ${r.name}`} title="Remove from the release" className="grid size-7 shrink-0 place-items-center rounded-lg text-fg-3 hover:bg-bad/10 hover:text-bad">
+        <Trash2 className="size-3.5" />
+      </button>
+    </div>
+  );
+}
+
+/** Store search inside the studio: only what fits the release's Minecraft and loader; adding resolves required dependencies. */
+function AddContent({ runtime, refs, onAdd }: { runtime: Runtime; refs: ReleaseRef[]; onAdd: (refs: ReleaseRef[]) => void }) {
+  const [q, setQ] = useState("");
+  const [kind, setKind] = useState<ReleaseRefKind>("mod");
+  const [state, setState] = useState<Record<string, { busy?: boolean; error?: string; deps?: number }>>({});
+  const fit = useMemo(() => ({ id: "release-studio", kind: "local" as const, mc: runtime.mc, loader: runtime.loader }), [runtime.mc, runtime.loader]);
+  const res = useStoreSearch({ q, kind, category: null, sort: q.trim() ? "relevance" : "downloads", fitsBuild: fit });
+  const byId = useCatalog((s) => s.byId);
+  const keys = useMemo(() => listKeys(refs), [refs]);
+  const vanillaMods = kind === "mod" && runtime.loader === "vanilla";
+
+  const add = async (p: StoreProject) => {
+    setState((s) => ({ ...s, [p.id]: { busy: true } }));
+    try {
+      const full = await loadDetail(p.id);
+      const added = await refsFromPlan(await resolvePlan(full, fit, keys));
+      onAdd(added);
+      setState((s) => ({ ...s, [p.id]: { deps: added.length - 1 } }));
+    } catch (e) {
+      setState((s) => ({ ...s, [p.id]: { error: errText(e) } }));
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-line bg-ink-2/40">
+      <div className="flex items-center gap-2 border-b border-line p-2.5">
+        <Input
+          icon={<Search className="size-3.5" />}
+          placeholder={`Search Modrinth for ${KIND_LABEL[kind].toLowerCase()}`}
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          wrapClassName="h-8 flex-1"
+          aria-label="Search Modrinth"
+        />
+        <Segmented size="sm" value={kind} onChange={setKind} options={KINDS.map((k) => ({ value: k, label: KIND_LABEL[k] }))} />
+      </div>
+      <div className="max-h-[248px] overflow-y-auto p-1.5">
+        {vanillaMods ? (
+          <div className="px-3 py-4 text-center text-[12px] text-fg-3">Vanilla runs no mods. Pick a loader on the Start step, or add shaders and resource packs.</div>
+        ) : res.status === "error" ? (
+          <div className="flex items-center justify-center gap-3 px-3 py-4 text-[12px] text-fg-3">
+            {res.error}
+            <Button size="xs" variant="ghost" icon={<RotateCw className="size-3" />} onClick={res.retry}>
+              Retry
+            </Button>
+          </div>
+        ) : res.status === "loading" && !res.ids.length ? (
+          <div className="flex items-center justify-center gap-2 px-3 py-5 text-[12px] text-fg-3">
+            <Spinner className="size-3.5" /> Searching Modrinth
+          </div>
+        ) : !res.ids.length ? (
+          <div className="px-3 py-4 text-center text-[12px] text-fg-3">
+            Nothing on Modrinth fits {LOADER_LABEL[runtime.loader]} {runtime.mc}
+            {q.trim() ? ` for “${q.trim()}”` : ""}.
+          </div>
+        ) : (
+          res.ids.map((id) => {
+            const p = byId[id];
+            if (!p) return null;
+            const st = state[id];
+            const has = isInstalled(keys, p);
+            const c = compat(p, fit);
+            return (
+              <div key={id} className="flex items-center gap-3 rounded-lg px-2 py-1.5 hover:bg-white/[0.03]">
+                <Glyph name={p.title} hue={p.hue} src={p.iconUrl} size={30} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline gap-2">
+                    <span className="truncate text-[13px] font-medium">{p.title}</span>
+                    <span className="shrink-0 text-[11px] text-fg-4">
+                      {p.author} · {compact(p.downloads)}
+                    </span>
+                  </div>
+                  <div className={cn("truncate text-[11.5px]", st?.error ? "text-warn" : "text-fg-3")}>
+                    {st?.error ?? (st?.deps !== undefined ? (st.deps > 0 ? `Added with ${st.deps} ${st.deps === 1 ? "dependency" : "dependencies"}` : "Added") : p.summary)}
+                  </div>
+                </div>
+                {has ? (
+                  <span className="flex shrink-0 items-center gap-1 text-[11.5px] text-ok">
+                    <Check className="size-3.5" /> In the list
+                  </span>
+                ) : !c.ok ? (
+                  <span className="shrink-0 text-[11.5px] text-fg-4">{c.reason}</span>
+                ) : (
+                  <Button size="xs" variant={st?.error ? "ghost" : "secondary"} disabled={st?.busy} icon={st?.busy ? <Spinner className="size-3" /> : st?.error ? <RotateCw className="size-3" /> : <Plus className="size-3" />} onClick={() => void add(p)}>
+                    {st?.error ? "Retry" : "Add"}
+                  </Button>
+                )}
+              </div>
+            );
+          })
+        )}
+        {res.status === "ready" && res.ids.length > 0 && res.ids.length < res.total && (
+          <button type="button" onClick={res.loadMore} disabled={res.loadingMore} className="w-full rounded-lg py-1.5 text-[11.5px] text-fg-3 hover:bg-white/[0.03] hover:text-fg-2">
+            {res.loadingMore ? "Loading…" : `Show more (${compact(res.total - res.ids.length)} left)`}
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -672,27 +1071,6 @@ function Tally({ n, label, icon, tone }: { n: number; label: string; icon: React
         {icon} {label}
       </div>
       <div className={cn("mt-0.5 text-[22px] font-semibold tabular tracking-tight", n ? "text-fg" : "text-fg-4")}>{n}</div>
-    </div>
-  );
-}
-
-function ChangeRow({ what, c }: { what: "add" | "upd" | "rem"; c: RefChange }) {
-  const mark = { add: ["+", "text-ok bg-ok/10"], upd: ["~", "text-info bg-info/10"], rem: ["−", "text-bad bg-bad/10"] }[what];
-  return (
-    <div className="flex items-center gap-3 bg-ink-1 px-3 py-2">
-      <span className={cn("grid size-5 shrink-0 place-items-center rounded-md font-mono text-[12px] font-bold", mark[1])}>{mark[0]}</span>
-      <span className={cn("min-w-0 flex-1 truncate text-[13px]", what === "rem" && "text-fg-3 line-through decoration-fg-4")}>{c.name}</span>
-      <span className="shrink-0 font-mono text-[11.5px] text-fg-3">
-        {what === "upd" ? (
-          <>
-            {c.from ?? "?"} <span className="text-fg-4">→</span> <span className="text-info">{c.to ?? "?"}</span>
-          </>
-        ) : what === "add" ? (
-          c.to
-        ) : (
-          c.from
-        )}
-      </span>
     </div>
   );
 }
@@ -867,7 +1245,8 @@ function ImageField({ label, hint, maxBytes, pick, setPick, children }: { label:
 function ReviewStep({
   art,
   target,
-  source,
+  runtime,
+  from,
   version,
   changelog,
   diff,
@@ -878,7 +1257,8 @@ function ReviewStep({
 }: {
   art: Pick<GuildRelease, "id" | "name" | "hues" | "icon" | "banner">;
   target?: GuildRelease;
-  source: Build;
+  runtime: Runtime;
+  from: string;
   version: string;
   changelog: string;
   diff: ReleaseDiff;
@@ -915,7 +1295,7 @@ function ReviewStep({
               <div className="pr-12">
                 <div className="truncate text-[16px] font-semibold tracking-tight">{art.name}</div>
                 <div className="truncate text-[11.5px] text-fg-2">
-                  {LOADER_LABEL[source.loader]} {source.mc} · {scan.refs.filter((r) => r.kind === "mod").length} mods
+                  {LOADER_LABEL[runtime.loader]} {runtime.mc} · {scan.refs.filter((r) => r.kind === "mod").length} mods
                 </div>
               </div>
             </div>
@@ -957,6 +1337,8 @@ function ReviewStep({
               {published ? (announce ? "The changelog is posted to guild news." : "No news post; the notes show on the build card.") : "Saved as a draft: members don't see it until you publish."}
             </Fact>
             {scan.left.length > 0 && <Fact warn>{scan.left.length} files from your build stay out (not on Modrinth).</Fact>}
+            {missingDeps(scan.refs).length > 0 && <Fact warn>{missingDeps(scan.refs).length} required dependencies aren't in the list; members' games won't start. Go back to Content to add them.</Fact>}
+            {scan.refs.some((r) => r.requiredBy) && <Fact>{scan.refs.filter((r) => r.requiredBy).length} dependencies were added for the mods that need them.</Fact>}
           </ul>
         </div>
         <div>
@@ -966,11 +1348,11 @@ function ReviewStep({
             <dd className="truncate">
               {art.name} <span className="font-mono text-fg-3">{version}</span>
             </dd>
-            <dt className="text-fg-4">From</dt>
-            <dd className="truncate">{source.name}</dd>
+            <dt className="text-fg-4">Started from</dt>
+            <dd className="truncate">{from}</dd>
             <dt className="text-fg-4">Runs on</dt>
             <dd>
-              {LOADER_LABEL[source.loader]} {source.mc}
+              {LOADER_LABEL[runtime.loader]} {runtime.mc}
             </dd>
             <dt className="text-fg-4">Content</dt>
             <dd>

@@ -1,13 +1,17 @@
 /**
- * Release studio backend: read a local build's content, find each file on
- * Modrinth (the guild server lists projects; it can't host files), and publish
- * the release through the job queue. Desktop uses the guild API through the
- * helper; in the browser preview publishing fails with "desktop only".
+ * Release studio backend: the release's working list (from the last release,
+ * a local build whose files are found on Modrinth by hash, or Store search),
+ * its required dependencies, and publishing through the job queue. The guild
+ * server lists projects; it can't host files, so everything comes from
+ * Modrinth. Desktop uses the guild API through the helper; in the browser
+ * preview publishing fails with "desktop only".
  */
 import { projectsByIds, versionsByHash } from "@/backend/modrinth";
-import type { GuildRelease, Loader, ReleaseRef, ReleaseRefKind } from "@/data/types";
+import type { GuildRelease, Loader, PlanItem, ProjectVersion, ReleaseRef, ReleaseRefKind, StoreProject } from "@/data/types";
+import { missingDeps, VERSION_DEP } from "@/lib/deps";
 import { changelogLines } from "@/lib/releaseDiff";
 import { useApp } from "./app";
+import { needsOfVersions, resolveMissing } from "./catalog";
 import { announceRelease, hashLocalFile, publishBuild, reloadReleases } from "./guildsLive";
 import { retryHandlers, useJobs } from "./jobs";
 
@@ -73,6 +77,69 @@ export async function scanSource(buildId: string, onStep: (label: string, frac: 
     });
   }
   return { refs, left, skipped };
+}
+
+type Sides = { clientSide?: string; serverSide?: string };
+const envOf = (s?: Sides): ReleaseRef["env"] => (s?.clientSide === "unsupported" ? "server" : s?.serverSide === "unsupported" ? "client" : "both");
+
+/** Keys the dependency resolver treats as "already in the list": project ids, slugs and names. */
+export function listKeys(refs: ReleaseRef[]): Set<string> {
+  const keys = new Set<string>();
+  for (const r of refs) {
+    if (r.projectId) keys.add(r.projectId);
+    if (r.slug) keys.add(r.slug);
+    keys.add(`name:${r.name.trim().toLowerCase()}`);
+  }
+  return keys;
+}
+
+/** A Store project at one version, as a release entry. */
+export function refFor(p: StoreProject, v: ProjectVersion, sides?: Sides, extra: Partial<ReleaseRef> = {}): ReleaseRef | null {
+  const kind = KIND[p.kind];
+  if (!kind) return null;
+  return {
+    kind,
+    name: p.title,
+    slug: p.slug ?? p.id,
+    projectId: p.id,
+    versionId: v.id,
+    version: v.name,
+    sha512: v.file?.sha512,
+    sizeBytes: v.file?.sizeBytes,
+    url: v.file?.url,
+    clientSide: sides?.clientSide,
+    serverSide: sides?.serverSide,
+    env: envOf(sides),
+    needs: (v.deps ?? []).some((d) => d.startsWith(VERSION_DEP)) ? undefined : (v.deps ?? []),
+    ...extra,
+  };
+}
+
+/** An install plan (Store resolver) as release entries, with Modrinth's client/server sides. */
+export async function refsFromPlan(plan: PlanItem[]): Promise<ReleaseRef[]> {
+  const sides = await projectsByIds(plan.map((x) => x.project.id)).catch(() => new Map<string, Sides>());
+  return plan.flatMap((x) => {
+    const r = x.version && refFor(x.project, x.version, sides.get(x.project.id), { requiredBy: x.requiredBy, needs: x.needs });
+    return r ? [r] : [];
+  });
+}
+
+/**
+ * Make sure every required dependency of the list is in it: learn what each
+ * version needs (one bulk lookup for entries that don't know yet), then add
+ * what's missing, recursively, each marked with the mod that needs it.
+ */
+export async function completeDeps(refs: ReleaseRef[], target: { mc: string; loader: Loader }): Promise<{ refs: ReleaseRef[]; added: ReleaseRef[] }> {
+  let out = refs;
+  const unknown = refs.filter((r) => r.versionId && !r.needs).map((r) => r.versionId!);
+  if (unknown.length) {
+    const needs = await needsOfVersions(unknown);
+    out = refs.map((r) => (r.versionId && !r.needs && needs.has(r.versionId) ? { ...r, needs: needs.get(r.versionId) } : r));
+  }
+  const missing = missingDeps(out);
+  if (!missing.length) return { refs: out, added: [] };
+  const added = await refsFromPlan(await resolveMissing(missing, target, listKeys(out)));
+  return { refs: [...out, ...added], added };
 }
 
 export interface ImagePick {

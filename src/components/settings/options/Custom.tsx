@@ -307,7 +307,7 @@ function SoundTest() {
   const on = useUi((s) => s.prefs.sounds);
   if (!on) return null;
   return (
-    <Row title="Try the sound" hint="Plays a message chime at this volume.">
+    <Row title="Try the sound" hint="Each press plays the next notification type's chime at this volume.">
       <Button size="sm" variant="secondary" onClick={testChime}>
         Play
       </Button>
