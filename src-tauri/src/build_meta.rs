@@ -25,6 +25,10 @@ pub struct PersistedBuildConfig {
     pub playtime_minutes: f64,
     #[serde(default)]
     pub last_played_ms: u64,
+    /// Gen3 per-build option overrides (game options, key profile, Java path);
+    /// validated by the launcher (prefsSchema.cleanInstance), kept as is here.
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub overrides: serde_json::Value,
 }
 
 impl Default for PersistedBuildConfig {
@@ -42,6 +46,7 @@ impl Default for PersistedBuildConfig {
             cpu_pin: false,
             playtime_minutes: 0.0,
             last_played_ms: 0,
+            overrides: serde_json::Value::Null,
         }
     }
 }

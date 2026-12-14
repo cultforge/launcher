@@ -17,6 +17,7 @@
     "core:window:allow-show",
     "core:window:allow-hide",
     "core:window:allow-unminimize",
+    "core:webview:allow-set-webview-zoom",
     "opener:default",
     "store:default",
     "dialog:default",
@@ -35,6 +36,7 @@
     "instance-files",
     "world-host",
     "lan-lobby",
-    "cultagent-local"
+    "cultagent-local",
+    "launcher-options"
   ]
 }

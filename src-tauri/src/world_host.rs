@@ -445,6 +445,7 @@ async fn download(
     emit_progress(app, build_id, "download", 0, total, label);
     while let Some(chunk) = stream.next().await {
         let bytes = chunk.map_err(|e| format!("Download interrupted ({url}): {e}"))?;
+        crate::net_limits::throttle(bytes.len()).await;
         file.write_all(&bytes)
             .await
             .map_err(|e| format!("Write {}: {e}", part.display()))?;

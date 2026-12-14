@@ -8,6 +8,20 @@ use std::path::Path;
 pub struct ServerListEntry {
     pub name: String,
     pub ip: String,
+    /// "accept" / "decline" set the server's resource pack answer, "ask"
+    /// clears it so the game prompts; None keeps what the player chose.
+    #[serde(default)]
+    pub resource_packs: Option<String>,
+}
+
+/// acceptTextures for a policy: Some(Some(1|0)) to set, Some(None) to clear, None to keep.
+fn texture_policy(p: Option<&str>) -> Option<Option<i8>> {
+    match p {
+        Some("accept") => Some(Some(1)),
+        Some("decline") => Some(Some(0)),
+        Some("ask") => Some(None),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -75,17 +89,20 @@ pub fn upsert_servers_dat(game_dir: &Path, entries: &[ServerListEntry]) -> Resul
         if name.is_empty() || ip.is_empty() {
             continue;
         }
+        let policy = texture_policy(entry.resource_packs.as_deref());
         if let Some(existing) = file.servers.iter_mut().find(|s| ips_equal(&s.ip, &ip)) {
             existing.name = name.to_string();
             existing.ip = ip;
-            if existing.accept_textures.is_none() {
-                existing.accept_textures = Some(1);
+            match policy {
+                Some(p) => existing.accept_textures = p,
+                None if existing.accept_textures.is_none() => existing.accept_textures = Some(1),
+                None => {}
             }
         } else {
             file.servers.push(ServerEntryNbt {
                 name: name.to_string(),
                 ip,
-                accept_textures: Some(1),
+                accept_textures: policy.unwrap_or(Some(1)),
                 icon: None,
                 hidden: None,
             });
@@ -115,6 +132,7 @@ mod tests {
             &[ServerListEntry {
                 name: "Test".into(),
                 ip: "play.example.com:25565".into(),
+                resource_packs: None,
             }],
         )
         .unwrap();
@@ -125,10 +143,12 @@ mod tests {
                 ServerListEntry {
                     name: "Test World".into(),
                     ip: "play.example.com".into(),
+                    resource_packs: Some("decline".into()),
                 },
                 ServerListEntry {
                     name: "Other".into(),
                     ip: "other.example.com:25566".into(),
+                    resource_packs: Some("ask".into()),
                 },
             ],
         )
@@ -140,6 +160,8 @@ mod tests {
         assert_eq!(parsed.servers[0].name, "Test World");
         assert_eq!(parsed.servers[0].ip, "play.example.com");
         assert_eq!(parsed.servers[1].ip, "other.example.com:25566");
+        assert_eq!(parsed.servers[0].accept_textures, Some(0), "decline");
+        assert_eq!(parsed.servers[1].accept_textures, None, "ask = prompt");
         let _ = fs::remove_dir_all(&dir);
     }
 }
