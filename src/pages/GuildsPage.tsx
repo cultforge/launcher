@@ -36,6 +36,8 @@ import {
 import { GuildUpdateChip, PlayButton } from "@/components/build/BuildBits";
 import { DiscordMark, DiscordWidget } from "@/components/discord/DiscordWidget";
 import { ChatRoom } from "@/components/guilds/ChatRoom";
+import { GuildLobbyTab, JoinLobbyButton } from "@/components/guilds/GuildLobby";
+import { ChannelDrawer } from "@/components/guilds/ManageContent";
 import { ReleaseIcon } from "@/components/guilds/ReleaseArt";
 import { ReleaseStudio } from "@/components/guilds/ReleaseStudio";
 import { DiscoverHost, openDiscover, PendingInvites } from "@/components/guilds/Discover";
@@ -71,7 +73,9 @@ import { useServers } from "@/stores/servers";
 import { useSession } from "@/stores/session";
 import { useSocial } from "@/stores/social";
 import { refreshManifest, reloadReleases } from "@/stores/guildsLive";
-import { anyManage, leaveGuild, permsOf, rightsOf, useManage } from "@/stores/guildsManage";
+import { anyManage, leaveGuild, loadChannels, permsOf, rightsOf, useManage, type ChannelRec } from "@/stores/guildsManage";
+import { loadLobbies, useRooms } from "@/stores/guildRooms";
+import { channelBadge } from "@/lib/guildLobby";
 import { toast, useUi } from "@/stores/ui";
 
 type GuildRoute = Extract<Route, { to: "guilds" }>;
@@ -222,6 +226,7 @@ function HallHeader({ guild, compactBar }: { guild: Guild; compactBar: boolean }
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {!compactBar && <GuildCta guild={guild} />}
+            <JoinLobbyButton guild={guild} size={compactBar ? "sm" : "lg"} />
             <Button size={compactBar ? "sm" : "lg"} variant="secondary" icon={<UserPlus className="size-4" />} onClick={() => void invite()}>
               Invite
             </Button>
@@ -263,10 +268,15 @@ function HallTabs({ guild, tab, go }: { guild: Guild; tab: GuildTab; go: (tab: G
     .map((r) => builds.find((b) => b.id === r.buildId))
     .filter((b) => b && b.kind === "guild" && ((b.releaseVersion && releases.find((r) => r.buildId === b.id)?.version !== b.releaseVersion) || b.guildSync?.missing || b.guildSync?.changed)).length;
   const online = servers.filter((s) => s.guildId === guild.id && s.status === "online").length;
-  const unread = guild.channels.reduce((a, c) => a + unreadIn(chat, lastRead, guild.id, c), 0);
+  const info = useGuilds((s) => s.channelInfo);
+  const unread = guild.channels.reduce((a, c) => a + channelBadge(info[`${guild.id}/${c}`], unreadIn(chat, lastRead, guild.id, c), false).count, 0);
+  const lobbies = useRooms((s) => s.lobbies[guild.id]);
+  const lobbyOff = useRooms((s) => !!s.unavailable[guild.id]);
+  const inLobbies = lobbies?.reduce((a, l) => a + l.members.length, 0) ?? 0;
   const tabs: { id: GuildTab; label: string; icon: ReactNode; badge?: number | string; tone?: "accent" | "info" }[] = [
     { id: "home", label: "Hall", icon: <LayoutDashboard /> },
     { id: "chat", label: "Chat", icon: <MessageSquare />, badge: tab === "chat" ? undefined : unread || undefined, tone: "accent" },
+    ...(lobbyOff ? [] : [{ id: "lobby" as const, label: "Lobby", icon: <Users />, badge: inLobbies || undefined }]),
     { id: "events", label: "Events", icon: <CalendarDays />, badge: upcoming || undefined },
     { id: "builds", label: "Builds", icon: <Boxes />, badge: updates ? `${updates} update${updates > 1 ? "s" : ""}` : undefined, tone: "info" },
     { id: "servers", label: "Servers", icon: <ServerIcon />, badge: online || undefined },
@@ -335,17 +345,48 @@ function NavItem({ icon, label, active, badge, tone = "neutral", onClick, muted 
 function ChannelList({ guild, channel, go }: { guild: Guild; channel?: string; go: (tab: GuildTab, channel?: string) => void }) {
   const chat = useGuilds((s) => s.chat);
   const lastRead = useGuilds((s) => s.lastRead);
+  const info = useGuilds((s) => s.channelInfo);
+  const perms = useManage((s) => permsOf(s, guild.id));
+  const recs = useManage((s) => s.channels[guild.id]);
+  const [edit, setEdit] = useState<ChannelRec | "new" | null>(null);
+  const canCreate = rightsOf(perms).channels;
+  const open = (name: string | "new") => {
+    if (name === "new") return setEdit("new");
+    const hit = (recs ?? []).find((r) => r.name === name);
+    if (hit) return setEdit(hit);
+    void loadChannels(guild.id).then(() => {
+      const r = useManage.getState().channels[guild.id]?.find((x) => x.name === name);
+      if (r) setEdit(r);
+    });
+  };
   const me = useSocial((s) => s.me);
   const rank = useMyRank();
   const title = useEquippedTitle();
   return (
     <aside className="flex w-[232px] shrink-0 flex-col border-r border-line">
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3">
-        <div className="px-2 pb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-fg-4">Text channels</div>
+        <div className="flex items-center px-2 pb-1.5 text-[10.5px] font-semibold uppercase tracking-[0.1em] text-fg-4">
+          <span className="flex-1">Text channels</span>
+          {canCreate && (
+            <button type="button" onClick={() => open("new")} aria-label="Create channel" title="Create channel" className="grid size-5 place-items-center rounded text-fg-3 hover:bg-white/[0.06] hover:text-fg">
+              <Plus className="size-3.5" />
+            </button>
+          )}
+        </div>
         <div className="space-y-0.5">
           {guild.channels.map((c) => {
-            const n = channel === c ? 0 : unreadIn(chat, lastRead, guild.id, c);
-            return <NavItem key={c} icon={<Hash />} label={c} active={channel === c} badge={n || undefined} tone="accent" muted={!n} onClick={() => go("chat", c)} />;
+            const meta = info[`${guild.id}/${c}`];
+            const b = channelBadge(meta, unreadIn(chat, lastRead, guild.id, c), channel === c);
+            return (
+              <div key={c} className="group/ch relative">
+                <NavItem icon={meta && !meta.canPost ? <Lock /> : <Hash />} label={c} active={channel === c} badge={b.count ? (b.mention ? `@${b.count}` : b.count) : undefined} tone="accent" muted={!b.count} onClick={() => go("chat", c)} />
+                {(meta?.canManage || canCreate) && (
+                  <button type="button" onClick={() => open(c)} aria-label={`Edit #${c}`} title="Edit channel" className="absolute right-1.5 top-1.5 hidden size-5 place-items-center rounded bg-ink-2 text-fg-3 hover:text-fg group-hover/ch:grid">
+                    <Settings2 className="size-3.5" />
+                  </button>
+                )}
+              </div>
+            );
           })}
           {!guild.channels.length && <div className="px-2.5 py-1 text-[12px] text-fg-4">No text channels yet.</div>}
         </div>
@@ -360,6 +401,7 @@ function ChannelList({ guild, channel, go }: { guild: Guild; channel?: string; g
         </span>
         <RankEmblem rank={rank.rank} size={22} animated={false} />
       </button>
+      <ChannelDrawer guild={guild} ch={edit} onClose={() => setEdit(null)} />
     </aside>
   );
 }
@@ -1136,6 +1178,12 @@ function Guilds({ route }: { route: GuildRoute }) {
     if (tab === "chat" && channel && route.channel !== channel) replace({ to: "guilds", tab: "chat", channel });
   }, [tab, channel, route.channel, replace]);
 
+  // Lobby counts for the tab and whether this API has lobbies at all.
+  const gid = guild?.id;
+  useEffect(() => {
+    if (gid) void loadLobbies(gid);
+  }, [gid]);
+
   if (connection === "offline") {
     return <Empty className="h-full" icon={<Shield className="size-5" />} title="Guilds are offline" body="Guild builds you've installed still launch. Chat and events come back when you reconnect." />;
   }
@@ -1143,7 +1191,7 @@ function Guilds({ route }: { route: GuildRoute }) {
 
   return (
     <div className={cn("flex h-full min-h-0 flex-col", dock && "pb-[92px]")}>
-      <HallHeader guild={guild} compactBar={tab === "chat" || tab === "manage"} />
+      <HallHeader guild={guild} compactBar={tab === "chat" || tab === "lobby" || tab === "manage"} />
       <DiscoverHost />
       <HallTabs guild={guild} tab={tab} go={go} />
       {tab === "chat" ? (
@@ -1156,6 +1204,10 @@ function Guilds({ route }: { route: GuildRoute }) {
               <Empty className="h-full" icon={<Hash className="size-5" />} title="No text channels" body="This guild hasn't made any text channels yet." />
             )}
           </section>
+        </div>
+      ) : tab === "lobby" ? (
+        <div className="min-h-0 flex-1">
+          <GuildLobbyTab key={guild.id} guild={guild} />
         </div>
       ) : tab === "manage" && staff ? (
         <div className="min-h-0 flex-1">
