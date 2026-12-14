@@ -41,3 +41,9 @@ export function compareVersions(a: string | null | undefined, b: string | null |
   }
   return 0;
 }
+
+/** The first CultAgent that answers relay requests (the remote controller). */
+export const RELAY_MIN_AGENT = "0.2.4";
+
+/** True only for a known version below RELAY_MIN_AGENT; unknown versions still get a try. */
+export const agentTooOldForRelay = (version: string | null | undefined) => compareVersions(version, RELAY_MIN_AGENT) === -1;

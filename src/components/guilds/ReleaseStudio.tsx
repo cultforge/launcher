@@ -21,6 +21,7 @@ import {
   Plus,
   RefreshCw,
   Rocket,
+  RotateCcw,
   TriangleExclamationPoint,
   X,
 } from "lucide-react";
@@ -29,10 +30,11 @@ import { Cover } from "@/components/ui/Art";
 import { Button, Spinner } from "@/components/ui/Button";
 import { Chip, Input, Progress, Segmented, Switch } from "@/components/ui/kit";
 import { Modal } from "@/components/ui/Overlay";
-import type { Build, Guild, GuildRelease, ReleaseRefKind } from "@/data/types";
+import { Select } from "@/components/adminkit/forms";
+import type { Build, Guild, GuildRelease, ReleaseRef, ReleaseRefKind, SideSetting } from "@/data/types";
 import { cn } from "@/lib/cn";
 import { LOADER_LABEL, ago, size } from "@/lib/format";
-import { bumpVersion, changeCount, diffRelease, draftChangelog, suggestBump, type Bump, type RefChange, type ReleaseDiff } from "@/lib/releaseDiff";
+import { autoSides, bumpVersion, changeCount, diffRelease, draftChangelog, keepSideSettings, sideChanges, sideSetting, suggestBump, type Bump, type RefChange, type ReleaseDiff } from "@/lib/releaseDiff";
 import { useApp } from "@/stores/app";
 import { useGuilds } from "@/stores/guilds";
 import { useJobs } from "@/stores/jobs";
@@ -100,7 +102,9 @@ function Studio({ guild, initialRelease, onClose, onBusy }: { guild: Guild; init
     setScanError(null);
     setScanStep({ label: "Reading files", frac: 0 });
     try {
-      const s = await scanSource(source.id, (label, frac) => setScanStep({ label, frac }));
+      const scanned = await scanSource(source.id, (label, frac) => setScanStep({ label, frac }));
+      // Client/server settings the publisher made on the last release stay on the same projects.
+      const s = { ...scanned, refs: keepSideSettings(target?.content ?? [], scanned.refs) };
       const d = diffRelease(target?.content ?? [], s.refs);
       const rc = target && (target.mc !== source.mc || target.loader !== source.loader) ? `Moved to ${LOADER_LABEL[source.loader]} ${source.mc}` : undefined;
       setScan(s);
@@ -118,6 +122,8 @@ function Studio({ guild, initialRelease, onClose, onBusy }: { guild: Guild; init
     setStep("changes");
     if (scanFor !== scanKey) void runScan();
   };
+
+  const setSides = (i: number, patch: SidesPatch) => setScan((cur) => cur && { ...cur, refs: cur.refs.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
 
   const job = useJobs((s) => (jobId ? s.jobs.find((j) => j.id === jobId) : undefined));
   const publish = () => {
@@ -258,7 +264,7 @@ function Studio({ guild, initialRelease, onClose, onBusy }: { guild: Guild; init
                 />
               )}
               {step === "changes" && (
-                <ChangesStep scanStep={scanStep} scanError={scanError} retry={() => void runScan()} scan={scan} diff={diff} target={target} runtimeChange={runtimeChange} />
+                <ChangesStep scanStep={scanStep} scanError={scanError} retry={() => void runScan()} scan={scan} diff={diff} target={target} runtimeChange={runtimeChange} setSides={setSides} />
               )}
               {step === "details" && (
                 <DetailsStep
@@ -477,7 +483,9 @@ function ChangesStep({
   diff,
   target,
   runtimeChange,
+  setSides,
 }: {
+  setSides: (i: number, patch: SidesPatch) => void;
   scanStep: { label: string; frac: number } | null;
   scanError: string | null;
   retry: () => void;
@@ -511,6 +519,7 @@ function ChangesStep({
   }
   if (!scan || !diff) return null;
   const total = changeCount(diff);
+  const resided = target ? sideChanges(target.content ?? [], scan.refs) : [];
   const kinds: ReleaseRefKind[] = ["mod", "shader", "resourcepack"];
   return (
     <div className="space-y-5">
@@ -527,7 +536,12 @@ function ChangesStep({
         </Note>
       )}
       {!target && <Note icon={<PackageCheck className="size-4" />}>Everything below is new: this is the build's first release.</Note>}
-      {target && total === 0 && !runtimeChange && (
+      {resided.length > 0 && (
+        <Note icon={<RefreshCw className="size-4" />}>
+          Client and server settings changed for {resided.join(", ")}. Publishing this sends members and servers an update.
+        </Note>
+      )}
+      {target && total === 0 && !runtimeChange && !resided.length && (
         <Note icon={<CircleCheck className="size-4 text-ok" />}>Same content as {target.version}. You can still publish to change the notes, images or visibility.</Note>
       )}
 
@@ -545,6 +559,8 @@ function ChangesStep({
           </div>
         );
       })}
+
+      {scan.refs.length > 0 && <SidesTable refs={scan.refs} setSides={setSides} />}
 
       {scan.left.length > 0 && (
         <div className="rounded-xl border border-warn/30 bg-warn/[0.05] p-4">
@@ -566,6 +582,85 @@ function ChangesStep({
         {scan.skipped > 0 ? `${scan.skipped} turned-off mods and datapacks aren't included. ` : ""}Config files aren't part of guild releases yet: members keep their own.
       </p>
     </div>
+  );
+}
+
+type SidesPatch = Partial<Pick<ReleaseRef, "client" | "server">>;
+const SIDE_WORD: Record<SideSetting, string> = { required: "Required", optional: "Optional", unsupported: "Not used" };
+const SIDE_SETTINGS = Object.keys(SIDE_WORD) as SideSetting[];
+const lower = (s: SideSetting) => SIDE_WORD[s].toLowerCase();
+
+/** Per file and per side: required, optional or not used. Auto follows Modrinth; the publisher can override either side. */
+function SidesTable({ refs, setSides }: { refs: ReleaseRef[]; setSides: (i: number, patch: SidesPatch) => void }) {
+  const custom = refs.filter((r) => r.client || r.server).length;
+  return (
+    <div>
+      <Label hint={custom ? `${custom} set by you` : "All on auto"}>Client and server</Label>
+      <p className="mb-2.5 text-[12px] leading-relaxed text-fg-3">
+        Required: that side must have it, and when both sides require it members need the same file to join. Optional: installed, and nothing breaks without it. Not used: never installed on that side.
+      </p>
+      <div className="max-h-[340px] divide-y divide-line overflow-y-auto rounded-xl border border-line">
+        {refs.map((r, i) => (
+          <SidesRow key={`${r.kind}-${r.projectId ?? r.slug ?? r.name}-${i}`} r={r} onChange={(patch) => setSides(i, patch)} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function SidesRow({ r, onChange }: { r: ReleaseRef; onChange: (patch: SidesPatch) => void }) {
+  const auto = autoSides(r);
+  const mod = r.kind === "mod";
+  const custom = !!(r.client || (mod && r.server));
+  const from =
+    auto.from === "modrinth"
+      ? `Modrinth: client ${lower(auto.client)}, server ${lower(auto.server)}`
+      : auto.from === "kind"
+        ? "Shaders and resource packs are client only"
+        : `Modrinth doesn't say; ${r.env === "client" || r.env === "server" ? `${r.env} only` : "both sides"}`;
+  return (
+    <div className="flex items-center gap-3 bg-ink-1 px-3 py-2">
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[13px]">{r.name}</div>
+        <div className="truncate text-[11px] text-fg-4">
+          {custom ? <span className="font-medium text-accent">Set by you</span> : "Auto"} · {from}
+        </div>
+      </div>
+      <SideSelect name={r.name} side="Client" value={r.client} auto={auto.client} onChange={(v) => onChange({ client: v })} />
+      <SideSelect name={r.name} side="Server" value={mod ? r.server : undefined} auto={auto.server} disabled={!mod} onChange={(v) => onChange({ server: v })} />
+      <button
+        type="button"
+        disabled={!custom}
+        onClick={() => onChange({ client: undefined, server: undefined })}
+        aria-label={`Put ${r.name} back on auto`}
+        title="Back to auto"
+        className="grid size-7 shrink-0 place-items-center rounded-lg text-fg-3 hover:bg-white/[0.06] hover:text-fg disabled:invisible"
+      >
+        <RotateCcw className="size-3.5" />
+      </button>
+    </div>
+  );
+}
+
+function SideSelect({ name, side, value, auto, disabled, onChange }: { name: string; side: "Client" | "Server"; value?: SideSetting; auto: SideSetting; disabled?: boolean; onChange: (v?: SideSetting) => void }) {
+  return (
+    <label className="flex shrink-0 items-center gap-1.5 text-[11px] text-fg-4">
+      {side}
+      <Select
+        aria-label={`${name} on the ${side.toLowerCase()}`}
+        value={value ?? ""}
+        disabled={disabled}
+        onChange={(e) => onChange(sideSetting(e.target.value))}
+        className={cn("h-7 w-[146px] text-[12px]", value ? "border-accent/50 text-fg" : "text-fg-3")}
+      >
+        <option value="">Auto: {lower(auto)}</option>
+        {SIDE_SETTINGS.map((s) => (
+          <option key={s} value={s}>
+            {SIDE_WORD[s]}
+          </option>
+        ))}
+      </Select>
+    </label>
   );
 }
 

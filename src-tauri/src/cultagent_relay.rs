@@ -235,6 +235,8 @@ pub fn explain(r: &Refusal) -> (&'static str, String) {
         (401, _) => ("You're signed out", "Sign in to CultForge again, then reload."),
         (403, _) => ("No access to this node", "Your account can't control this node. Ask its owner or your guild for access."),
         (404, "bad_path") => ("Not available remotely", "The controller asked for something the relay doesn't serve."),
+        // An API without the relay route answers a bare 404 (no relay error code).
+        (404, "relay_error") => ("Remote controller not available yet", "CultForge's servers don't relay to nodes yet. Quick actions on the Nodes page still work."),
         (404, _) => ("Unknown node", "CultForge doesn't know this node any more. It may have been removed or paired again."),
         (409, _) => ("Remote control is off on this node", "Turn it on in the node's Advanced settings (the CultAgent panel on that PC), then reload."),
         (413, _) | (414, _) => ("Too large for the relay", "Requests are limited to 1 MiB and replies to 8 MiB. Large files download in parts."),
@@ -473,6 +475,15 @@ mod tests {
         assert_eq!(map_request("GET", "/v1/../health", "", None, &[]).unwrap_err().code, "bad_path");
         assert_eq!(map_request("POST", "/v1/x", "", None, &vec![0; MAX_BODY + 1]).unwrap_err().status, 413);
         assert_eq!(map_request("GET", "/v1/x", &"q".repeat(MAX_QUERY + 1), None, &[]).unwrap_err().status, 414);
+    }
+
+    #[test]
+    fn old_api_404_is_not_unknown_node() {
+        let old_api = map_response(404, &json!({ "detail": "Not Found" })).unwrap_err();
+        assert_eq!((old_api.status, old_api.code.as_str()), (404, "relay_error"));
+        assert_eq!(explain(&old_api).0, "Remote controller not available yet");
+        let gone = map_response(404, &json!({ "error": "unknown_agent", "message": "x" })).unwrap_err();
+        assert_eq!(explain(&gone).0, "Unknown node");
     }
 
     #[test]
