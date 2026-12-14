@@ -7,8 +7,9 @@ import { create } from "zustand";
 import { opts } from "@/backend/options";
 import { native } from "@/backend/tauri";
 import { toast, useUi, type Prefs, type Toast } from "@/stores/ui";
+import { CHIMES, chimeGain, type NotifyKind } from "./chimes";
 
-export type NotifyKind = "friends" | "messages" | "guild" | "servers" | "updates" | "downloads";
+export type { NotifyKind } from "./chimes";
 
 const SWITCH: Record<NotifyKind, keyof Prefs> = {
   friends: "notifyFriends",
@@ -28,43 +29,66 @@ const SOUND_LABEL: Record<NotifyKind, string> = {
   downloads: "Download finished chime",
 };
 
-/** Two notes per kind, so they're told apart by ear. */
-const NOTES: Record<NotifyKind, [number, number]> = {
-  friends: [660, 880],
-  messages: [784, 988],
-  guild: [523, 784],
-  servers: [440, 660],
-  updates: [587, 880],
-  downloads: [523, 659],
-};
-
 export function inQuietHours(p: Pick<Prefs, "quietHours" | "quietStart" | "quietEnd">, hour = new Date().getHours()): boolean {
   if (!p.quietHours || p.quietStart === p.quietEnd) return false;
   return p.quietStart < p.quietEnd ? hour >= p.quietStart && hour < p.quietEnd : hour >= p.quietStart || hour < p.quietEnd;
 }
 
 let ctx: AudioContext | null = null;
-export function chime(kind: NotifyKind, volume: number) {
+let lastChime = 0;
+
+/**
+ * The shared audio context. Chromium (WebView2) creates it suspended until the
+ * page has had a click or key press, and nothing resumed it, so chimes were
+ * silent; it's resumed on every use and unlocked at the first interaction.
+ */
+function audio(): AudioContext | null {
   try {
     ctx ??= new AudioContext();
-    const t = ctx.currentTime;
-    const gain = ctx.createGain();
-    gain.connect(ctx.destination);
-    const peak = Math.max(0, Math.min(1, volume / 100)) * 0.18;
-    gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(peak, t + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
-    NOTES[kind].forEach((f, i) => {
-      const o = ctx!.createOscillator();
-      o.type = "sine";
-      o.frequency.value = f;
-      o.connect(gain);
-      o.start(t + i * 0.12);
-      o.stop(t + 0.62);
-    });
   } catch {
-    /* no audio device */
+    return null; // no audio device
   }
+  if (ctx.state === "suspended") ctx.resume().catch(() => {});
+  return ctx;
+}
+if (typeof window !== "undefined") for (const ev of ["pointerdown", "keydown"]) window.addEventListener(ev, () => void audio(), { once: true, capture: true });
+
+/** Play a kind's chime: soft bell notes (sine + quiet overtones, low-passed), under half a second. */
+export function chime(kind: NotifyKind, volume: number) {
+  const now = performance.now();
+  if (now - lastChime < 350) return; // a burst of notifications gets one chime
+  lastChime = now;
+  const ac = audio();
+  if (!ac || volume <= 0) return;
+  const play = () => {
+    const t = ac.currentTime + 0.01;
+    const out = ac.createGain();
+    out.gain.value = chimeGain(volume);
+    const soften = ac.createBiquadFilter();
+    soften.type = "lowpass";
+    soften.frequency.value = 4200;
+    soften.connect(out);
+    out.connect(ac.destination);
+    for (const n of CHIMES[kind]) {
+      const env = ac.createGain();
+      env.connect(soften);
+      env.gain.setValueAtTime(0.0001, t + n.at);
+      env.gain.exponentialRampToValueAtTime(n.g, t + n.at + 0.006);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + n.at + n.len);
+      for (const [mul, g] of [[1, 1], [2.01, 0.18], [3, 0.05]] as const) {
+        const o = ac.createOscillator();
+        const part = ac.createGain();
+        o.type = "sine";
+        o.frequency.value = n.f * mul;
+        part.gain.value = g;
+        o.connect(part).connect(env);
+        o.start(t + n.at);
+        o.stop(t + n.at + n.len + 0.02);
+      }
+    }
+  };
+  if (ac.state === "running") play();
+  else ac.resume().then(play, () => {});
 }
 
 /* captions */
@@ -85,13 +109,18 @@ export function notify(kind: NotifyKind, t: Omit<Toast, "id">, tag: string = kin
     chime(kind, p.soundVolume);
     if (p.soundCaptions) caption(SOUND_LABEL[kind]);
   }
+  // The system toast is silent (os_toast.rs): the chime above is the one sound.
   if (native && p.osNotifications && (document.hidden || !document.hasFocus())) void opts.osNotify(t.title, t.body ?? "", tag).catch(() => {});
   return true;
 }
 
-/** Test button in settings: one chime with its caption. */
+/** Test button in settings: one chime (each press plays the next kind) with its caption. */
+let testIndex = 0;
 export function testChime() {
   const p = useUi.getState().prefs;
-  chime("messages", p.soundVolume);
-  if (p.soundCaptions) caption(SOUND_LABEL.messages);
+  const kinds = Object.keys(CHIMES) as NotifyKind[];
+  const kind = kinds[testIndex++ % kinds.length];
+  lastChime = 0;
+  chime(kind, p.soundVolume);
+  if (p.soundCaptions) caption(SOUND_LABEL[kind]);
 }
