@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { AnimatePresence, motion } from "motion/react";
-import { ArrowRight, Boxes, ChevronLeft, Clock3, Coffee, FileArchive, Hammer, Monitor, Search, Server as ServerIcon, Shield, Sparkles } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Clock3, Coffee, Monitor, Search, Server as ServerIcon, Shield, Sparkles } from "lucide-react";
 import { ChloeDock } from "@/components/chloe/ChloeDock";
 import { Cover } from "@/components/ui/Art";
 import { Button } from "@/components/ui/Button";
@@ -22,7 +21,7 @@ import { startGlobalChat } from "@/stores/globalChat";
 import { startLauncherUpdates } from "@/stores/launcherUpdate";
 import { startCfNews } from "@/stores/news";
 import { startStanding } from "@/stores/standing";
-import { toast, useUi } from "@/stores/ui";
+import { useUi } from "@/stores/ui";
 
 /* ----------------------------------------------------------------- new build */
 
@@ -34,29 +33,11 @@ const LOADERS: { id: Loader; blurb: string }[] = [
   { id: "vanilla", blurb: "No mods" },
 ];
 
-function StartOption({ icon, title, body, onClick }: { icon: ReactNode; title: string; body: string; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="group flex items-center gap-4 rounded-xl border border-line bg-ink-2/60 p-4 text-left transition-colors hover:border-accent/40 hover:bg-ink-2"
-    >
-      <span className="grid size-11 shrink-0 place-items-center rounded-xl border border-line-2 bg-ink-3 text-fg-2 transition-colors group-hover:text-accent">{icon}</span>
-      <span className="min-w-0 flex-1">
-        <span className="block text-[14px] font-semibold">{title}</span>
-        <span className="block text-[12.5px] text-fg-3">{body}</span>
-      </span>
-      <ArrowRight className="size-4 text-fg-4 transition-transform group-hover:translate-x-0.5 group-hover:text-fg-2" />
-    </button>
-  );
-}
-
 function NewBuildModal() {
   const open = useUi((s) => s.modal === "new-build");
   const close = useUi((s) => s.closeModal);
   const defaultMem = useUi((s) => s.prefs.defaultMemoryMB);
   const createBuild = useApp((s) => s.createBuild);
-  const [step, setStep] = useState<"start" | "configure">("start");
   const mcList = useMcVersions();
   const [picked, setMc] = useState("");
   // Until you pick one, the newest release.
@@ -75,7 +56,6 @@ function NewBuildModal() {
   const autoName = `${LOADER_LABEL[loader]} ${mc}`;
 
   const reset = () => {
-    setStep("start");
     setName("");
     setQ("");
   };
@@ -92,39 +72,7 @@ function NewBuildModal() {
 
   return (
     <Modal open={open} onClose={onClose} label="New build" className="max-w-[680px]">
-      <AnimatePresence mode="wait" initial={false}>
-        {step === "start" ? (
-          <motion.div key="start" initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -12 }} transition={{ duration: 0.16 }}>
-            <ModalHeader title="New build" sub="A build is one Minecraft setup: a version, a loader and everything you add to it." onClose={onClose} />
-            <div className="grid gap-2 px-6 pb-6 pt-3">
-              <StartOption icon={<Hammer className="size-5" />} title="Start from scratch" body="Pick a Minecraft version and a mod loader." onClick={() => setStep("configure")} />
-              <StartOption
-                icon={<Boxes className="size-5" />}
-                title="Install a modpack"
-                body="Browse modpacks in the Store. Each one becomes its own build."
-                onClick={() => {
-                  onClose();
-                  go({ to: "store", kind: "modpack" });
-                }}
-              />
-              <StartOption
-                icon={<FileArchive className="size-5" />}
-                title="Import"
-                body="A .mrpack, a CultForge export, or an existing instance folder."
-                onClick={() => {
-                  // No importer in the desktop backend yet: don't create a stand-in build.
-                  toast({ title: "Importing packs isn't available yet", body: "Install modpacks from the Store, or start from scratch.", tone: "warn" });
-                }}
-              />
-            </div>
-          </motion.div>
-        ) : (
-          <motion.div key="configure" initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 12 }} transition={{ duration: 0.16 }}>
-            <div className="flex items-center gap-2 px-4 pt-4">
-              <Button size="sm" variant="ghost" icon={<ChevronLeft className="size-4" />} onClick={() => setStep("start")}>
-                Back
-              </Button>
-            </div>
+      <ModalHeader title="New build" sub="A build is one Minecraft setup: a version, a loader and everything you add to it." onClose={onClose} />
             <div className="grid grid-cols-[1fr_260px] gap-0">
               <div className="space-y-5 px-6 pb-6 pt-2">
                 <div>
@@ -221,9 +169,6 @@ function NewBuildModal() {
                 </Button>
               </div>
             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
     </Modal>
   );
 }

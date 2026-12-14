@@ -17,12 +17,14 @@ import {
   Shield,
   ShoppingBag,
 } from "lucide-react";
+import { native } from "@/backend/tauri";
 import { Cover } from "@/components/ui/Art";
 import { Avatar, Glyph } from "@/components/ui/kit";
 import { Kbd } from "@/components/ui/Tooltip";
 import { playServer } from "@/lib/actions";
 import { cn } from "@/lib/cn";
 import { ago, KIND_SINGULAR, LOADER_LABEL } from "@/lib/format";
+import { useAccount } from "@/stores/account";
 import { sortBuilds, useApp } from "@/stores/app";
 import { useCatalog } from "@/stores/catalog";
 import { go } from "@/stores/nav";
@@ -129,9 +131,9 @@ function useCommands(open: boolean): Cmd[] {
         run: () => ui.setPref("accent", a.id),
       });
     }
-    list.push(
-      { id: "surface", group: "Appearance", label: ui.prefs.surface === "oled" ? "Switch to dim surfaces" : "Switch to pure black (OLED)", icon: <Palette className="size-4" />, keywords: "theme dark oled black", run: () => ui.setPref("surface", ui.prefs.surface === "oled" ? "dim" : "oled") },
-      {
+    list.push({ id: "surface", group: "Appearance", label: ui.prefs.surface === "oled" ? "Switch to dim surfaces" : "Switch to pure black (OLED)", icon: <Palette className="size-4" />, keywords: "theme dark oled black", run: () => ui.setPref("surface", ui.prefs.surface === "oled" ? "dim" : "oled") });
+    if (!native)
+      list.push({
         id: "offline",
         group: "Appearance",
         label: ui.connection === "online" ? "Preview offline mode" : "Go back online",
@@ -141,8 +143,9 @@ function useCommands(open: boolean): Cmd[] {
           ui.setConnection(ui.connection === "online" ? "offline" : "online");
           if (ui.connection === "offline") toast({ title: "Back online", tone: "ok" });
         },
-      },
-    );
+      });
+    else if (ui.connection === "offline")
+      list.push({ id: "reconnect", group: "Appearance", label: "Reconnect to CultForge", icon: <CloudOff className="size-4" />, keywords: "network connection offline retry", run: () => void useAccount.getState().start() });
     return list;
   }, [open, builds, friends, servers, openThread, catalog]);
 }

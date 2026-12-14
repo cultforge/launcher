@@ -8,7 +8,7 @@ import { Card, Chip, Empty, Glyph, Input, Segmented, Switch, Tabs } from "@/comp
 import { Drawer, Menu } from "@/components/ui/Overlay";
 import { Kbd } from "@/components/ui/Tooltip";
 import type { Build, PlanItem, ProjectKind, StoreProject } from "@/data/types";
-import { copy } from "@/lib/actions";
+import { openLink } from "@/components/guilds/RichText";
 import { compat, installedIds, isInstalled } from "@/lib/compat";
 import { cn } from "@/lib/cn";
 import { ago, compact, KIND_LABEL, LOADER_LABEL, size } from "@/lib/format";
@@ -154,7 +154,6 @@ type Async<T> = { status: "idle" | "loading" } | { status: "ready"; value: T } |
 function ProjectSheet({ id, target, onClose }: { id: string | null; target?: Build; onClose: () => void }) {
   const p = useCatalog((s) => (id ? s.byId[id] : undefined));
   const content = useApp((s) => s.content);
-  const createBuild = useApp((s) => s.createBuild);
   const [tab, setTab] = useState<"overview" | "versions">("overview");
   const [allVersions, setAllVersions] = useState(false);
   const [detail, setDetail] = useState<Async<true>>({ status: "idle" });
@@ -214,13 +213,7 @@ function ProjectSheet({ id, target, onClose }: { id: string | null; target?: Bui
   const modrinthUrl = p.source === "modrinth" ? `https://modrinth.com/${p.kind}/${p.slug ?? p.id}` : undefined;
 
   const doInstall = () => {
-    if (p.kind === "modpack") {
-      const loader = p.loaders[0] ?? "fabric";
-      const newId = createBuild({ name: p.title, mc: p.mc[0] ?? "1.21.1", loader, loaderVersion: "latest", memoryMB: 8192, hues: [p.hue, (p.hue + 60) % 360], sizeMB: 900 });
-      onClose();
-      if (newId) go({ to: "build", id: newId });
-      return;
-    }
+    if (p.kind === "modpack") return modrinthUrl && openLink(modrinthUrl);
     if (!target || plan.status !== "ready") return;
     useApp.getState().installProjects(target.id, plan.value, `Installing ${p.title}`);
     onClose();
@@ -255,7 +248,7 @@ function ProjectSheet({ id, target, onClose }: { id: string | null; target?: Bui
               </div>
             </div>
             {modrinthUrl && (
-              <IconButton label="Copy Modrinth link" size="sm" onClick={() => copy(modrinthUrl, "Modrinth link copied")}>
+              <IconButton label="Open on Modrinth" size="sm" onClick={() => openLink(modrinthUrl)}>
                 <ExternalLink className="size-4" />
               </IconButton>
             )}
@@ -275,7 +268,7 @@ function ProjectSheet({ id, target, onClose }: { id: string | null; target?: Bui
           <div className="mt-5 rounded-2xl border border-line bg-ink-2/60 p-4">
             {p.kind === "modpack" ? (
               <div className="text-[12.5px] text-fg-2">
-                Modpacks become their own build: <span className="font-medium text-fg">{p.title}</span> on {LOADER_LABEL[p.loaders[0] ?? "fabric"]} {p.mc[0]}.
+                CultForge doesn't install modpacks. It runs on {LOADER_LABEL[p.loaders[0] ?? "fabric"]} {p.mc[0]}: start a build with those, then add its mods here.
               </div>
             ) : has ? (
               <div className="flex items-center gap-2 text-[13px] text-ok">
@@ -337,11 +330,11 @@ function ProjectSheet({ id, target, onClose }: { id: string | null; target?: Bui
                 variant="primary"
                 size="lg"
                 className="mt-4 w-full"
-                disabled={p.kind !== "modpack" && (!c.ok || plan.status !== "ready")}
-                icon={<ArrowDownToLine className="size-4" />}
+                disabled={p.kind === "modpack" ? !modrinthUrl : !c.ok || plan.status !== "ready"}
+                icon={p.kind === "modpack" ? <ExternalLink className="size-4" /> : <ArrowDownToLine className="size-4" />}
                 onClick={doInstall}
               >
-                {p.kind === "modpack" ? "Create build from pack" : deps.length ? `Install ${p.title} + ${deps.length} required` : `Install into ${target?.name ?? "build"}`}
+                {p.kind === "modpack" ? "Open on Modrinth" : deps.length ? `Install ${p.title} + ${deps.length} required` : `Install into ${target?.name ?? "build"}`}
               </Button>
             )}
           </div>
@@ -389,7 +382,7 @@ function ProjectSheet({ id, target, onClose }: { id: string | null; target?: Bui
               {!!p.links?.length && (
                 <div className="flex flex-wrap gap-2 pt-1">
                   {p.links.map((l) => (
-                    <Button key={l.label} size="xs" variant="secondary" icon={<ExternalLink className="size-3" />} onClick={() => copy(l.url, `${l.label} link copied`)}>
+                    <Button key={l.label} size="xs" variant="secondary" icon={<ExternalLink className="size-3" />} onClick={() => openLink(l.url)}>
                       {l.label}
                     </Button>
                   ))}

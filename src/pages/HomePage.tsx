@@ -212,13 +212,13 @@ function FirstBuild() {
     <div className="flex flex-col justify-end gap-3 self-end rounded-2xl border border-white/10 bg-ink-1 p-5">
       <Sparkles className="size-5 text-accent" />
       <div className="text-[18px] font-semibold">Make your first build</div>
-      <p className="text-[12.5px] text-fg-3">Pick a Minecraft version and a loader, or install a modpack from the Store.</p>
+      <p className="text-[12.5px] text-fg-3">Pick a Minecraft version and a loader, then add mods from the Store.</p>
       <div className="flex gap-2">
         <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => useUi.getState().openModal("new-build")}>
           New build
         </Button>
         <Button variant="secondary" onClick={() => go({ to: "store" })}>
-          Browse modpacks
+          Browse the Store
         </Button>
       </div>
     </div>

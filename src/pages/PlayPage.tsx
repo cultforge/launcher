@@ -6,7 +6,6 @@ import {
   ArrowUp,
   ArrowUpRight,
   ChevronRight,
-  Copy,
   Ellipsis,
   FolderInput,
   FolderOpen,
@@ -51,7 +50,8 @@ import { openFolder } from "@/stores/native";
 import { go } from "@/stores/nav";
 import { launch } from "@/stores/session";
 import { useSocial } from "@/stores/social";
-import { toast, useUi } from "@/stores/ui";
+import { useUi } from "@/stores/ui";
+import { desktopOnly } from "@/lib/instanceActions";
 
 /* ---------------------------------------------------------------------- hero */
 
@@ -79,15 +79,12 @@ export function BuildMenu({ build, className }: { build: Build; className?: stri
         {
           label: "Open folder",
           icon: <FolderOpen />,
-          onSelect: () => (native && build.location ? void openFolder(build.location) : toast({ title: "Opened instance folder", body: `instances/${build.id}` })),
+          onSelect: () => (native ? void openFolder(build.location ?? "") : desktopOnly("Opening folders")),
         },
         { label: "Back up now", icon: <Archive />, onSelect: () => app.createBackup(build.id, "full") },
-        { label: "Duplicate", icon: <Copy />, hint: build.kind === "guild" ? "Makes a personal copy you can edit" : undefined, onSelect: () => app.duplicateBuild(build.id) },
         "sep",
         ...groupItems,
         ...(build.kind === "guild" ? [{ label: "Check & repair", icon: <RefreshCw />, hint: "Compare files with the guild release", onSelect: () => app.syncBuild(build.id) }] : []),
-        "sep",
-        { label: "Delete build", icon: <Trash />, danger: true, onSelect: () => app.deleteBuild(build.id) },
       ]}
     />
   );

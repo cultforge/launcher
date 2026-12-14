@@ -417,17 +417,6 @@ export async function toggleContent(itemId: string) {
   }
 }
 
-const SUBDIR: Record<string, string> = { mod: "mods", resourcepack: "resourcepacks", shader: "shaderpacks", datapack: "datapacks" };
-export function revealContent(itemId: string) {
-  const item = useApp.getState().content.find((c) => c.id === itemId);
-  if (!item) return;
-  toast({
-    title: `Remove ${item.name} from its folder`,
-    body: "Deleting files from CultForge is coming next. Turn it off to stop it loading.",
-    action: { label: "Open folder", run: () => void nb.openSubdir(item.buildId, SUBDIR[item.kind]).catch(() => {}) },
-  });
-}
-
 const configTimers = new Map<string, number>();
 /** Write launch settings to the build's config.json, keeping playtime. */
 export function persistBuild(buildId: string) {
@@ -450,7 +439,14 @@ export function persistBuild(buildId: string) {
 const notesTimers = new Map<string, number>();
 export function persistNotes(buildId: string, notes: string) {
   window.clearTimeout(notesTimers.get(buildId));
-  notesTimers.set(buildId, window.setTimeout(() => void nb.writeNotes(buildId, notes).catch(() => {}), 600));
+  // The notes box flashes "Saved" on edit; a failed write must say so instead of vanishing.
+  notesTimers.set(
+    buildId,
+    window.setTimeout(
+      () => void nb.writeNotes(buildId, notes).catch((e) => toast({ title: "Couldn't save your notes", body: errMsg(e), tone: "bad", action: { label: "Try again", run: () => persistNotes(buildId, notes) } })),
+      600,
+    ),
+  );
 }
 
 export async function installJava(major: number) {

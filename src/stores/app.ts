@@ -38,12 +38,9 @@ interface AppState {
   setOption: (id: string, key: string, value: string) => void;
   toggleFavorite: (id: string) => void;
   createBuild: (input: NewBuild) => string;
-  duplicateBuild: (id: string) => string | null;
-  deleteBuild: (id: string) => void;
   syncBuild: (id: string) => void;
 
   toggleContent: (itemId: string) => void;
-  removeContent: (itemId: string) => void;
   updateContent: (itemIds: string[]) => void;
   /** Queue an install of a resolved plan (project + required dependencies). */
   installProjects: (buildId: string, plan: PlanItem[], label: string) => void;
@@ -95,28 +92,6 @@ export const useApp = create<AppState>()((set, get) => ({
     return "";
   },
 
-  duplicateBuild: () => {
-    if (native) {
-      toast({ title: "Duplicating builds is coming next", body: "For now, create a new build and add the same content." });
-      return null;
-    }
-    desktopOnly("Duplicating builds");
-    return null;
-  },
-
-  deleteBuild: (id) => {
-    if (native) {
-      const b = get().builds.find((x) => x.id === id);
-      toast({
-        title: "Deleting builds from CultForge is coming next",
-        body: "You can remove its folder by hand for now.",
-        action: b?.location ? { label: "Open folder", run: () => void desk.openFolder(b.location!) } : undefined,
-      });
-      return;
-    }
-    desktopOnly("Deleting builds");
-  },
-
   syncBuild: (id) => {
     const b = get().builds.find((x) => x.id === id);
     const release = useGuilds.getState().releases.find((r) => guildInstanceId(r.guildId, r.id) === id && r.guildId === b?.guildId);
@@ -127,11 +102,6 @@ export const useApp = create<AppState>()((set, get) => ({
   toggleContent: (itemId) => {
     if (native) return void desk.toggleContent(itemId);
     desktopOnly("Changing content");
-  },
-
-  removeContent: (itemId) => {
-    if (native) return desk.revealContent(itemId);
-    desktopOnly("Removing content");
   },
 
   updateContent: (itemIds) => {
