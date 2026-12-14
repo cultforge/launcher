@@ -6,6 +6,7 @@ import * as sc from "@/backend/sidecar";
 import type { DmMessage, DmThread, Friend, FriendRequest, Notice, Presence } from "@/data/types";
 import { onSession } from "./account";
 import { useSocial } from "./social";
+import { notify } from "@/lib/notify";
 import { toast, useUi } from "./ui";
 
 type Row = Record<string, unknown>;
@@ -120,8 +121,23 @@ export async function loadConversations() {
   }
   // Threads opened locally but with no messages yet stay.
   for (const t of s.threads) if (!threads.some((x) => x.id === t.id) && !t.messages.length) threads.push(t);
-  useSocial.setState({ threads, peers });
+  const prefs = useUi.getState().prefs;
+  // "Show messages from: friends only" hides other people's threads on this PC.
+  const shown = prefs.dmFrom === "friends" ? threads.filter((t) => known.has(t.friendId)) : threads;
+  if (dmsLoaded) {
+    for (const t of shown) {
+      const before = s.threads.find((x) => x.id === t.id)?.unread ?? 0;
+      if (t.unread <= before) continue;
+      const who = [...s.friends, ...peers, ...s.peers].find((f) => f.id === t.friendId)?.name ?? "Someone";
+      const text = t.messages[t.messages.length - 1]?.text;
+      notify("messages", { title: `Message from ${who}`, body: prefs.messagePreviews ? text?.slice(0, 140) : undefined, action: { label: "Open", run: () => useUi.getState().openPanel("messages") } }, `dm-${t.friendId}`);
+    }
+  }
+  dmsLoaded = true;
+  useSocial.setState({ threads: shown, peers });
 }
+
+let dmsLoaded = false;
 
 async function loadHistory(peerId: string) {
   const raw = await sc.send("api", "dm_history_with_peer", { peer_id: peerId, limit: 50 });
@@ -136,10 +152,18 @@ async function loadHistory(peerId: string) {
   }));
 }
 
+const NOTIFY_KIND = { invite: "guild", update: "updates", social: "friends", system: "guild" } as const;
+let noticesLoaded = false;
+
 export async function loadNotices() {
   const raw = await sc.send("api", "list_my_notifications", { limit: 50 });
   const notices = sc.listOf(raw, ["data", "items", "notifications"]).map(toNotice).filter((n): n is Notice => !!n);
   const hidden = dismissed;
+  if (noticesLoaded) {
+    const seen = new Set(useSocial.getState().notices.map((n) => n.id));
+    for (const n of notices) if (!n.read && !seen.has(n.id) && !hidden.has(n.id)) notify(NOTIFY_KIND[n.kind], { title: n.title, body: n.body || undefined }, `notice-${n.id}`);
+  }
+  noticesLoaded = true;
   useSocial.setState({ notices: notices.filter((n) => !hidden.has(n.id)) });
 }
 
@@ -319,7 +343,12 @@ export function handleSocialFrame(f: sc.Frame) {
     return;
   }
   if (type.startsWith("friend_request") || type === "friend_accepted" || type === "friend_removed") {
-    void loadRequests().catch(() => {});
+    const before = new Set(useSocial.getState().requests.map((r) => r.id));
+    void loadRequests()
+      .then(() => {
+        for (const r of useSocial.getState().requests) if (r.direction === "in" && !before.has(r.id)) notify("friends", { title: `${r.name} sent you a friend request`, action: { label: "View", run: () => useUi.getState().openPanel("notifications") } }, `fr-${r.id}`);
+      })
+      .catch(() => {});
     void loadFriends().catch(() => {});
     return;
   }
@@ -333,7 +362,11 @@ export function handleSocialFrame(f: sc.Frame) {
       const st = sc.str(body, "status", "state").toLowerCase();
       online = /^(online|active|present)$/.test(st) ? true : /^(offline|away|idle)$/.test(st) ? false : null;
     }
-    if (online !== null) setPresence(new Map([[id, online ? "online" : "offline"]]), false);
+    if (online !== null) {
+      const f = useSocial.getState().friends.find((x) => x.id === id);
+      if (online && f && f.presence === "offline") notify("friends", { title: `${f.name} is online` }, `on-${id}`);
+      setPresence(new Map([[id, online ? "online" : "offline"]]), false);
+    }
     return;
   }
   if (["presence_snapshot", "presence_state", "online_snapshot", "friends_online", "roster"].includes(type)) {

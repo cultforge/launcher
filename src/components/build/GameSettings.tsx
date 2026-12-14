@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Boxes, Check, Download, Gamepad2, Info, Play, Search, Sun, Terminal, Upload, X } from "lucide-react";
+import { Boxes, Check, Download, Gamepad2, Info, Play, Search, SlidersHorizontal, Sun, Terminal, Upload, X } from "lucide-react";
 import { Button, HoldButton, Spinner } from "@/components/ui/Button";
 import { Card, Chip, Input } from "@/components/ui/kit";
 import { Modal, ModalHeader } from "@/components/ui/Overlay";
@@ -33,15 +33,17 @@ import { LauncherSection } from "./settings/LauncherSection";
 import { LaunchPreview } from "./settings/LaunchPreview";
 import { countArgs, countLauncher, countMinecraft, countMods, countShaders } from "./settings/logic";
 import { MinecraftSection } from "./settings/MinecraftSection";
+import { OverridesSection } from "./settings/OverridesSection";
 import { ModConfigsSection } from "./settings/ModConfigsSection";
 import { ShadersSection } from "./settings/ShadersSection";
 import { useFile, useFileList } from "./settings/useSettings";
 
-type SectionId = "launcher" | "args" | "minecraft" | "shaders" | "mods";
+type SectionId = "launcher" | "args" | "overrides" | "minecraft" | "shaders" | "mods";
 
 const SECTIONS: { id: SectionId; label: string; icon: ReactNode }[] = [
   { id: "launcher", label: "Launcher", icon: <Play className="size-4" /> },
   { id: "args", label: "Launch arguments", icon: <Terminal className="size-4" /> },
+  { id: "overrides", label: "Profiles & overrides", icon: <SlidersHorizontal className="size-4" /> },
   { id: "minecraft", label: "Minecraft", icon: <Gamepad2 className="size-4" /> },
   { id: "shaders", label: "Shaders", icon: <Sun className="size-4" /> },
   { id: "mods", label: "Mod configs", icon: <Boxes className="size-4" /> },
@@ -76,6 +78,7 @@ export function GameSettings({ build }: { build: Build }) {
   const counts: Record<SectionId, number> = {
     launcher: countLauncher(q),
     args: countArgs(build.jvmArgs, q),
+    overrides: q && "profiles overrides key binds java path ignore".includes(q.toLowerCase()) ? 1 : 0,
     minecraft: countMinecraft(options?.text, optionEntries, q),
     shaders: countShaders(packs, q),
     mods: countMods(list, files, q),
@@ -121,6 +124,8 @@ export function GameSettings({ build }: { build: Build }) {
             )}
           </div>
         );
+      case "overrides":
+        return <OverridesSection build={build} />;
       case "minecraft":
         return <MinecraftSection build={build} q={q} />;
       case "shaders":

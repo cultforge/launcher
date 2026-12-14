@@ -7,7 +7,7 @@ export type BuildTab = "overview" | "content" | "worlds" | "settings" | "backups
 export type GuildTab = "home" | "chat" | "events" | "builds" | "servers" | "members" | "rankings" | "discord" | "manage";
 export type FriendsTab = "online" | "all" | "requests" | "find" | "chat";
 export type ServersTab = "list" | "party" | "lobby" | "nodes" | "agent";
-export type SettingsSection = "appearance" | "game" | "java" | "storage" | "notifications" | "account" | "backup" | "shortcuts" | "about";
+export type SettingsSection = "appearance" | "behaviour" | "game" | "profiles" | "downloads" | "notifications" | "privacy" | "accessibility" | "advanced" | "java" | "storage" | "account" | "backup" | "shortcuts" | "about";
 
 export type Route =
   | { to: "home" }
@@ -55,6 +55,32 @@ export function routeFromHash(hash: string): Route {
   }
 }
 
+const LAST_PAGE = "cultforge.gen3.lastPage";
+
+/** No deep link: open the start page from Settings → Appearance (read straight from storage, before the stores hydrate). */
+function startRoute(): Route {
+  if (typeof window === "undefined") return { to: "home" };
+  if (window.location.hash.replace(/^#\/?/, "")) return routeFromHash(window.location.hash);
+  try {
+    const start = JSON.parse(localStorage.getItem("cultforge.gen3.ui") ?? "null")?.state?.prefs?.startPage as string | undefined;
+    if (start === "last") return routeFromHash(localStorage.getItem(LAST_PAGE) ?? "");
+    if (start && ["play", "store", "guilds", "servers", "friends"].includes(start)) return { to: start } as Route;
+  } catch {
+    /* unreadable settings: Home */
+  }
+  return { to: "home" };
+}
+
+/** The area last visited, for "Start page: Last visited". Only top-level pages, never a build that may be gone. */
+function rememberPage(r: Route) {
+  const area = areaOf(r);
+  try {
+    localStorage.setItem(LAST_PAGE, area === "settings" ? "settings" : area);
+  } catch {
+    /* storage full: keep the old value */
+  }
+}
+
 interface NavState {
   route: Route;
   stack: Route[];
@@ -64,11 +90,12 @@ interface NavState {
 }
 
 export const useNav = create<NavState>()((set) => ({
-  route: typeof window === "undefined" ? { to: "home" } : routeFromHash(window.location.hash),
+  route: startRoute(),
   stack: [],
   go: (r) =>
     set((s) => {
       if (JSON.stringify(s.route) === JSON.stringify(r)) return s;
+      rememberPage(r);
       return { route: r, stack: [...s.stack, s.route].slice(-30) };
     }),
   replace: (r) => set({ route: r }),
