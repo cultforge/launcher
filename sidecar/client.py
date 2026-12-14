@@ -1606,8 +1606,8 @@ app.add_middleware(
     # http://tauri.localhost (not https) â€” missing that marks the UI "offline"
     # even while client.exe is healthy and talking to the remote API.
     allow_origins=[
-        "http://localhost:1420",
-        "http://127.0.0.1:1420",
+        "http://localhost:8892",
+        "http://127.0.0.1:8892",
         "tauri://localhost",
         "http://tauri.localhost",
         "https://tauri.localhost",
@@ -1633,7 +1633,7 @@ class LoopbackStatusMiddleware:
         self.app = app_
 
     async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
-        # Browsers preflight cross-origin requests (1420 -> sidecar port) without custom
+        # Browsers preflight cross-origin requests (8892 -> sidecar port) without custom
         # headers; rejecting OPTIONS breaks all sidecar fetches and shows offline.
         if scope["type"] != "http" or scope["method"] == "OPTIONS":
             await self.app(scope, receive, send)
