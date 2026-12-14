@@ -90,4 +90,29 @@ asyncio.run(sdk.dispatch("api", "pair"))
 asyncio.run(sdk.dispatch("api", "nodes", limit=5))
 assert seen[0] == ("POST", {"params": None, "json": {}}), seen[0]
 assert seen[1] == ("GET", {"params": {"limit": 5}, "json": None}), seen[1]
-print("ok: loopback gate + log redaction + agent relay + empty write bodies")
+
+# Start-up: /ping answers while the remote manifest is still loading; other routes wait for it.
+import time  # noqa: E402
+
+
+class SlowSdk:
+    pass
+
+
+async def _slow_create(*a, **kw):
+    await asyncio.sleep(1.5)
+    return SlowSdk()
+
+
+real_create = client.cliX.Client.create
+client.cliX.Client.create = _slow_create
+try:
+    t0 = time.monotonic()
+    with TestClient(client.app) as booted:
+        assert booted.get("/ping", headers=S).status_code == 200
+        assert time.monotonic() - t0 < 1.0, "the helper must answer /ping before the SDK loads"
+        h = booted.get("/health", headers=S).json()
+        assert h["remote"] is True and time.monotonic() - t0 >= 1.4, h
+finally:
+    client.cliX.Client.create = real_create
+print("ok: loopback gate + log redaction + agent relay + empty write bodies + fast start")
