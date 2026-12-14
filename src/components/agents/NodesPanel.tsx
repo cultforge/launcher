@@ -6,7 +6,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, Cpu, KeyRound, Link2, MoreHorizontal, Play, Plus, RefreshCw, RotateCw, Send, ShieldCheck, Square, Star, Terminal, Unlink } from "lucide-react";
+import { Activity, Check, ChevronRight, Cpu, Download, KeyRound, Link2, List, MoreHorizontal, Play, Plus, RefreshCw, RotateCw, Send, ShieldCheck, SlidersHorizontal, Square, Star, Terminal, Unlink, UserX } from "lucide-react";
 import { native } from "@/backend/tauri";
 import { useConfirm } from "@/components/servers/Confirm";
 import { Button, IconButton, Spinner } from "@/components/ui/Button";
@@ -20,6 +20,7 @@ import { useNow } from "@/lib/hooks";
 import {
   actionLabel,
   bindServer,
+  commandData,
   confirmCommand,
   detachNode,
   isTerminal,
@@ -47,6 +48,8 @@ import {
 import { useGuilds } from "@/stores/guilds";
 import { useServers } from "@/stores/servers";
 import { ApproveLoginModal, PairNodeModal } from "./AgentDialogs";
+import { ThisPcCard } from "./LocalAgent";
+import { PlayersModal, PropertiesModal } from "./RemoteTools";
 
 type Tone = "neutral" | "accent" | "ok" | "warn" | "bad" | "info";
 
@@ -235,6 +238,7 @@ function WorkloadRow({ node, w, caps, ctx, binding, ask }: { node: AgentNode; w:
   const commands = useAgents((s) => s.commands[node.id] ?? EMPTY_C);
   const inflight = useAgents((s) => s.inflight);
   const [consoleOpen, setConsoleOpen] = useState(false);
+  const [tool, setTool] = useState<"props" | "players" | null>(null);
   const kind = w.guildServerId ? "guild" : "personal";
   const server = serverFor(servers, kind, w.guildServerId ?? w.personalServerId);
   const name = server?.name ?? w.name;
@@ -264,6 +268,29 @@ function WorkloadRow({ node, w, caps, ctx, binding, ask }: { node: AgentNode; w:
   };
 
   const menu: MenuItem[] = [];
+  if (caps.control && bound && online) {
+    menu.push(
+      { label: "Check status", icon: <Activity className="size-4" />, onSelect: () => void runCommand(node, { action: "server.status", workloadId: w.id, localServerId: w.localServerId }) },
+      { label: "Server properties…", icon: <SlidersHorizontal className="size-4" />, onSelect: () => setTool("props") },
+      { label: "Kick or ban a player…", icon: <UserX className="size-4" />, onSelect: () => setTool("players") },
+    );
+    if (w.buildId)
+      menu.push({
+        label: "Install its build again",
+        icon: <Download className="size-4" />,
+        onSelect: async () => {
+          if (
+            await ask({
+              title: `Install the build on ${name} again?`,
+              body: <>{node.name} installs the bound build's loader and mods into <b className="text-fg">{name}</b>, e.g. after a guild release. Best done while it's stopped.</>,
+              confirm: "Install build",
+            })
+          )
+            void runCommand(node, { action: "builds.provision", workloadId: w.id, localServerId: w.localServerId, payload: { build_id: w.buildId } });
+        },
+      });
+    menu.push("sep");
+  }
   if (bound && binding && !binding.primary && canBindHere && target.serverId)
     menu.push({ label: "Make this the primary node", icon: <Star className="size-4" />, onSelect: () => void makePrimary(node, target, name) });
   if (bound && canBindHere && target.serverId)
@@ -275,6 +302,7 @@ function WorkloadRow({ node, w, caps, ctx, binding, ask }: { node: AgentNode; w:
         if (await ask({ title: `Unbind ${name} from ${node.name}?`, body: `${node.name} stops running ${name} for CultForge. You can bind it again later.`, confirm: "Unbind", danger: true })) void unbindServer(node, target, name);
       },
     });
+  if (menu.at(-1) === "sep") menu.pop();
 
   return (
     <div className="rounded-xl border border-line bg-ink-2/40 px-3.5 py-3">
@@ -327,6 +355,8 @@ function WorkloadRow({ node, w, caps, ctx, binding, ask }: { node: AgentNode; w:
         )}
       </div>
       {consoleOpen && caps.console && <ConsoleView node={node} w={w} />}
+      {tool === "props" && <PropertiesModal node={node} w={w} name={name} onClose={() => setTool(null)} />}
+      {tool === "players" && <PlayersModal node={node} w={w} name={name} onClose={() => setTool(null)} />}
     </div>
   );
 }
@@ -337,27 +367,44 @@ function CommandList({ node, caps }: { node: AgentNode; caps: NodeCaps }) {
   const commands = useAgents((s) => s.commands[node.id] ?? EMPTY_C);
   const workloads = useAgents((s) => s.workloads[node.id] ?? EMPTY_W);
   const now = useNow(10_000);
+  const [open, setOpen] = useState<string | null>(null);
   if (!commands.length) return <div className="px-1 py-3 text-[12.5px] text-fg-3">No commands sent to this node yet.</div>;
   return (
     <div className="divide-y divide-line">
       {commands.slice(0, 8).map((c) => {
         const w = workloads.find((x) => x.id === c.workloadId);
         const live = !isTerminal(c.status) && c.status !== "awaiting_confirm";
+        const data = c.status === "succeeded" ? commandData(c) : {};
+        const hasResult = Object.keys(data).length > 0;
         return (
-          <div key={c.id} className="flex items-center gap-3 py-2 text-[12.5px]">
-            <span className="w-[120px] shrink-0 font-medium text-fg">{actionLabel(c.action)}</span>
-            <span className="min-w-0 flex-1 truncate text-fg-3">
-              {w?.name ?? (c.workloadId ? "Server" : "Node")}
-              {c.error && <span className="text-bad"> · {c.error}</span>}
-            </span>
-            <span className="shrink-0 text-[11.5px] text-fg-4 tabular">{c.created ? ago(c.created, now) : ""}</span>
-            <Chip tone={CMD_TONE(c.status)} className="h-5" icon={live ? <Spinner className="size-3" /> : undefined}>
-              {CMD_LABEL[c.status] ?? cap(c.status)}
-            </Chip>
-            {c.status === "awaiting_confirm" && caps.confirm && c.confirmToken && (
-              <Button size="xs" variant="primary" icon={<Check className="size-3" />} onClick={() => void confirmCommand(node, c)}>
-                Confirm
-              </Button>
+          <div key={c.id}>
+            <div className="flex items-center gap-3 py-2 text-[12.5px]">
+              <button
+                type="button"
+                disabled={!hasResult}
+                onClick={() => setOpen((o) => (o === c.id ? null : c.id))}
+                aria-expanded={hasResult ? open === c.id : undefined}
+                className="flex w-[150px] shrink-0 items-center gap-1 text-left font-medium text-fg disabled:cursor-default"
+              >
+                <ChevronRight className={cn("size-3.5 shrink-0 text-fg-4 transition-transform", !hasResult && "invisible", open === c.id && "rotate-90")} />
+                {actionLabel(c.action)}
+              </button>
+              <span className="min-w-0 flex-1 truncate text-fg-3">
+                {w?.name ?? (c.workloadId ? "Server" : "Node")}
+                {c.error && <span className="text-bad"> · {c.error}</span>}
+              </span>
+              <span className="shrink-0 text-[11.5px] text-fg-4 tabular">{c.created ? ago(c.created, now) : ""}</span>
+              <Chip tone={CMD_TONE(c.status)} className="h-5" icon={live ? <Spinner className="size-3" /> : undefined}>
+                {CMD_LABEL[c.status] ?? cap(c.status)}
+              </Chip>
+              {c.status === "awaiting_confirm" && caps.confirm && c.confirmToken && (
+                <Button size="xs" variant="primary" icon={<Check className="size-3" />} onClick={() => void confirmCommand(node, c)}>
+                  Confirm
+                </Button>
+              )}
+            </div>
+            {open === c.id && hasResult && (
+              <pre className="mb-2 max-h-[240px] overflow-auto rounded-lg border border-line bg-black px-3 py-2 font-mono text-[11.5px] leading-[1.5] text-fg-2">{JSON.stringify(data, null, 2).slice(0, 6000)}</pre>
             )}
           </div>
         );
@@ -402,6 +449,13 @@ function NodeDetail({ node, ctx }: { node: AgentNode; ctx: AgentCtx }) {
   });
 
   const nodeMenu: MenuItem[] = [];
+  if (caps.control && node.status === "online")
+    nodeMenu.push(
+      { label: "Check node status", icon: <Activity className="size-4" />, onSelect: () => void runCommand(node, { action: "node.status" }) },
+      { label: "Read node metrics", icon: <Cpu className="size-4" />, onSelect: () => void runCommand(node, { action: "node.metrics" }) },
+      { label: "List every server on it", icon: <List className="size-4" />, onSelect: () => void runCommand(node, { action: "server.list" }) },
+      "sep",
+    );
   if (caps.manage && node.guildId)
     nodeMenu.push({
       label: `Detach from ${guild?.name ?? "the guild"}`,
@@ -420,6 +474,7 @@ function NodeDetail({ node, ctx }: { node: AgentNode; ctx: AgentCtx }) {
           void revokeNode(node);
       },
     });
+  if (nodeMenu.at(-1) === "sep") nodeMenu.pop();
 
   return (
     <Card className="min-w-0 p-5">
@@ -570,6 +625,8 @@ export function NodesPanel() {
           </Button>
         </div>
       </div>
+
+      <ThisPcCard />
 
       {error && <div className="rounded-xl border border-bad/25 bg-bad/5 px-4 py-3 text-[12.5px] text-bad">{error}</div>}
 
