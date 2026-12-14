@@ -9,6 +9,7 @@ import { call } from "@/backend/tauri";
 import { nb } from "@/backend/native";
 import type { ChatMsg, Guild, GuildMember, GuildPost, GuildRelease, Loader, ReleaseRef, ReleaseRefKind, Server } from "@/data/types";
 import { changelogLines, sideSetting } from "@/lib/releaseDiff";
+import { skipWhileBusy, withTimeout } from "@/lib/timeout";
 import { onSession } from "./account";
 import { useApp } from "./app";
 import { useGuilds } from "./guilds";
@@ -439,15 +440,17 @@ async function startPings(addresses: string[]) {
   } catch {
     return; // pings are a nice-to-have
   }
-  const tick = async () => {
+  const tick = skipWhileBusy(async () => {
     const servers = useServers.getState().servers;
     const results = await Promise.all(
       servers.map(async (s) => {
         const key = s.address.includes(":") ? s.address : `${s.address}:25565`;
         try {
-          const r = await fetch(`http://127.0.0.1:${mpingPort}/query?server=${encodeURIComponent(key)}`);
-          if (!r.ok) return null;
-          return [s.id, (await r.json()) as Row] as const;
+          return await withTimeout(8000, async (signal) => {
+            const r = await fetch(`http://127.0.0.1:${mpingPort}/query?server=${encodeURIComponent(key)}`, { signal });
+            if (!r.ok) return null;
+            return [s.id, (await r.json()) as Row] as const;
+          });
         } catch {
           return null;
         }
@@ -474,7 +477,7 @@ async function startPings(addresses: string[]) {
         };
       }),
     }));
-  };
+  });
   void tick();
   pingTimer = window.setInterval(tick, 15_000);
 }

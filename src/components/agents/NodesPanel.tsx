@@ -19,6 +19,7 @@ import { num, type Row } from "@/lib/apiRows";
 import { cn } from "@/lib/cn";
 import { ago } from "@/lib/format";
 import { useNow } from "@/lib/hooks";
+import { skipWhileBusy } from "@/lib/timeout";
 import {
   actionLabel,
   bindServer,
@@ -431,11 +432,12 @@ function NodeDetail({ node, ctx }: { node: AgentNode; ctx: AgentCtx }) {
     const current = useAgents.getState().nodes.find((n) => n.id === node.id);
     if (current) void loadNodeDetail(current);
     if (!native || !caps.view) return;
-    const t = window.setInterval(() => {
-      void loadTelemetry(node.id).catch(() => {});
-      void loadWorkloads(node.id).catch(() => {});
-      if (caps.control) void loadCommands(node.id).catch(() => {});
-    }, 15_000);
+    const t = window.setInterval(
+      skipWhileBusy(() =>
+        Promise.allSettled([loadTelemetry(node.id), loadWorkloads(node.id), caps.control ? loadCommands(node.id) : null]),
+      ),
+      15_000,
+    );
     return () => window.clearInterval(t);
   }, [node.id, caps.view, caps.control]);
 

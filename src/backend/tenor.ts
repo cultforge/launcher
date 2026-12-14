@@ -3,6 +3,8 @@
  * Cloud console; it's entered once in Settings → Appearance (or in the GIF
  * picker) and stays on this PC.
  */
+import { withTimeout } from "@/lib/timeout";
+
 export interface Gif {
   id: string;
   title: string;
@@ -40,7 +42,7 @@ export async function gifs(key: string, query: string, signal?: AbortSignal): Pr
   const q = query.trim();
   const params = new URLSearchParams({ key, client_key: "cultforge_launcher", limit: "30", media_filter: "gif,tinygif,nanogif", contentfilter: "medium" });
   if (q) params.set("q", q);
-  const r = await fetch(`${BASE}/${q ? "search" : "featured"}?${params}`, { signal });
+  const r = await withTimeout(15_000, (s) => fetch(`${BASE}/${q ? "search" : "featured"}?${params}`, { signal: s }), signal);
   if (r.status === 400 || r.status === 401 || r.status === 403) throw new Error("Tenor didn't accept that API key.");
   if (!r.ok) throw new Error(`Tenor answered ${r.status}.`);
   const body = (await r.json()) as { results?: TenorResult[] };
