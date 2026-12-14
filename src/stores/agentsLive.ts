@@ -15,6 +15,7 @@ import { create } from "zustand";
 import * as sc from "@/backend/sidecar";
 import { native } from "@/backend/tauri";
 import { asRow, dataOf, errText, listOf, recordOf, statusOf, strings, text, time, type Row } from "@/lib/apiRows";
+import { confirmAction } from "@/components/adminkit/confirm";
 import { onSession } from "./account";
 import { useAdmin } from "./admin";
 import { type GuildAccess, useGuildAccess, loadGuildAccess } from "./guildAccess";
@@ -427,6 +428,7 @@ const ACTION_LABEL: Record<string, string> = {
   "server.config.read": "Read properties",
   "server.config.update": "Change properties",
   "builds.provision": "Install build",
+  "server.eula.accept": "Accept EULA and start",
 };
 export const actionLabel = (a: string) => ACTION_LABEL[a] ?? a;
 
@@ -434,7 +436,43 @@ export const actionLabel = (a: string) => ACTION_LABEL[a] ?? a;
 export const commandData = (c?: AgentCommand): Row => asRow(dataOf(c?.result ?? {}));
 
 /** The launcher must pass `confirm: true` for these (server LAUNCHER_HIGH_RISK). */
-const HIGH_RISK = new Set(["server.stop", "server.restart", "server.config.update", "builds.provision", "server.player.ban"]);
+const HIGH_RISK = new Set(["server.stop", "server.restart", "server.config.update", "builds.provision", "server.player.ban", "server.eula.accept"]);
+
+const MOJANG_EULA = "https://aka.ms/MinecraftEULA";
+
+/** CultAgent 0.2.4+ refuses to start a server whose Minecraft EULA nobody accepted (`eula_required`). */
+function eulaNeeded(cmd: AgentCommand) {
+  return commandData(cmd).eula_required === true || /^eula_required/.test(cmd.error ?? "");
+}
+
+/** Never accepted silently: the user opens Mojang's EULA, then explicitly chooses Accept and start. */
+function askEula(cmd: AgentCommand) {
+  const node = useAgents.getState().nodes.find((n) => n.id === cmd.nodeId);
+  const data = commandData(cmd);
+  const url = typeof data.eula_url === "string" && data.eula_url.startsWith("https://") ? data.eula_url : MOJANG_EULA;
+  const localServerId = text(data, "server_id") || undefined;
+  if (!node) return;
+  toast({
+    title: "This server needs the Minecraft EULA",
+    body: "CultAgent won't start it until someone accepts Mojang's EULA for it.",
+    tone: "warn",
+    ttl: 20_000,
+    action: {
+      label: "Read the EULA",
+      run: () => {
+        void sc.openExternal(url).catch(() => window.open(url, "_blank", "noopener"));
+        confirmAction({
+          title: "Accept the Minecraft EULA?",
+          target: localServerId ?? "This server",
+          targetSub: node.name,
+          effects: [`You agree to Mojang's Minecraft EULA (${url}) for this server.`, "CultAgent records that you accepted it, and when.", "Then the server starts."],
+          confirmLabel: "Accept and start",
+          run: () => runCommand(node, { action: "server.eula.accept", workloadId: cmd.workloadId, localServerId, payload: { accept: true, start: true } }),
+        });
+      },
+    },
+  });
+}
 
 const timers = new Map<string, number>();
 
@@ -455,7 +493,8 @@ function settle(cmd: AgentCommand) {
     delete inflight[cmd.id];
     return { inflight };
   });
-  if (/^server\.(start|stop|restart)$/.test(cmd.action)) void loadWorkloads(cmd.nodeId).catch(() => {});
+  if (/^server\.(start|stop|restart|eula\.accept)$/.test(cmd.action)) void loadWorkloads(cmd.nodeId).catch(() => {});
+  if (cmd.status === "failed" && /^server\.(start|restart)$/.test(cmd.action) && eulaNeeded(cmd)) return askEula(cmd);
   if (cmd.action === "server.console.read" && cmd.workloadId) void loadConsole(cmd.nodeId, cmd.workloadId).catch(() => {});
   if (cmd.status === "failed" || cmd.status === "expired") toast({ title: `${actionLabel(cmd.action)} didn't go through`, body: cmd.error ?? (cmd.status === "expired" ? "The node didn't pick it up in time." : undefined), tone: "bad" });
 }
