@@ -8,7 +8,9 @@ name: desktop
 #
 # Updater artifacts are signed with the secrets TAURI_SIGNING_PRIVATE_KEY and
 # TAURI_SIGNING_PRIVATE_KEY_PASSWORD (same key as v2). A v* tag push uploads the
-# installers + .sig files to that GitHub release and then publishes latest.json.
+# installers + .sig files to that GitHub release (marked Latest) and then publishes
+# latest.json. The `check` job must pass first: on a tag, the tag must equal the version
+# in package.json, src-tauri/tauri.conf.json and src-tauri/Cargo.toml.
 on:
   workflow_dispatch:
   push:
@@ -18,7 +20,40 @@ permissions:
   contents: write
 
 jobs:
+  check:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag matches the version in code
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkg=$(node -p "require('./package.json').version")
+          conf=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          cargo=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -n1)
+          echo "tag=$GITHUB_REF_NAME package.json=$pkg tauri.conf.json=$conf Cargo.toml=$cargo"
+          for v in "$pkg" "$conf" "$cargo"; do
+            [ "$GITHUB_REF_NAME" = "v$v" ] || { echo "::error::Tag $GITHUB_REF_NAME must equal v$v"; exit 1; }
+          done
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: npm ci
+      - run: npx tsc -b
+      - run: npm run lint
+      - run: npm test
+      - name: Helper tests
+        run: |
+          python -m pip install -r sidecar/requirements.txt
+          python sidecar/test_client.py
+
   build:
+    needs: check
     strategy:
       fail-fast: false
       matrix:
@@ -55,7 +90,11 @@ jobs:
       - run: npm ci
       - name: Legal file (the current licenses.md from the launcher repo ships with the build)
         shell: bash
-        run: curl -fsSL https://raw.githubusercontent.com/cultforge/launcher/main/licenses.md -o public/licenses.md
+        # Falls back to the committed public/licenses.md if main has none (e.g. before the Gen3 merge).
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/cultforge/launcher/main/licenses.md -o licenses.fetched.md \
+            && mv licenses.fetched.md public/licenses.md \
+            || echo "::warning::licenses.md not on cultforge/launcher main; shipping the committed public/licenses.md"
       - name: Helper (check + freeze)
         run: |
           python -m pip install -r sidecar/requirements.txt nuitka ordered-set zstandard
@@ -98,7 +137,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "CultForge $TAG" --notes "CultForge $TAG" || true
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --latest --title "CultForge $TAG" --notes "CultForge $TAG" || true
           find src-tauri/target -path '*/release/bundle/*' -type f \
             \( -name '*-setup.exe' -o -name '*.msi' -o -name '*.dmg' -o -name '*.app.tar.gz' -o -name '*.deb' -o -name '*.AppImage' -o -name '*.sig' \) \
             -print0 | xargs -0 gh release upload "$TAG" --clobber

@@ -8,7 +8,7 @@ import * as sc from "@/backend/sidecar";
 import { call } from "@/backend/tauri";
 import { nb } from "@/backend/native";
 import type { ChatMsg, Guild, GuildMember, GuildPost, GuildRelease, Loader, ReleaseRef, ReleaseRefKind, Server } from "@/data/types";
-import { changelogLines } from "@/lib/releaseDiff";
+import { changelogLines, sideSetting } from "@/lib/releaseDiff";
 import { onSession } from "./account";
 import { useApp } from "./app";
 import { useGuilds } from "./guilds";
@@ -184,6 +184,10 @@ function refsOf(list: unknown, kind: ReleaseRefKind): ReleaseRef[] {
       sizeBytes: Number(o.size) || undefined,
       url: sc.str(o, "download_url") || undefined,
       env: env === "client" || env === "server" ? env : "both",
+      clientSide: sc.str(o, "client_side") || undefined,
+      serverSide: sc.str(o, "server_side") || undefined,
+      client: sideSetting(o.client),
+      server: sideSetting(o.server),
     };
   });
 }
@@ -841,6 +845,8 @@ export function toServerRef(r: ReleaseRef): Row {
   if (r.sha256) o.sha256 = r.sha256;
   if (r.projectId) o.project_id = r.projectId;
   if (r.clientSide && r.serverSide) Object.assign(o, { client_side: r.clientSide, server_side: r.serverSide });
+  if (r.client) o.client = r.client;
+  if (r.server) o.server = r.server;
   if (r.sizeBytes) o.size = r.sizeBytes;
   return o;
 }

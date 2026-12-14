@@ -15,6 +15,7 @@ import { create } from "zustand";
 import * as sc from "@/backend/sidecar";
 import { native } from "@/backend/tauri";
 import type { GuildPost, GuildRelease, Server } from "@/data/types";
+import { effectiveSides } from "@/lib/releaseDiff";
 import { useApp } from "./app";
 import { useGuilds } from "./guilds";
 import { hydrateServers, refreshChannels, refreshMembers, refreshPosts } from "./guildsLive";
@@ -786,7 +787,8 @@ function installedMods(server: Server): Row[] {
   const build = useApp.getState().builds.find((b) => b.id === server.buildId);
   if (release && build && (!build.releaseVersion || build.releaseVersion === release.version)) {
     for (const c of release.content ?? []) {
-      if (c.kind !== "mod" || c.env === "server" || !(c.slug || c.projectId)) continue;
+      // Not installed on this PC when the client doesn't run it.
+      if (c.kind !== "mod" || effectiveSides(c).client === "unsupported" || !(c.slug || c.projectId)) continue;
       out.set((c.projectId || c.slug)!.toLowerCase(), { slug: c.slug || c.projectId, project_id: c.projectId, name: c.name, version: c.version ?? "", sha512: c.sha512, sha256: c.sha256 });
     }
   }

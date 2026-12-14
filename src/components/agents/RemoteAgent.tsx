@@ -11,6 +11,7 @@ import { native } from "@/backend/tauri";
 import { Button, IconButton, Spinner } from "@/components/ui/Button";
 import { Card, Chip, Dot } from "@/components/ui/kit";
 import { ago } from "@/lib/format";
+import { agentTooOldForRelay, RELAY_MIN_AGENT } from "@/lib/semver";
 import { useNow } from "@/lib/hooks";
 import { loadNodes, useAgents } from "@/stores/agentsLive";
 import { useNav } from "@/stores/nav";
@@ -49,6 +50,8 @@ export function RemoteController({ nodeId }: { nodeId: string }) {
   const [frame, setFrame] = useState(0);
   const [frameLoaded, setFrameLoaded] = useState(false);
   const online = node?.status === "online";
+  // 0.2.3 and older ignore relay requests: say so at once instead of a 17 s wait and a 504.
+  const old = agentTooOldForRelay(node?.version);
 
   // Deep links land here before the Nodes tab loaded the list; keep the online state fresh.
   useEffect(() => {
@@ -72,8 +75,8 @@ export function RemoteController({ nodeId }: { nodeId: string }) {
 
   // Only a node from your own list is ever pinned for the cfagent scheme.
   useEffect(() => {
-    if (online) void connect(false);
-  }, [online, connect]);
+    if (online && !old) void connect(false);
+  }, [online, old, connect]);
 
   const back = () => {
     const nav = useNav.getState();
@@ -82,7 +85,7 @@ export function RemoteController({ nodeId }: { nodeId: string }) {
   };
   const reload = () => {
     if (native && me) void loadNodes();
-    if (online) void connect(true);
+    if (online && !old) void connect(true);
   };
 
   const tone = NODE_TONE[node?.status ?? ""] ?? "neutral";
@@ -115,6 +118,12 @@ export function RemoteController({ nodeId }: { nodeId: string }) {
     body = (
       <State icon={<Cpu className="size-4" />} title={`${node.name} is offline`} action={again}>
         {node.lastSeen ? `Last seen ${ago(node.lastSeen, now)}. ` : ""}The controller opens once the node is connected to CultForge again.
+      </State>
+    );
+  else if (old)
+    body = (
+      <State icon={<Cpu className="size-4" />} title="This node's CultAgent is too old" action={again}>
+        {node.name} runs CultAgent {node.version}. The remote controller needs {RELAY_MIN_AGENT} or newer: update cf-agent on that PC. Quick actions on the Nodes page still work.
       </State>
     );
   else if (!open || (busy && !open.ok))

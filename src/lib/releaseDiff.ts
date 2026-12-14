@@ -2,7 +2,7 @@
  * Release studio maths: compare what a local build ships with the guild's last
  * release, suggest the next version and draft a changelog. Pure functions.
  */
-import type { ReleaseRef, ReleaseRefKind } from "@/data/types";
+import type { ReleaseRef, ReleaseRefKind, SideSetting } from "@/data/types";
 
 export interface RefChange {
   kind: ReleaseRefKind;
@@ -92,3 +92,51 @@ export const changelogLines = (text: string) =>
     .split("\n")
     .map((l) => l.replace(/^\s*[-*•]\s*/, "").trim())
     .filter(Boolean);
+
+/* ------------------------------------------------- client / server settings */
+
+const SETTINGS: readonly SideSetting[] = ["required", "optional", "unsupported"];
+
+export const sideSetting = (v: unknown): SideSetting | undefined => SETTINGS.find((x) => x === String(v ?? "").trim().toLowerCase());
+
+/**
+ * What each side gets when the publisher leaves it on auto, and where that comes from.
+ * Same rules as the guild API: Modrinth's client_side/server_side, else the file's side;
+ * shaders and resource packs never run on the server.
+ */
+export function autoSides(r: ReleaseRef): { client: SideSetting; server: SideSetting; from: "modrinth" | "kind" | "side" } {
+  if (r.kind !== "mod") return { client: "required", server: "unsupported", from: "kind" };
+  const [c, s] = [sideSetting(r.clientSide), sideSetting(r.serverSide)];
+  if (c && s && !(c === "unsupported" && s === "unsupported")) return { client: c, server: s, from: "modrinth" };
+  return { client: r.env === "server" ? "unsupported" : "required", server: r.env === "client" ? "unsupported" : "required", from: "side" };
+}
+
+/** The settings members and servers get: the publisher's override, else auto. */
+export function effectiveSides(r: ReleaseRef): { client: SideSetting; server: SideSetting } {
+  const a = autoSides(r);
+  return { client: r.client ?? a.client, server: r.kind === "mod" ? (r.server ?? a.server) : "unsupported" };
+}
+
+/** Carry the publisher's client/server settings from the last release onto a fresh scan (same project). */
+export function keepSideSettings(prev: ReleaseRef[], next: ReleaseRef[]): ReleaseRef[] {
+  const index = new Map<string, ReleaseRef>();
+  for (const r of prev) {
+    if (!r.client && !r.server) continue;
+    for (const id of [r.projectId, r.slug]) if (id) index.set(`${r.kind}/${id.toLowerCase()}`, r);
+  }
+  return next.map((r) => {
+    const hit = [r.projectId, r.slug].map((id) => (id ? index.get(`${r.kind}/${id.toLowerCase()}`) : undefined)).find(Boolean);
+    return hit ? { ...r, client: hit.client, server: hit.server } : r;
+  });
+}
+
+/** Names whose effective client/server settings differ from the last release (same project in both). */
+export function sideChanges(prev: ReleaseRef[], next: ReleaseRef[]): string[] {
+  const key = (r: ReleaseRef) => `${r.kind}/${(r.projectId || r.slug || r.name).toLowerCase()}`;
+  const before = new Map(prev.map((r) => [key(r), effectiveSides(r)]));
+  return next.flatMap((r) => {
+    const b = before.get(key(r));
+    const a = effectiveSides(r);
+    return b && (b.client !== a.client || b.server !== a.server) ? [r.name] : [];
+  });
+}

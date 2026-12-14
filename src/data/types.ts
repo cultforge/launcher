@@ -387,7 +387,13 @@ export interface ReleaseRef {
   /** Modrinth's per-side support (required / optional / unsupported), when known. */
   clientSide?: string;
   serverSide?: string;
+  /** The publisher's override per side; unset = auto (Modrinth, else env). */
+  client?: SideSetting;
+  server?: SideSetting;
 }
+
+/** Modrinth's words for whether a side runs a file. */
+export type SideSetting = "required" | "optional" | "unsupported";
 
 export interface Server {
   id: string;
