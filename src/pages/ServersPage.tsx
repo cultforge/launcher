@@ -4,6 +4,7 @@ import { Cpu, PartyPopper, Plus, Search, Server as ServerIcon, Wifi } from "luci
 import { native } from "@/backend/tauri";
 import { AgentController } from "@/components/agents/LocalAgent";
 import { NodesPanel } from "@/components/agents/NodesPanel";
+import { RemoteController } from "@/components/agents/RemoteAgent";
 import { LanLobby } from "@/components/lobby/LanLobby";
 import { NetworkCheckWidget, NetworkWorldsWidget, RecentlyMetWidget } from "@/components/lobby/LobbyExtras";
 import { PartyLobby } from "@/components/lobby/PartyLobby";
@@ -75,7 +76,7 @@ export function ServersPage({ route }: { route: Extract<Route, { to: "servers" }
   const party = usePartyCount();
   const nodesOnline = useAgents((s) => s.nodes.filter((n) => n.status === "online").length);
 
-  if (tab === "agent") return <AgentController />;
+  if (tab === "agent") return route.node ? <RemoteController key={route.node} nodeId={route.node} /> : <AgentController />;
 
   return (
     <div className="mx-auto max-w-[1280px] px-8 pb-36 pt-7 min-[1700px]:max-w-[2200px]">

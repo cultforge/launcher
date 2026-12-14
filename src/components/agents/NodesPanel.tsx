@@ -3,10 +3,12 @@
  * agents). Each node shows its telemetry, the servers it runs with
  * start/stop/restart, recent commands, the staff console and server bindings.
  * Every control checks `nodeCaps`, which mirrors the server's own rules.
+ * "Open controller" frames the node's own panel through the CultForge relay (RemoteAgent.tsx);
+ * the cloud commands here stay as quick actions.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Activity, Check, ChevronRight, Cpu, Download, KeyRound, Link2, List, MoreHorizontal, Play, Plus, RefreshCw, RotateCw, Send, ShieldCheck, SlidersHorizontal, Square, Star, Terminal, Unlink, UserX } from "lucide-react";
+import { Activity, Check, ChevronRight, Cpu, Download, KeyRound, Link2, List, Monitor, MoreHorizontal, Play, Plus, RefreshCw, RotateCw, Send, ShieldCheck, SlidersHorizontal, Square, Star, Terminal, Unlink, UserX } from "lucide-react";
 import { native } from "@/backend/tauri";
 import { useConfirm } from "@/components/servers/Confirm";
 import { Button, IconButton, Spinner } from "@/components/ui/Button";
@@ -46,6 +48,7 @@ import {
   type NodeCaps,
 } from "@/stores/agentsLive";
 import { useGuilds } from "@/stores/guilds";
+import { go } from "@/stores/nav";
 import { useServers } from "@/stores/servers";
 import { ApproveLoginModal, PairNodeModal } from "./AgentDialogs";
 import { ThisPcCard } from "./LocalAgent";
@@ -496,6 +499,11 @@ function NodeDetail({ node, ctx }: { node: AgentNode; ctx: AgentCtx }) {
             {[node.platform && cap(node.platform), node.arch, node.version && `cf-agent ${node.version}`, node.lastSeen && `seen ${ago(node.lastSeen, now)}`].filter(Boolean).join(" · ")}
           </div>
         </div>
+        {node.status !== "revoked" && (
+          <Button variant="primary" icon={<Monitor className="size-4" />} onClick={() => openController(node)}>
+            Open controller
+          </Button>
+        )}
         {nodeMenu.length > 0 && (
           <Menu
             items={nodeMenu}
@@ -553,34 +561,45 @@ function NodeDetail({ node, ctx }: { node: AgentNode; ctx: AgentCtx }) {
 
 /* -------------------------------------------------------------------- page */
 
+const openController = (node: AgentNode) => go({ to: "servers", tab: "agent", node: node.id });
+
 function NodeCard({ node, active, onClick, ctx }: { node: AgentNode; active: boolean; onClick: () => void; ctx: AgentCtx }) {
   const guild = useGuilds((s) => s.guilds.find((g) => g.id === node.guildId));
   const count = useAgents((s) => (s.workloads[node.id] ?? EMPTY_W).length);
   const now = useNow(30_000);
   const owner = node.ownerId === ctx.me;
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn("flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors", active ? "border-line-2 bg-ink-2" : "border-line bg-ink-1 hover:border-line-2")}
-    >
-      <span className="relative grid size-9 shrink-0 place-items-center rounded-lg border border-line bg-ink-2 text-fg-3">
-        <Cpu className="size-4" />
-        <span className="absolute -bottom-0.5 -right-0.5 grid size-3.5 place-items-center rounded-full bg-ink-1">
-          <Dot tone={NODE_TONE[node.status] ?? "neutral"} />
+    <div className="relative">
+      <button
+        type="button"
+        onClick={onClick}
+        className={cn("flex w-full items-center gap-3 rounded-xl border py-2.5 pl-3 pr-11 text-left transition-colors", active ? "border-line-2 bg-ink-2" : "border-line bg-ink-1 hover:border-line-2")}
+      >
+        <span className="relative grid size-9 shrink-0 place-items-center rounded-lg border border-line bg-ink-2 text-fg-3">
+          <Cpu className="size-4" />
+          <span className="absolute -bottom-0.5 -right-0.5 grid size-3.5 place-items-center rounded-full bg-ink-1">
+            <Dot tone={NODE_TONE[node.status] ?? "neutral"} />
+          </span>
         </span>
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-1.5">
-          <span className="truncate text-[13px] font-semibold text-fg">{node.name}</span>
-          {guild && <span className="shrink-0 rounded border border-line px-1 text-[10px] font-semibold text-fg-3">{guild.tag}</span>}
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-1.5">
+            <span className="truncate text-[13px] font-semibold text-fg">{node.name}</span>
+            {guild && <span className="shrink-0 rounded border border-line px-1 text-[10px] font-semibold text-fg-3">{guild.tag}</span>}
+          </span>
+          <span className="block truncate text-[11.5px] text-fg-3">
+            {node.status === "online" ? `${count ? `${count} server${count === 1 ? "" : "s"} · ` : ""}online` : node.lastSeen ? `${NODE_LABEL[node.status] ?? node.status} · seen ${ago(node.lastSeen, now)}` : (NODE_LABEL[node.status] ?? node.status)}
+            {!owner && " · shared"}
+          </span>
         </span>
-        <span className="block truncate text-[11.5px] text-fg-3">
-          {node.status === "online" ? `${count ? `${count} server${count === 1 ? "" : "s"} · ` : ""}online` : node.lastSeen ? `${NODE_LABEL[node.status] ?? node.status} · seen ${ago(node.lastSeen, now)}` : (NODE_LABEL[node.status] ?? node.status)}
-          {!owner && " · shared"}
-        </span>
-      </span>
-    </button>
+      </button>
+      {node.status !== "revoked" && (
+        <div className="absolute right-2 top-1/2 -translate-y-1/2">
+          <IconButton label="Open controller" size="sm" onClick={() => openController(node)}>
+            <Monitor className="size-3.5" />
+          </IconButton>
+        </div>
+      )}
+    </div>
   );
 }
 

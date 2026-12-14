@@ -16,7 +16,7 @@ export type Route =
   | { to: "build"; id: string; tab?: BuildTab; contentKind?: ContentKind | "all"; filter?: "updates"; /** Prefill the content search. */ q?: string }
   | { to: "store"; q?: string; kind?: ProjectKind; target?: string; /** Project id or slug to open. */ project?: string }
   | { to: "guilds"; tab?: GuildTab; guildId?: string; channel?: string }
-  | { to: "servers"; tab?: ServersTab }
+  | { to: "servers"; tab?: ServersTab; /** With tab "agent": a remote node's controller (none = this PC). */ node?: string }
   | { to: "friends"; tab?: FriendsTab }
   | { to: "settings"; section?: SettingsSection };
 
@@ -45,7 +45,7 @@ export function routeFromHash(hash: string): Route {
     case "space":
       return parts[1] && ["overview", "achievements", "titles"].includes(parts[1]) ? { to: "space", tab: parts[1] as SpaceTab } : { to: "space", userId: parts[1] };
     case "servers":
-      return { to: "servers", tab: parts[1] as ServersTab | undefined };
+      return { to: "servers", tab: parts[1] as ServersTab | undefined, node: parts[1] === "agent" && parts[2] ? decodeURIComponent(parts[2]) : undefined };
     case "friends":
       return { to: "friends", tab: parts[1] as FriendsTab | undefined };
     case "settings":

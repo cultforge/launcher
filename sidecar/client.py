@@ -1197,6 +1197,8 @@ _QUIET_PATH_PREFIXES = (
     "/discord/",
     "/music/lobby/audio",
     "/chloe/actions/pending",
+    # The remote agent panel polls through this every 1-2 s.
+    "/send/api/relay_agent_request",
 )
 _QUIET_PATH_EXACT = frozenset({"/favicon.ico", "/docs", "/openapi.json", "/redoc"})
 
@@ -3983,6 +3985,36 @@ async def _upsert_agent_workload(sdk: cliX.Client, params: dict[str, Any]) -> An
     return data
 
 
+RELAY_COMMAND = "relay_agent_request"
+RELAY_KEYS = ("method", "path", "query", "body", "body_b64", "accept", "timeout_ms")
+
+
+async def _relay_agent_request(sdk: cliX.Client, params: dict[str, Any]) -> JSONResponse:
+    """POST /v1/agents/{agent_id}/relay (CultAgent remote panel, the launcher's cfagent scheme).
+
+    Status and JSON pass through unchanged: relay errors (401/403/404/409/413/429/502/503/504)
+    must reach the launcher as they are. Bodies are never logged.
+    """
+    agent_id = str(params.get("agent_id") or "").strip()
+    if not agent_id:
+        return JSONResponse(status_code=400, content={"error": "bad_request", "message": "agent_id is required"})
+    payload = {key: params.get(key) for key in RELAY_KEYS}
+    try:
+        timeout_ms = int(payload.get("timeout_ms") or 15000)
+    except (TypeError, ValueError):
+        timeout_ms = 15000
+    payload["timeout_ms"] = max(1000, min(timeout_ms, 30000))
+    url = f"{module_base('api')}/v1/agents/{quote(agent_id, safe='')}/relay"
+    try:
+        response = await sdk._request(
+            "POST", url, json=payload, timeout=httpx.Timeout(payload["timeout_ms"] / 1000 + 10, connect=10.0)
+        )
+    except httpx.HTTPError as e:
+        await emit_log("WARNING", f"Agent relay {payload.get('method')} {payload.get('path')} failed: {type(e).__name__}")
+        return remote_unavailable()
+    return JSONResponse(status_code=response.status_code, content=_remote_json_body(response))
+
+
 @app.get("/send/{module}/{command:path}")
 @app.post("/send/{module}/{command:path}")
 @app.patch("/send/{module}/{command:path}")
@@ -4032,6 +4064,9 @@ async def send(module: str, command: str, request: Request) -> JSONResponse:
                     "message": str(e),
                 },
             )
+
+    if module == "api" and command == RELAY_COMMAND:
+        return await _relay_agent_request(sdk, params)
 
     try:
         if module == "api" and command in (

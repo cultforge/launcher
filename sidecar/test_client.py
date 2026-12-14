@@ -39,4 +39,34 @@ rec = logging.LogRecord("uvicorn.error", logging.INFO, __file__, 0, '%s - "WebSo
 for f in logging.getLogger("uvicorn.error").filters:
     f.filter(rec)
 assert "s3cret" not in rec.getMessage() and "cf_loopback=<redacted>" in rec.getMessage(), rec.getMessage()
-print("ok: loopback gate + log redaction")
+
+# The agent relay (launcher cfagent scheme): request fields forwarded, timeout clamped, status and body passed through.
+import httpx  # noqa: E402
+
+
+class FakeSdk:
+    def __init__(self, status, body):
+        self.reply = (status, body)
+        self.calls = []
+
+    async def _request(self, method, url, **kw):
+        self.calls.append((method, url, kw))
+        return httpx.Response(self.reply[0], json=self.reply[1])
+
+
+S = {"X-CultForge-Loopback-Secret": "s3cret"}
+relay = {"agent_id": "anode_A/b", "method": "POST", "path": "/v1/servers/s1/console", "query": "a=b", "body": {"line": "say hi"}, "body_b64": None, "accept": "json", "timeout_ms": 99999}
+reply = {"status": 200, "headers": {"content-type": "application/json"}, "body": {"ok": True}, "body_b64": None, "relay": {"agent_ms": 4, "level": "operator"}}
+client.app.state.sdk = fake = FakeSdk(200, reply)
+r = c.post("/send/api/relay_agent_request", json=relay, headers=S)
+assert r.status_code == 200 and r.json() == reply, r.text
+method, url, kw = fake.calls[0]
+assert method == "POST" and url.endswith("/v1/agents/anode_A%2Fb/relay"), url
+assert kw["json"] == {"method": "POST", "path": "/v1/servers/s1/console", "query": "a=b", "body": {"line": "say hi"}, "body_b64": None, "accept": "json", "timeout_ms": 30000}, kw["json"]
+for status in (401, 403, 404, 409, 413, 429, 502, 503, 504):
+    client.app.state.sdk = FakeSdk(status, {"error": "e%d" % status, "message": "m"})
+    r = c.post("/send/api/relay_agent_request", json=relay, headers=S)
+    assert r.status_code == status and r.json() == {"error": "e%d" % status, "message": "m"}, (status, r.text)
+assert c.post("/send/api/relay_agent_request", json={"method": "GET"}, headers=S).status_code == 400
+assert client.status_for_path("/send/api/relay_agent_request", "POST") is None, "panel polling must not flood the status log"
+print("ok: loopback gate + log redaction + agent relay")
