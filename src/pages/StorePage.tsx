@@ -202,7 +202,7 @@ function ProjectSheet({ id, target, onClose }: { id: string | null; target?: Bui
     return () => {
       live = false;
     };
-  }, [canPlan, p, target, installed]);
+  }, [canPlan, p, target, installed, attempt]);
 
   if (!p) return <Drawer open={false} onClose={onClose} label="Project" width={580}>{null}</Drawer>;
 
@@ -287,7 +287,10 @@ function ProjectSheet({ id, target, onClose }: { id: string | null; target?: Bui
               </div>
             ) : plan.status === "error" ? (
               <div className="flex items-start gap-2 text-[13px] text-warn">
-                <TriangleExclamationPoint className="mt-0.5 size-4 shrink-0" /> {plan.error}
+                <TriangleExclamationPoint className="mt-0.5 size-4 shrink-0" /> <span className="flex-1">{plan.error}</span>
+                <Button size="xs" variant="ghost" className="shrink-0" icon={<RotateCw className="size-3" />} onClick={() => setAttempt((n) => n + 1)}>
+                  Retry
+                </Button>
               </div>
             ) : plan.status !== "ready" ? (
               <div className="flex items-center gap-2 text-[12.5px] text-fg-3">

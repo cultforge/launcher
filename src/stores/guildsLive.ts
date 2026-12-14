@@ -12,6 +12,7 @@ import { changelogLines, sideSetting } from "@/lib/releaseDiff";
 import { skipWhileBusy, withTimeout } from "@/lib/timeout";
 import { onSession } from "./account";
 import { useApp } from "./app";
+import { getProject, resolveMissing } from "./catalog";
 import { useGuilds, type ChannelInfo } from "./guilds";
 import { freshLive, handleActivityFrame, leaveAllRooms, loadGuildLive } from "./guildsActivity";
 import { rememberInvite, setPerms, type GuildPerms } from "./guildsManage";
@@ -812,7 +813,9 @@ export async function fetchInstallManifest(r: GuildRelease): Promise<InstallMani
   const m = sc.objOf(raw, ["data", "manifest", "install_manifest"]);
   // Server-only entries the guild couldn't resolve don't concern this PC.
   const unavailable = (Array.isArray(m.unresolved) ? m.unresolved : []).filter((u) => !isServerOnly(sc.str((u ?? {}) as Row, "side", "env"))).map((u) => (typeof u === "string" ? u : sc.str((u ?? {}) as Row, "name", "slug", "ref") || sc.str(((u as Row)?.entry ?? {}) as Row, "name", "slug"))).filter(Boolean);
-  const files = sc.listOf(m, ["files", "items", "entries"]).map(toSyncFile);
+  const rows = sc.listOf(m, ["files", "items", "entries"]);
+  const files = rows.map(toSyncFile);
+  if (files.length) files.push(...(await missingDepFiles(r, m, rows, unavailable)));
   if (sc.str(m, "mode").toLowerCase() === "pending" || !files.length) {
     throw new Error(
       unavailable.length
@@ -828,6 +831,41 @@ export async function fetchInstallManifest(r: GuildRelease): Promise<InstallMani
     unavailable,
     sizeBytes: files.filter((f) => !isServerOnly(f.environment)).reduce((a, f) => a + f.sizeBytes, 0),
   };
+}
+
+const DEP_DIR: Record<string, string> = { mod: "mods", shader: "shaderpacks", resourcepack: "resourcepacks" };
+
+/**
+ * The guild server only lists what the publisher listed; it flags required
+ * dependencies nobody listed (`missing_dependencies`) but never ships them, so
+ * the game crashed on start. Fetch those from Modrinth for this build's
+ * Minecraft and loader (verified like every other file); what can't be found
+ * goes to `unavailable` naming the mod that needs it.
+ */
+async function missingDepFiles(r: GuildRelease, m: Row, rows: Row[], unavailable: string[]): Promise<GuildSyncFile[]> {
+  const missing = (Array.isArray(m.missing_dependencies) ? (m.missing_dependencies as Row[]) : []).filter(
+    (d) => d && !d.optional && !isServerOnly(sc.str(d, "side")) && sc.str(d, "project_id"),
+  );
+  if (!missing.length) return [];
+  const have = new Set(rows.map((f) => sc.str(f, "project_id")).filter(Boolean));
+  const out: GuildSyncFile[] = [];
+  for (const d of missing) {
+    const id = sc.str(d, "project_id");
+    const by = sc.str(d, "required_by") || "a mod in this build";
+    if (have.has(id)) continue;
+    try {
+      for (const x of await resolveMissing([{ id, requiredBy: by }], r, have)) {
+        have.add(x.project.id);
+        const f = x.version?.file;
+        if (!f?.sha512) throw new Error(`Modrinth has no hash for ${x.project.title}`);
+        out.push({ path: `${DEP_DIR[x.project.kind] ?? "mods"}/${f.filename}`, name: `${x.project.title} (needed by ${x.requiredBy ?? by})`, url: f.url, sizeBytes: f.sizeBytes, sha512: f.sha512, sha256: "", environment: "client" });
+      }
+    } catch (e) {
+      console.warn("guild build dependency", id, errMsg(e));
+      unavailable.push(`${getProject(id)?.title ?? "A dependency"} (needed by ${by})`);
+    }
+  }
+  return out;
 }
 
 /** Download size and file count for each release card (quietly; the card hides size until known). */
