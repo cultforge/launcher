@@ -80,7 +80,7 @@ fn ensure_meta_dir(instance: &Path) -> Result<(), String> {
         .map_err(|e| format!("Failed to create cultforge meta dir: {e}"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_build_notes(build_id: String) -> Result<String, String> {
     let instance = resolve_instance(&build_id)?;
     let path = notes_path(&instance);
@@ -90,14 +90,14 @@ pub fn read_build_notes(build_id: String) -> Result<String, String> {
     fs::read_to_string(&path).map_err(|e| format!("Read notes: {e}"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn write_build_notes(build_id: String, notes: String) -> Result<(), String> {
     let instance = resolve_instance(&build_id)?;
     ensure_meta_dir(&instance)?;
     fs::write(notes_path(&instance), notes).map_err(|e| format!("Write notes: {e}"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_build_config(build_id: String) -> Result<PersistedBuildConfig, String> {
     let instance = resolve_instance(&build_id)?;
     let path = config_path(&instance);
@@ -108,7 +108,7 @@ pub fn read_build_config(build_id: String) -> Result<PersistedBuildConfig, Strin
     serde_json::from_str(&raw).map_err(|e| format!("Parse config: {e}"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn write_build_config(build_id: String, config: PersistedBuildConfig) -> Result<(), String> {
     let instance = resolve_instance(&build_id)?;
     ensure_meta_dir(&instance)?;
@@ -116,7 +116,7 @@ pub fn write_build_config(build_id: String, config: PersistedBuildConfig) -> Res
     fs::write(config_path(&instance), raw).map_err(|e| format!("Write config: {e}"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_build_meta(build_id: String) -> Result<BuildMetaSnapshot, String> {
     Ok(BuildMetaSnapshot {
         notes: read_build_notes(build_id.clone())?,
@@ -124,7 +124,7 @@ pub fn read_build_meta(build_id: String) -> Result<BuildMetaSnapshot, String> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn add_build_playtime_minutes(build_id: String, minutes: f64) -> Result<PersistedBuildConfig, String> {
     let mut config = read_build_config(build_id.clone())?;
     if minutes.is_finite() && minutes > 0.0 {
@@ -134,7 +134,7 @@ pub fn add_build_playtime_minutes(build_id: String, minutes: f64) -> Result<Pers
     Ok(config)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn touch_build_last_played(build_id: String) -> Result<PersistedBuildConfig, String> {
     let mut config = read_build_config(build_id.clone())?;
     config.last_played_ms = SystemTime::now()

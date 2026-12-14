@@ -45,7 +45,7 @@ fn generate_presets(max_w: u32, max_h: u32) -> Vec<String> {
     out
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_display_resolutions(app: AppHandle) -> Result<DisplayResolutions, String> {
     let mut max_w = 1920u32;
     let mut max_h = 1080u32;

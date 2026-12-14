@@ -1217,7 +1217,11 @@ pub async fn host_prepare(app: AppHandle, args: HostPrepareArgs) -> Result<HostP
 }
 
 #[tauri::command]
-pub fn host_mods(instance_dir: String) -> Result<Vec<HostMod>, String> {
+pub async fn host_mods(instance_dir: String) -> Result<Vec<HostMod>, String> {
+    crate::blocking(move || host_mods_blocking(instance_dir)).await
+}
+
+fn host_mods_blocking(instance_dir: String) -> Result<Vec<HostMod>, String> {
     let dir = PathBuf::from(instance_dir.trim());
     if !crate::instances::is_under_instances(&dir) {
         return Err("That folder isn't a CultForge build.".into());
@@ -1422,7 +1426,7 @@ pub async fn host_start(app: AppHandle, args: HostStartArgs) -> Result<HostStatu
     Ok(status)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn host_send_command(app: AppHandle, build_id: String, command: String) -> Result<(), String> {
     let build_id = build_id.trim().to_string();
     let cmd: String = command
@@ -1516,12 +1520,12 @@ pub fn stop_all_hosts() {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn host_status() -> Vec<HostStatus> {
     HOSTS.lock().unwrap().values().map(|h| h.status.clone()).collect()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn host_logs(build_id: String) -> Vec<HostLogLine> {
     let build_id = build_id.trim().to_string();
     HOSTS
@@ -1537,7 +1541,7 @@ pub fn host_logs(build_id: String) -> Vec<HostLogLine> {
         .unwrap_or_default()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn host_free_port(start: Option<u16>) -> Result<u16, String> {
     let start = start.unwrap_or(25565).max(1024);
     let used: HashSet<u16> = HOSTS
@@ -1574,7 +1578,7 @@ fn label_ip(ip: Ipv4Addr) -> &'static str {
 
 /// Non-loopback IPv4 addresses friends can join on. Uses the OS routing table
 /// (a connected UDP socket sends nothing), so it needs no extra crates.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn host_lan_addresses() -> Vec<LanAddress> {
     let targets = [
         "192.168.1.1:9",

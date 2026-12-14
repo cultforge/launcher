@@ -51,6 +51,17 @@ static LOOPBACK_SECRET: Lazy<Mutex<String>> = Lazy::new(|| {
 
 static CLIENT_CHILD: Lazy<Mutex<Option<Child>>> = Lazy::new(|| Mutex::new(None));
 
+/// Runs a blocking command body (disk, processes, zips) on the blocking pool,
+/// so it never stalls the window (sync commands run on the main thread) or
+/// the async workers that serve downloads and the helper.
+pub(crate) async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| format!("Background task failed: {e}"))?
+}
+
 #[tauri::command]
 fn greet(name: &str) -> String {
     format!("Hello, {}! You've been greeted from Rust!", name)
@@ -302,7 +313,7 @@ fn kill_client() {
 
 /// Called by the update flow before it installs: the helpers would otherwise
 /// keep resources/client.exe, scanner.exe and ctfgbroker.exe locked.
-#[tauri::command]
+#[tauri::command(async)]
 fn stop_helpers() {
     cleanup_helpers();
 }

@@ -935,7 +935,7 @@ pub async fn lobby_start(app: AppHandle, profile: LobbyProfile) -> Result<LobbyS
 }
 
 /// Change name/face/status/hosting without restarting.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn lobby_update(profile: LobbyProfile) -> Result<(), String> {
     match LOBBY.lock().unwrap().as_ref() {
         Some(l) => {
@@ -951,12 +951,12 @@ pub async fn lobby_stop() -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(stop_lobby).await.map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn lobby_peers() -> Vec<Peer> {
     LOBBY.lock().unwrap().as_ref().map(|l| l.peers()).unwrap_or_default()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn lobby_status() -> LobbyStatus {
     status_of(&LOBBY.lock().unwrap())
 }

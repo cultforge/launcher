@@ -85,7 +85,7 @@ pub fn get_mping_port() -> u16 {
 }
 
 /// Replace `{CULTFORGE_HOME}/api/mping.json` with the given address list.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn write_mping_servers(servers: Vec<String>) -> Result<(), String> {
     let path = mping_json_path();
     if let Some(parent) = path.parent() {
@@ -102,7 +102,7 @@ pub fn write_mping_servers(servers: Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_mping_servers() -> Result<Vec<String>, String> {
     let path = mping_json_path();
     if !path.is_file() {
@@ -116,7 +116,7 @@ pub fn read_mping_servers() -> Result<Vec<String>, String> {
 
 /// Spawn ctfgbroker if present (idempotent).
 /// Soft-optional: missing broker is `Ok("unavailable")`, never a hard error.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ensure_mping_broker() -> Result<String, String> {
     {
         let mut slot = MPING_CHILD.lock().unwrap();

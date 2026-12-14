@@ -554,7 +554,11 @@ pub fn get_minecraft_root() -> String {
 }
 
 #[tauri::command]
-pub fn list_local_builds(root: String) -> Result<Vec<LocalBuild>, String> {
+pub async fn list_local_builds(root: String) -> Result<Vec<LocalBuild>, String> {
+    crate::blocking(move || list_local_builds_blocking(root)).await
+}
+
+fn list_local_builds_blocking(root: String) -> Result<Vec<LocalBuild>, String> {
     let base = if root.trim().is_empty() {
         default_minecraft_root()
     } else {
@@ -697,7 +701,11 @@ pub struct LocalContent {
 }
 
 #[tauri::command]
-pub fn list_local_content(root: String) -> Result<LocalContent, String> {
+pub async fn list_local_content(root: String) -> Result<LocalContent, String> {
+    crate::blocking(move || list_local_content_blocking(root)).await
+}
+
+fn list_local_content_blocking(root: String) -> Result<LocalContent, String> {
     let trimmed = root.trim();
     if trimmed.is_empty() {
         return Err("Missing build instance root".into());

@@ -178,7 +178,14 @@ pub fn get_instances_root() -> String {
 }
 
 #[tauri::command]
-pub fn ensure_build_instance(
+pub async fn ensure_build_instance(
+    build_id: String,
+    loader: Option<String>,
+) -> Result<BuildInstanceRoot, String> {
+    crate::blocking(move || ensure_build_instance_blocking(build_id, loader)).await
+}
+
+fn ensure_build_instance_blocking(
     build_id: String,
     loader: Option<String>,
 ) -> Result<BuildInstanceRoot, String> {
@@ -257,7 +264,7 @@ fn open_in_os_file_manager(path: &Path) -> Result<(), String> {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_instance_folder(path: String) -> Result<(), String> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
@@ -346,7 +353,16 @@ fn copy_file_if_exists(src: &Path, dst: &Path) -> Result<u64, String> {
 }
 
 #[tauri::command]
-pub fn duplicate_build_instance(
+pub async fn duplicate_build_instance(
+    source_build_id: String,
+    dest_build_id: String,
+    loader: Option<String>,
+    includes: Option<DuplicateIncludes>,
+) -> Result<BuildInstanceRoot, String> {
+    crate::blocking(move || duplicate_build_instance_blocking(source_build_id, dest_build_id, loader, includes)).await
+}
+
+fn duplicate_build_instance_blocking(
     source_build_id: String,
     dest_build_id: String,
     loader: Option<String>,
@@ -666,7 +682,7 @@ fn place_world_from_dir(src_world: &Path, saves_dir: &Path) -> Result<ImportWorl
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_instance_subdir(build_id: String, subdir: String) -> Result<(), String> {
     let safe = sanitize_build_id(&build_id)?;
     let kind = subdir.trim().to_ascii_lowercase();
@@ -681,7 +697,7 @@ pub fn open_instance_subdir(build_id: String, subdir: String) -> Result<(), Stri
     open_in_os_file_manager(&root)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn pick_content_files(kind: String) -> Result<Vec<String>, String> {
     let kind = kind.trim().to_ascii_lowercase();
     if kind == "worlds-folder" || kind == "saves-folder" {
@@ -726,7 +742,15 @@ pub fn pick_content_files(kind: String) -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-pub fn import_instance_files(
+pub async fn import_instance_files(
+    build_id: String,
+    dest_kind: String,
+    paths: Vec<String>,
+) -> Result<ImportFilesResult, String> {
+    crate::blocking(move || import_instance_files_blocking(build_id, dest_kind, paths)).await
+}
+
+fn import_instance_files_blocking(
     build_id: String,
     dest_kind: String,
     paths: Vec<String>,
@@ -1032,7 +1056,11 @@ fn zip_add_dir(
 }
 
 #[tauri::command]
-pub fn export_build_pack(args: ExportPackArgs) -> Result<ExportPackResult, String> {
+pub async fn export_build_pack(args: ExportPackArgs) -> Result<ExportPackResult, String> {
+    crate::blocking(move || export_build_pack_blocking(args)).await
+}
+
+fn export_build_pack_blocking(args: ExportPackArgs) -> Result<ExportPackResult, String> {
     let safe = sanitize_build_id(&args.build_id)?;
     let instance = default_instances_root().join(&safe);
     if !instance.is_dir() {
