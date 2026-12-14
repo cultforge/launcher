@@ -80,7 +80,8 @@ export function Splash() {
           role="status"
           aria-label={ready ? "CultForge is ready" : `Starting CultForge: ${LABEL[STEPS[idx]]}`}
         >
-          <div className="relative flex w-[320px] flex-col items-center">
+          {/* 88 px per step: the longest label ("Local services") stays on one line. */}
+          <div className="relative flex w-[440px] flex-col items-center">
             {/* The mark opens out of the hairline, like a panel waking up. */}
             <div className="relative grid h-[96px] w-full place-items-center">
               <motion.div
@@ -123,7 +124,7 @@ export function Splash() {
                 {STEPS.map((s, i) => (
                   <span key={s} className="flex flex-col items-center gap-1.5">
                     <span className={i < idx || ready ? "size-1 rounded-full bg-accent" : i === idx ? "size-1 animate-pulse rounded-full bg-white" : "size-1 rounded-full bg-white/15"} />
-                    <span className={i === idx && !ready ? "text-[10px] tracking-wide text-white/70" : "text-[10px] tracking-wide text-white/25"}>{LABEL[s]}</span>
+                    <span className={i === idx && !ready ? "whitespace-nowrap text-[10px] tracking-wide text-white/70" : "whitespace-nowrap text-[10px] tracking-wide text-white/25"}>{LABEL[s]}</span>
                   </span>
                 ))}
               </div>
