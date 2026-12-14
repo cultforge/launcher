@@ -12,7 +12,7 @@ import { changelogLines, sideSetting } from "@/lib/releaseDiff";
 import { skipWhileBusy, withTimeout } from "@/lib/timeout";
 import { onSession } from "./account";
 import { useApp } from "./app";
-import { useGuilds } from "./guilds";
+import { useGuilds, type ChannelInfo } from "./guilds";
 import { freshLive, handleActivityFrame, leaveAllRooms, loadGuildLive } from "./guildsActivity";
 import { rememberInvite, setPerms, type GuildPerms } from "./guildsManage";
 import { installGuildBuild, type GuildFileList, type GuildSyncFile } from "./native";
@@ -318,8 +318,10 @@ async function loadGuild(card: Row) {
     .sort((a, b) => Number(a.position ?? 0) - Number(b.position ?? 0));
   const ids = new Map(channels.map((c) => [sc.str(c, "name"), sc.str(c, "id")]));
   const topics = Object.fromEntries(channels.map((c) => [sc.str(c, "name"), sc.str(c, "topic", "description")]).filter(([, t]) => t));
-  channelIds.set(guildId, ids);
-  const channelNames = [...ids.keys()].sort((a, b) => (a === "guildhall" ? -1 : b === "guildhall" ? 1 : a === "general" ? -1 : b === "general" ? 1 : 0));
+  channelIds.set(guildId, withLobbyChats(guildId, ids));
+  setChannelInfo(guildId, channels);
+  // Server order (position); the guild hall channel is #general since API 2026-12-16.
+  const channelNames = [...ids.keys()];
 
   let news = sc.listOf(manifest.news ?? []);
   let events = sc.listOf(manifest.events ?? []);
@@ -535,6 +537,48 @@ export function serversForBuild(buildId: string): { name: string; ip: string }[]
     .map((s) => ({ name: s.name, ip: s.address }));
 }
 
+/** Per-channel server state (API 2026-12-16; older APIs send none of it, so badges stay client-side). */
+function setChannelInfo(guildId: string, channels: Row[]) {
+  const info: Record<string, ChannelInfo> = {};
+  for (const c of channels) {
+    info[`${guildId}/${sc.str(c, "name")}`] = {
+      unread: Number(c.unread_count) || 0,
+      mentions: Number(c.mention_count) || 0,
+      canPost: c.can_post !== false,
+      canManage: c.can_manage === true,
+      fromServer: "unread_count" in c,
+    };
+  }
+  useGuilds.setState((s) => ({ channelInfo: { ...Object.fromEntries(Object.entries(s.channelInfo).filter(([k]) => !k.startsWith(`${guildId}/`))), ...info } }));
+}
+
+/** Keep registered lobby chats when the channel list is re-read. */
+function withLobbyChats(guildId: string, ids: Map<string, string>): Map<string, string> {
+  const out = new Map(ids);
+  for (const [k, v] of channelIds.get(guildId) ?? []) if (k.startsWith("lobby/")) out.set(k, v);
+  return out;
+}
+
+/** A lobby's chat: a hidden channel the channel list never shows, opened by name "lobby/<id>". */
+export const lobbyChannel = (lobbyId: string) => `lobby/${lobbyId}`;
+export function registerLobbyChannel(guildId: string, lobbyId: string, channelId: string) {
+  const ids = channelIds.get(guildId) ?? new Map<string, string>();
+  ids.set(lobbyChannel(lobbyId), channelId);
+  channelIds.set(guildId, withLobbyChats(guildId, ids));
+}
+
+const readTimers = new Map<string, number>();
+/** Tell the server a channel is read (debounced; older APIs have no such route, so errors are ignored). */
+export function markChannelRead(guildId: string, channel: string) {
+  const key = `${guildId}/${channel}`;
+  const info = useGuilds.getState().channelInfo[key];
+  const channelId = channelIds.get(guildId)?.get(channel);
+  if (!info?.fromServer || !channelId) return;
+  if (info.unread || info.mentions) useGuilds.setState((s) => ({ channelInfo: { ...s.channelInfo, [key]: { ...info, unread: 0, mentions: 0 } } }));
+  window.clearTimeout(readTimers.get(key));
+  readTimers.set(key, window.setTimeout(() => void sc.mutate("guilds", "mark_channel_read", { channel_id: channelId }).catch(() => undefined), 1500));
+}
+
 /* ---------------------------------------------------------------- guild acts */
 
 export async function openChannel(guildId: string, channel: string) {
@@ -686,9 +730,10 @@ export async function refreshChannels(guildId: string) {
     .filter((c) => sc.str(c, "channel_type") !== "voice")
     .sort((a, b) => Number(a.position ?? 0) - Number(b.position ?? 0));
   const ids = new Map(channels.map((c) => [sc.str(c, "name"), sc.str(c, "id")]));
-  channelIds.set(guildId, ids);
+  channelIds.set(guildId, withLobbyChats(guildId, ids));
+  setChannelInfo(guildId, channels);
   const topics = Object.fromEntries(channels.map((c) => [sc.str(c, "name"), sc.str(c, "topic", "description")]).filter(([, t]) => t));
-  const names = [...ids.keys()].sort((a, b) => (a === "guildhall" ? -1 : b === "guildhall" ? 1 : a === "general" ? -1 : b === "general" ? 1 : 0));
+  const names = [...ids.keys()];
   useGuilds.setState((s) => ({ guilds: s.guilds.map((g) => (g.id === guildId ? { ...g, channels: names, topics } : g)) }));
 }
 

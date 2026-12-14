@@ -244,6 +244,7 @@ export function RolesAdmin({ guild, rights, openId }: { guild: Guild; rights: Ri
   const saved = useManage((s) => s.roles[guild.id]);
   const perms = useManage((s) => permsOf(s, guild.id));
   const catalog = useManage((s) => s.catalog);
+  const groupLabels = useManage((s) => s.groups);
   const everyone = useGuilds((s) => s.members);
   const [edit, setEdit] = useState<GuildRole | "new" | null>(null);
   const [draft, setDraft] = useState<Record<string, string[]>>({});
@@ -299,7 +300,7 @@ export function RolesAdmin({ guild, rights, openId }: { guild: Guild; rights: Ri
       <PageHeader
         title="Roles"
         meta={saved ? <span className="font-mono text-[12px] text-fg-3">{list.length}</span> : undefined}
-        desc="Higher rank wins. You can create and change roles ranked below your own. Hand roles to people from Members."
+        desc="Higher rank wins. You can create and change roles ranked below your own, and grant only permissions you have yourself. Hand roles to people from Members."
         actions={
           rights.roles ? (
             <Reason why={newBlocked}>
@@ -365,6 +366,8 @@ export function RolesAdmin({ guild, rights, openId }: { guild: Guild; rights: Ri
             <PermissionMatrix
               roles={matrixRoles}
               perms={[...catalog, ...extra]}
+              groupLabels={groupLabels}
+              cantGrant={(id) => (perms.owner || perms.list.includes(id) ? null : "You can only grant permissions you have yourself")}
               grants={grants}
               inherited={base ? grants[base.id] : []}
               changed={changed}
