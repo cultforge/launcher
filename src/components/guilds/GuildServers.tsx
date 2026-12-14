@@ -12,9 +12,11 @@ import { useGuilds } from "@/stores/guilds";
 import { freshLive, loadGuildLive, rawServerId, useActivity } from "@/stores/guildsActivity";
 import { checkServer, loadServerRecs, plainDescription, serverImage, useManage } from "@/stores/guildsManage";
 import { useServers } from "@/stores/servers";
+import { loadLobbies } from "@/stores/guildRooms";
 import { GuildGameStatsCard } from "@/components/standing/GameStats";
 import { GameLog, LiveSummary, Roster } from "./GameLog";
 import { GuildStart } from "./GuildStart";
+import { JoinLobbyButton } from "./GuildLobby";
 
 /** What the guild server says it takes to join, and whether this PC has it. */
 function JoinNeeds({ server }: { server: Server }) {
@@ -106,6 +108,7 @@ function GuildServerCard({ server, guild, onManage }: { server: Server; guild: G
                 <Button size="sm" variant="ghost" icon={<Settings2 className="size-3.5" />} onClick={onManage} aria-label={`Manage ${server.name}`} />
               )}
               <GuildStart server={server} />
+              <JoinLobbyButton guild={guild} serverId={rawServerId(server.id)} size="sm" />
               <Button size="md" variant={build && !offline ? "primary" : "secondary"} disabled={offline} icon={<Play className="size-3.5 fill-current" />} onClick={() => playServer(server)}>
                 {build ? "Join" : "Get"}
               </Button>
@@ -148,6 +151,7 @@ export function GuildServersTab({ guild, onManage }: { guild: Guild; onManage?: 
   useEffect(() => {
     void loadServerRecs(guild.id);
     void loadGuildLive(guild.id);
+    void loadLobbies(guild.id);
   }, [guild.id]);
   return (
     <div className="mx-auto max-w-[1180px] space-y-5 px-6 py-6">
