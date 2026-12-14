@@ -157,6 +157,7 @@ pub async fn download_to_cache(
             return Err("cancelled".into());
         }
         let bytes = chunk.map_err(|e| format!("Download stream error: {e}"))?;
+        crate::net_limits::throttle(bytes.len()).await;
         file.write_all(&bytes)
             .await
             .map_err(|e| format!("Failed writing download: {e}"))?;

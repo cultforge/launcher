@@ -36,6 +36,8 @@ mod world_host;
 mod lan_lobby;
 mod cultagent_local;
 mod cultagent_relay;
+mod launcher_options;
+mod net_limits;
 
 static PORT: Lazy<Mutex<u16>> = Lazy::new(|| {
     let listener = TcpListener::bind("127.0.0.1:0").expect("Failed to bind to free port");
@@ -326,6 +328,12 @@ fn cleanup_helpers() {
     win_proc::kill_image("ctfgbroker.exe");
 }
 
+/// Quit after the player confirmed it (closing while Minecraft runs).
+#[tauri::command]
+fn quit_now(app: tauri::AppHandle) {
+    quit_app(&app);
+}
+
 /// Hide UI immediately, tear down helpers off-thread, then exit.
 fn quit_app(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -412,8 +420,6 @@ pub fn run() {
             minecraft_options::set_mod_enabled,
             minecraft_options::read_minecraft_options,
             minecraft_options::write_minecraft_options,
-            minecraft_options::set_resource_pack_enabled,
-            minecraft_options::set_shader_pack,
             instances::get_instances_root,
             instances::ensure_build_instance,
             instances::open_instance_folder,
@@ -490,6 +496,19 @@ pub fn run() {
             settings_backup::delete_settings_backup,
             cultagent_local::cultagent_local_probe,
             cultagent_relay::cultagent_relay_open,
+            quit_now,
+            net_limits::set_download_limits,
+            launcher_options::set_window_behaviour,
+            launcher_options::set_autostart,
+            launcher_options::autostart_enabled,
+            launcher_options::launched_at_login,
+            launcher_options::storage_overview,
+            launcher_options::storage_clean,
+            launcher_options::open_data_folder,
+            launcher_options::count_new_screenshots,
+            launcher_options::open_build_screenshots,
+            launcher_options::last_played_world,
+            launcher_options::check_java,
         ])
         .setup(move |app| {
             if cfg!(debug_assertions) {
@@ -519,7 +538,16 @@ pub fn run() {
                 ..
             } if label == "main" => {
                 api.prevent_close();
-                quit_app(&app_handle);
+                match launcher_options::close_action() {
+                    launcher_options::CloseAction::Hide => {
+                        let _ = launch::minimize_to_tray(app_handle.clone());
+                    }
+                    launcher_options::CloseAction::Ask => {
+                        use tauri::Emitter;
+                        let _ = app_handle.emit("quit-requested", ());
+                    }
+                    launcher_options::CloseAction::Quit => quit_app(&app_handle),
+                }
             }
             RunEvent::Exit => {
                 // Best-effort if something else triggered exit.

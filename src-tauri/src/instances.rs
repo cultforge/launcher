@@ -237,7 +237,7 @@ fn path_allowed_for_open(path: &Path) -> bool {
     false
 }
 
-fn open_in_os_file_manager(path: &Path) -> Result<(), String> {
+pub(crate) fn open_in_os_file_manager(path: &Path) -> Result<(), String> {
     if !path.exists() {
         return Err(format!("Path does not exist: {}", path.display()));
     }

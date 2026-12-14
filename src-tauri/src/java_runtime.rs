@@ -342,6 +342,7 @@ async fn download_file(
     let mut downloaded: u64 = 0;
     while let Some(chunk) = stream.next().await {
         let bytes = chunk.map_err(|e| format!("Java download stream error: {e}"))?;
+        crate::net_limits::throttle(bytes.len()).await;
         file.write_all(&bytes)
             .await
             .map_err(|e| format!("Failed writing Java download: {e}"))?;

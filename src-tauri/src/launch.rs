@@ -59,6 +59,9 @@ pub struct MinecraftExitEvent {
 pub struct LaunchServerEntry {
     pub name: String,
     pub ip: String,
+    /// Server resource packs: "accept", "decline" or "ask" (prompt in game).
+    #[serde(default)]
+    pub resource_packs: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -86,6 +89,124 @@ pub struct LaunchMinecraftArgs {
     pub join_server: Option<String>,
     /// Minecraft before 1.20 has no Quick Play: use --server/--port instead.
     pub join_legacy: Option<bool>,
+    /// JVM options as separate arguments (checked by `check_jvm_args`); wins over `jvm_args`.
+    #[serde(default)]
+    pub jvm_arg_list: Option<Vec<String>>,
+    /// Wrapper program and its arguments (checked by `check_wrapper`); wins over `wrapper`.
+    #[serde(default)]
+    pub wrapper_args: Option<Vec<String>>,
+    /// A specific java/javaw instead of the resolved runtime.
+    #[serde(default)]
+    pub java_path: Option<String>,
+    /// Open this world (folder name in saves/) on start: 1.20+ Quick Play.
+    #[serde(default)]
+    pub join_world: Option<String>,
+}
+
+fn has_control(s: &str) -> bool {
+    s.chars().any(|c| c.is_control())
+}
+
+/// User JVM options: each must be an option, and none may run a command
+/// (-XX:OnError / OnOutOfMemoryError), read an argument file (@file) or
+/// replace what the launcher sets (class/module path, natives).
+pub(crate) fn check_jvm_args(args: &[String]) -> Result<Vec<String>, String> {
+    if args.len() > 128 {
+        return Err("Too many JVM arguments (128 at most).".into());
+    }
+    let mut out = Vec::with_capacity(args.len());
+    for a in args {
+        let lower = a.to_ascii_lowercase();
+        let reason = if has_control(a) {
+            Some("has control characters")
+        } else if a.len() > 2048 {
+            Some("is too long")
+        } else if !a.starts_with('-') {
+            Some("isn't an option")
+        } else if lower.starts_with("-xx:onerror") || lower.starts_with("-xx:onoutofmemoryerror") || lower.starts_with("-xx:+onerror") {
+            Some("runs a command")
+        } else if lower.starts_with("-agentpath") || lower.starts_with("-agentlib") || lower.starts_with("-xx:flags=") || lower.starts_with("-xx:vmoptionsfile") {
+            Some("loads native code or another options file")
+        } else if a == "-cp" || a == "-classpath" || a == "-p" || a == "-jar" || lower.starts_with("--class-path") || lower.starts_with("--module-path") || a.starts_with("-Djava.library.path") {
+            Some("is set by the launcher")
+        } else if a.starts_with('@') {
+            Some("reads arguments from a file")
+        } else {
+            None
+        };
+        if let Some(r) = reason {
+            return Err(format!("JVM argument {a:?} {r}."));
+        }
+        out.push(a.clone());
+    }
+    Ok(out)
+}
+
+const SHELLS: &[&str] = &[
+    "cmd", "powershell", "pwsh", "sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh",
+    "wscript", "cscript", "mshta", "env", "sudo", "doas", "start",
+];
+
+/// A wrapper is a program plus its own arguments, run directly (no shell).
+/// Shells, scripts and shell characters are refused so the setting can't be
+/// turned into a command line.
+pub(crate) fn check_wrapper(args: &[String]) -> Result<Vec<String>, String> {
+    if args.is_empty() {
+        return Ok(Vec::new());
+    }
+    if args.len() > 16 {
+        return Err("Wrapper has too many arguments (16 at most).".into());
+    }
+    for a in args {
+        if has_control(a) || a.chars().any(|c| matches!(c, ';' | '&' | '|' | '<' | '>' | '`' | '$')) {
+            return Err(format!("Wrapper argument {a:?} has shell characters; wrappers don't run in a shell."));
+        }
+    }
+    let prog = args[0].replace('\\', "/");
+    let name = prog.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
+    for ext in [".bat", ".cmd", ".ps1", ".vbs", ".js"] {
+        if name.ends_with(ext) {
+            return Err("Wrapper scripts need a shell; point at a program instead.".into());
+        }
+    }
+    let stem = name.trim_end_matches(".exe").trim_end_matches(".com");
+    if SHELLS.contains(&stem) {
+        return Err(format!("{} is a shell; a wrapper runs the game directly.", args[0]));
+    }
+    Ok(args.to_vec())
+}
+
+/// A custom Java: an existing absolute path to java / javaw.
+pub(crate) fn check_java_path(raw: &str) -> Result<PathBuf, String> {
+    let t = raw.trim();
+    if has_control(t) {
+        return Err("Java path has control characters.".into());
+    }
+    let p = PathBuf::from(t);
+    if !p.is_absolute() {
+        return Err("Custom Java must be a full path.".into());
+    }
+    let name = p
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !matches!(name.as_str(), "java" | "javaw" | "java.exe" | "javaw.exe") {
+        return Err("Custom Java must point at java or javaw.".into());
+    }
+    if !p.is_file() {
+        return Err(format!("Custom Java not found: {}", p.display()));
+    }
+    Ok(p)
+}
+
+/// A world folder name for Quick Play: one path segment.
+pub(crate) fn check_world_name(raw: &str) -> Result<String, String> {
+    let t = raw.trim();
+    if t.is_empty() || t.len() > 128 || has_control(t) || t.contains('/') || t.contains('\\') || t == "." || t == ".." {
+        return Err("That world name can't be opened directly.".into());
+    }
+    Ok(t.to_string())
 }
 
 fn now_ms() -> u64 {
@@ -142,7 +263,9 @@ pub fn set_java_gpu_preference(
 }
 
 pub(crate) fn java_version_string(java: &Path) -> Option<String> {
-    let output = Command::new(java)
+    let mut cmd = Command::new(java);
+    crate::win_proc::apply_no_window(&mut cmd);
+    let output = cmd
         .arg("-version")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1113,6 +1236,7 @@ pub fn launch_minecraft(app: AppHandle, args: LaunchMinecraftArgs) -> Result<Lau
                 .map(|s| crate::servers_dat::ServerListEntry {
                     name: s.name.clone(),
                     ip: s.ip.clone(),
+                    resource_packs: s.resource_packs.clone(),
                 })
                 .collect();
             if let Err(e) = crate::servers_dat::upsert_servers_dat(&game_dir, &entries) {
@@ -1142,8 +1266,45 @@ pub fn launch_minecraft(app: AppHandle, args: LaunchMinecraftArgs) -> Result<Lau
             let digits: String = s.chars().take_while(|c| c.is_ascii_digit()).collect();
             digits.parse().ok()
         });
-    let java = resolve_java(preferred_major)?;
+    let java = match args.java_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(custom) => {
+            let p = check_java_path(custom)?;
+            JavaInfo {
+                version: java_version_string(&p),
+                path: p.to_string_lossy().to_string(),
+            }
+        }
+        None => resolve_java(preferred_major)?,
+    };
     crate::windows_game::register_exe_as_game(&java.path);
+    let user_jvm: Vec<String> = match args.jvm_arg_list.as_ref() {
+        Some(list) => check_jvm_args(list)?,
+        None => check_jvm_args(
+            &args
+                .jvm_args
+                .as_deref()
+                .unwrap_or("")
+                .split_whitespace()
+                .map(String::from)
+                .collect::<Vec<_>>(),
+        )?,
+    };
+    let wrapper_parts: Vec<String> = match args.wrapper_args.as_ref() {
+        Some(list) => check_wrapper(list)?,
+        None => check_wrapper(
+            &args
+                .wrapper
+                .as_deref()
+                .unwrap_or("")
+                .split_whitespace()
+                .map(String::from)
+                .collect::<Vec<_>>(),
+        )?,
+    };
+    let join_world = match args.join_world.as_deref().filter(|s| !s.trim().is_empty()) {
+        Some(w) => Some(check_world_name(w)?),
+        None => None,
+    };
 
     let profile = load_version_profile(&minecraft_root, version_id)?;
     let module_launch = uses_module_path_launch(&profile);
@@ -1253,13 +1414,7 @@ pub fn launch_minecraft(app: AppHandle, args: LaunchMinecraftArgs) -> Result<Lau
         format!("-Dorg.lwjgl.system.SharedLibraryExtractPath={natives_s}"),
         format!("-Dio.netty.native.workdir={natives_s}"),
     ];
-    if let Some(extra) = args.jvm_args.as_deref() {
-        for token in extra.split_whitespace() {
-            if !token.is_empty() {
-                jvm_args.push(token.to_string());
-            }
-        }
-    }
+    jvm_args.extend(user_jvm);
 
     if module_launch && !classpath_joined.is_empty() {
         jvm_args.push(format!("-DlegacyClassPath={classpath_joined}"));
@@ -1327,6 +1482,8 @@ pub fn launch_minecraft(app: AppHandle, args: LaunchMinecraftArgs) -> Result<Lau
         } else {
             game_args.extend(["--quickPlayMultiplayer".into(), target.to_string()]);
         }
+    } else if let Some(world) = join_world {
+        game_args.extend(["--quickPlaySingleplayer".into(), world]);
     }
 
     if args.dedicated_gpu.unwrap_or(false) {
@@ -1350,7 +1507,7 @@ pub fn launch_minecraft(app: AppHandle, args: LaunchMinecraftArgs) -> Result<Lau
         }
         writeln!(log, "dedicatedGpu={}", args.dedicated_gpu.unwrap_or(false)).ok();
         writeln!(log, "cpuPin={}", args.cpu_pin.unwrap_or(false)).ok();
-        writeln!(log, "wrapper={}", args.wrapper.as_deref().unwrap_or("")).ok();
+        writeln!(log, "wrapper={}", wrapper_parts.join(" ")).ok();
         writeln!(log, "--- jvm ---").ok();
         for a in &jvm_args {
             writeln!(log, "{a}").ok();
@@ -1373,19 +1530,9 @@ pub fn launch_minecraft(app: AppHandle, args: LaunchMinecraftArgs) -> Result<Lau
         .try_clone()
         .map_err(|e| format!("Failed to clone launch log: {e}"))?;
 
-    let wrapper = args
-        .wrapper
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-
-    let mut child = if let Some(wrapper_cmd) = wrapper {
-        let mut parts = wrapper_cmd.split_whitespace();
-        let prog = parts
-            .next()
-            .ok_or_else(|| "Wrapper command is empty".to_string())?;
+    let mut child = if let Some((prog, rest)) = wrapper_parts.split_first() {
         let mut cmd = Command::new(prog);
-        cmd.args(parts)
+        cmd.args(rest)
             .arg(&java.path)
             .args(&jvm_args)
             .arg(&profile.main_class)
@@ -1494,6 +1641,58 @@ mod tests {
         );
         assert!(joined.contains("-p"), "Forge module path -p required");
         assert!(uses_module_path_launch(&profile));
+    }
+
+    fn v(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn jvm_args_refuse_commands_and_launcher_flags() {
+        assert!(check_jvm_args(&v(&["-XX:+UseG1GC", "-Dfoo=a b"])).is_ok());
+        for bad in [
+            "-XX:OnOutOfMemoryError=calc.exe",
+            "-XX:OnError=sh -c x",
+            "-cp",
+            "--module-path=x",
+            "-Djava.library.path=x",
+            "@argfile",
+            "notanoption",
+            "-Dx=a\nb",
+            "-agentpath:C:/x.dll",
+            "-agentlib:jdwp=transport=dt_socket",
+            "-XX:Flags=.hotspotrc",
+            "-XX:VMOptionsFile=x",
+        ] {
+            assert!(check_jvm_args(&v(&[bad])).is_err(), "{bad} should be refused");
+        }
+    }
+
+    #[test]
+    fn wrapper_is_a_program_not_a_shell() {
+        assert_eq!(check_wrapper(&v(&["prime-run", "--x"])).unwrap().len(), 2);
+        assert!(check_wrapper(&v(&[])).unwrap().is_empty());
+        for bad in [
+            v(&["cmd.exe", "/c", "calc"]),
+            v(&["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"]),
+            v(&["/bin/sh", "-c", "x"]),
+            v(&["mangohud", "&&", "calc"]),
+            v(&["gamemoderun", "$(rm -rf ~)"]),
+            v(&["run.bat"]),
+        ] {
+            assert!(check_wrapper(&bad).is_err(), "{bad:?} should be refused");
+        }
+    }
+
+    #[test]
+    fn java_path_and_world_name_checks() {
+        assert!(check_java_path("javaw.exe").is_err());
+        assert!(check_java_path("C:/nowhere/calc.exe").is_err());
+        let exe = std::env::current_exe().unwrap();
+        assert!(check_java_path(&exe.to_string_lossy()).is_err(), "not named java");
+        assert_eq!(check_world_name(" New World ").unwrap(), "New World");
+        assert!(check_world_name("../saves").is_err());
+        assert!(check_world_name("a\\b").is_err());
     }
 
     #[test]

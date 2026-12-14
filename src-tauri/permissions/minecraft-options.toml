@@ -14,16 +14,6 @@ description = "Write options.txt in a build instance folder"
 commands.allow = ["write_minecraft_options"]
 
 [[permission]]
-identifier = "allow-set-resource-pack-enabled"
-description = "Toggle a resource pack in options.txt resourcePacks"
-commands.allow = ["set_resource_pack_enabled"]
-
-[[permission]]
-identifier = "allow-set-shader-pack"
-description = "Set or clear options.txt shaderPack"
-commands.allow = ["set_shader_pack"]
-
-[[permission]]
 identifier = "allow-get-instances-root"
 description = "Read the CultForge instances root path"
 commands.allow = ["get_instances_root"]
@@ -135,8 +125,6 @@ permissions = [
   "allow-set-mod-enabled",
   "allow-read-minecraft-options",
   "allow-write-minecraft-options",
-  "allow-set-resource-pack-enabled",
-  "allow-set-shader-pack",
   "allow-get-instances-root",
   "allow-ensure-build-instance",
   "allow-open-instance-folder",
