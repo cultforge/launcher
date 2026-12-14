@@ -690,6 +690,7 @@ function ContentStep({
   const added = new Set(diff.added.map((c) => `${c.kind}/${c.name}`));
   const updated = new Set(diff.updated.map((c) => `${c.kind}/${c.name}`));
   const missing = missingDeps(scan.refs);
+  const depCount = scan.refs.filter((r) => r.requiredBy).length; // from the list: search adds and the whole-list check both count
   const titleOf = (id: string) => getProject(id)?.title ?? "A required mod";
   const remove = (i: number) => edit((refs) => refs.filter((_, j) => j !== i));
   const putBack = (c: RefChange) => {
@@ -721,9 +722,9 @@ function ContentStep({
           </button>
         </Note>
       )}
-      {!deps.busy && deps.added > 0 && (
+      {!deps.busy && depCount > 0 && (
         <Note icon={<Link2 className="size-4" />}>
-          {deps.added} required {deps.added === 1 ? "dependency was" : "dependencies were"} added, marked below. Members need them or the game won't start.
+          {depCount} required {depCount === 1 ? "dependency was" : "dependencies were"} added, marked below. Members need them or the game won't start.
         </Note>
       )}
       {!deps.busy && !deps.error && missing.length > 0 && (
