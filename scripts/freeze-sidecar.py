@@ -7,6 +7,7 @@ Run with the Python that has the helper's dependencies (3.12):
 """
 from __future__ import annotations
 
+import importlib.util
 import shutil
 import subprocess
 import sys
@@ -44,6 +45,8 @@ args = [
     f"--output-dir={OUT}",
     "--remove-output",
 ]
+# Newer anyio dropped sniffio, so a fresh install may lack it; Nuitka refuses an include it cannot find.
+args = [a for a in args if not a.startswith("--include-module=") or importlib.util.find_spec(a.split("=", 1)[1])]
 if WIN:
     args += [
         "--msvc=latest",
