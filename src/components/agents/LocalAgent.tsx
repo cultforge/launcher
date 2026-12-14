@@ -1,8 +1,8 @@
 /**
  * This PC's CultAgent: the "This PC" card on Servers → Nodes, and the
  * controller page (#/servers/agent) that frames the agent's own panel
- * full-size. Remote nodes can't be framed (the panel is loopback-only); they
- * use the cloud controls in NodesPanel.
+ * full-size. Remote nodes open the same page through the CultForge relay
+ * (RemoteAgent.tsx).
  */
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, BookOpen, Copy, ExternalLink, Monitor, RefreshCw, RotateCw, SquareTerminal } from "lucide-react";

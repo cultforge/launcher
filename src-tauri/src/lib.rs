@@ -35,6 +35,7 @@ mod settings_backup;
 mod world_host;
 mod lan_lobby;
 mod cultagent_local;
+mod cultagent_relay;
 
 static PORT: Lazy<Mutex<u16>> = Lazy::new(|| {
     let listener = TcpListener::bind("127.0.0.1:0").expect("Failed to bind to free port");
@@ -371,6 +372,10 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
+        // Remote CultAgent panels: each request becomes a relay call (cultagent_relay.rs).
+        .register_asynchronous_uri_scheme_protocol(cultagent_relay::SCHEME, |ctx, request, responder| {
+            cultagent_relay::handle(ctx.webview_label(), request, responder)
+        })
         .invoke_handler(tauri::generate_handler![
             greet,
             get_port,
@@ -473,6 +478,7 @@ pub fn run() {
             settings_backup::read_settings_backup,
             settings_backup::delete_settings_backup,
             cultagent_local::cultagent_local_probe,
+            cultagent_relay::cultagent_relay_open,
         ])
         .setup(move |app| {
             if cfg!(debug_assertions) {

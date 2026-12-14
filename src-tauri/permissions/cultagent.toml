@@ -3,7 +3,12 @@ identifier = "allow-cultagent-local-probe"
 description = "Find this PC's CultAgent: read the panel port from its config.yaml and check its loopback /health"
 commands.allow = ["cultagent_local_probe"]
 
+[[permission]]
+identifier = "allow-cultagent-relay-open"
+description = "Open a paired node's controller through the CultForge relay (pins the node the cfagent scheme serves)"
+commands.allow = ["cultagent_relay_open"]
+
 [[set]]
 identifier = "cultagent-local"
-description = "Detect the CultAgent controller panel running on this PC"
-permissions = ["allow-cultagent-local-probe"]
+description = "Detect this PC's CultAgent panel and open remote nodes' panels through the relay"
+permissions = ["allow-cultagent-local-probe", "allow-cultagent-relay-open"]
