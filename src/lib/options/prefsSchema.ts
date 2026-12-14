@@ -132,7 +132,7 @@ export const DEFAULT_PREFS: Prefs = {
   quietHours: false,
   quietStart: 23,
   quietEnd: 8,
-  sounds: false,
+  sounds: true,
   soundVolume: 50,
   shareActivity: true,
   dmFrom: "everyone",
@@ -412,7 +412,7 @@ export function cleanInstance(raw: unknown): InstanceOverrides {
 
 /* ---------------------------------------------------------------- migration */
 
-export const PREFS_VERSION = 2;
+export const PREFS_VERSION = 3;
 
 /**
  * 3.0 stored `{ prefs }` with: motion full|reduced, concurrentDownloads 1–4,
@@ -430,5 +430,7 @@ export function migratePrefs(raw: unknown, fromVersion: number): Prefs {
     if ("weeklyBackups" in src && src.weeklyBackups === true) src.weeklyBackups = false; // was a dead default; opt in again
     if ("notifyFriends" in src) src.notifyMessages = src.notifyFriends;
   }
+  // 3.0–3.1 shipped notification sounds off, so notifications were silent: on once in 3.1.1.
+  if (fromVersion < 3 && src.sounds === false) src.sounds = true;
   return sanitizePrefs(src);
 }

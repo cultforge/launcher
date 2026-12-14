@@ -192,6 +192,12 @@ test("migration from the 3.0 shape keeps meaning and drops dead keys", () => {
   assert.deepEqual(p.game.offline.values, DEFAULT_PREFS.game.offline.values);
 });
 
+test("3.1.1 turns notification sounds on once; later choices stick", () => {
+  assert.equal(migratePrefs({ sounds: false }, 2).sounds, true);
+  assert.equal(migratePrefs({ sounds: false }, 3).sounds, false);
+  assert.equal(migratePrefs({}, 2).sounds, DEFAULT_PREFS.sounds);
+});
+
 test("validation clamps numbers and refuses bad choices and values", () => {
   const p = sanitizePrefs({ uiScale: 500, concurrentDownloads: -3, accent: "pink", theme: "neon", bandwidthKBps: 3, accentCustom: "red", backgroundImage: "javascript:alert(1)", quietStart: 7.4, game: { defaults: { fov: "9", renderDistance: "99", nope: "1", particles: "7" }, keyProfiles: [{ name: "x", binds: { "key_key.jump": "key.keyboard.j", "bad key": "x" } }] } });
   assert.equal(p.uiScale, 130);

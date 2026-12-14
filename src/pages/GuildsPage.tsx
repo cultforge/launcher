@@ -948,7 +948,7 @@ function BuildsPage({ guild }: { guild: Guild }) {
           <Empty
             icon={<Boxes className="size-5" />}
             title="No builds published yet"
-            body={guild.canPublish ? "Publish one of your builds for the whole guild from the Release studio." : "When the guild publishes a build, it shows up here."}
+            body={guild.canPublish ? "Put a build together for the whole guild in the Release studio: start from one of your builds or pick mods from Modrinth there." : "When the guild publishes a build, it shows up here."}
             action={
               guild.canPublish ? (
                 <Button size="sm" variant="primary" icon={<Rocket className="size-3.5" />} onClick={() => setStudio({})}>
