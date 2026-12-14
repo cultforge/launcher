@@ -22,3 +22,27 @@ commands.allow = ["stop_helpers"]
 identifier = "system-and-backup"
 description = "System stats, settings backups, stopping helpers for updates"
 permissions = ["allow-system-stats", "allow-detect-backup-targets", "allow-settings-backups", "allow-stop-helpers"]
+
+[[permission]]
+identifier = "allow-launcher-options"
+description = "Launcher options: start with the system, close to tray, download limits, storage use and clean-up of logs/cache/natives, open CultForge folders and a build's screenshots, find the last played world, check a custom Java, quit after confirming"
+commands.allow = [
+  "quit_now",
+  "set_download_limits",
+  "set_window_behaviour",
+  "set_autostart",
+  "autostart_enabled",
+  "launched_at_login",
+  "storage_overview",
+  "storage_clean",
+  "open_data_folder",
+  "count_new_screenshots",
+  "open_build_screenshots",
+  "last_played_world",
+  "check_java",
+]
+
+[[set]]
+identifier = "launcher-options"
+description = "Launcher behaviour, downloads and storage options"
+permissions = ["allow-launcher-options"]

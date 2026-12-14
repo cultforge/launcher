@@ -1,7 +1,6 @@
 //! Read/write per-build `options.txt` and toggle mods via `.disabled` rename.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -175,101 +174,6 @@ fn load_entries(root: &Path) -> Result<(PathBuf, bool, Vec<OptionsEntry>), Strin
     Ok((path, true, parse_options_text(&text)))
 }
 
-fn get_entry_value<'a>(entries: &'a [OptionsEntry], key: &str) -> Option<&'a str> {
-    entries
-        .iter()
-        .rev()
-        .find(|e| e.kind == "entry" && e.key == key)
-        .map(|e| e.value.as_str())
-}
-
-fn set_entry_value(entries: &mut Vec<OptionsEntry>, key: &str, value: String) {
-    if let Some(existing) = entries
-        .iter_mut()
-        .rev()
-        .find(|e| e.kind == "entry" && e.key == key)
-    {
-        existing.value = value;
-        return;
-    }
-    entries.push(OptionsEntry {
-        key: key.to_string(),
-        value,
-        kind: "entry".into(),
-    });
-}
-
-/// Parse Minecraft `resourcePacks:["a","b"]` list (lenient).
-fn parse_resource_packs_list(raw: &str) -> Vec<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Vec::new();
-    }
-    if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(trimmed) {
-        return arr
-            .into_iter()
-            .filter_map(|v| v.as_str().map(|s| s.to_string()))
-            .collect();
-    }
-    let mut out = Vec::new();
-    let mut chars = trimmed.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '"' {
-            let mut s = String::new();
-            while let Some(ch) = chars.next() {
-                if ch == '\\' {
-                    if let Some(next) = chars.next() {
-                        s.push(next);
-                    }
-                } else if ch == '"' {
-                    break;
-                } else {
-                    s.push(ch);
-                }
-            }
-            out.push(s);
-        }
-    }
-    out
-}
-
-fn serialize_resource_packs_list(packs: &[String]) -> String {
-    let escaped: Vec<String> = packs
-        .iter()
-        .map(|p| format!("\"{}\"", p.replace('\\', "\\\\").replace('"', "\\\"")))
-        .collect();
-    format!("[{}]", escaped.join(","))
-}
-
-fn pack_options_entry(file_name: &str) -> String {
-    let name = strip_disabled_suffix(file_name);
-    if name.contains('/') || name.contains('\\') {
-        return name;
-    }
-    let lower = name.to_ascii_lowercase();
-    if lower.ends_with(".zip") || lower.ends_with(".jar") {
-        format!("file/{name}")
-    } else {
-        name
-    }
-}
-
-fn pack_entry_matches(entry: &str, file_name: &str) -> bool {
-    let want = pack_options_entry(file_name);
-    if entry == want {
-        return true;
-    }
-    let stem = strip_disabled_suffix(file_name);
-    let stem_no_ext = stem
-        .rsplit_once('.')
-        .map(|(s, _)| s.to_string())
-        .unwrap_or_else(|| stem.clone());
-    entry == stem
-        || entry == stem_no_ext
-        || entry == format!("file/{stem}")
-        || entry == format!("file/{stem_no_ext}")
-}
-
 #[tauri::command(async)]
 pub fn set_mod_enabled(
     path: String,
@@ -394,67 +298,3 @@ pub fn write_minecraft_options(
     })
 }
 
-#[tauri::command(async)]
-pub fn set_resource_pack_enabled(
-    root: String,
-    pack_file_name: String,
-    enabled: bool,
-) -> Result<OptionsFile, String> {
-    let base = resolve_root(&root)?;
-    let pack_file_name = pack_file_name.trim();
-    if pack_file_name.is_empty() {
-        return Err("Missing pack file name".into());
-    }
-
-    let (path, _exists, mut entries) = load_entries(&base)?;
-    let current = get_entry_value(&entries, "resourcePacks").unwrap_or("[]");
-    let mut packs = parse_resource_packs_list(current);
-
-    let target_entry = pack_options_entry(pack_file_name);
-    packs.retain(|p| !pack_entry_matches(p, pack_file_name));
-
-    if enabled {
-        packs.push(target_entry);
-        if !packs.iter().any(|p| p == "vanilla") {
-            packs.push("vanilla".into());
-        }
-    } else if packs.is_empty() {
-        packs.push("vanilla".into());
-    }
-
-    set_entry_value(
-        &mut entries,
-        "resourcePacks",
-        serialize_resource_packs_list(&packs),
-    );
-    atomic_write(&path, &serialize_options(&entries))?;
-    Ok(OptionsFile {
-        path: path.to_string_lossy().to_string(),
-        exists: true,
-        entries,
-    })
-}
-
-#[tauri::command(async)]
-pub fn set_shader_pack(root: String, shader_name: Option<String>) -> Result<OptionsFile, String> {
-    let base = resolve_root(&root)?;
-    let (path, _exists, mut entries) = load_entries(&base)?;
-    let value = match shader_name {
-        Some(name) => {
-            let trimmed = name.trim().to_string();
-            if trimmed.is_empty() {
-                String::new()
-            } else {
-                strip_disabled_suffix(&trimmed)
-            }
-        }
-        None => String::new(),
-    };
-    set_entry_value(&mut entries, "shaderPack", value);
-    atomic_write(&path, &serialize_options(&entries))?;
-    Ok(OptionsFile {
-        path: path.to_string_lossy().to_string(),
-        exists: true,
-        entries,
-    })
-}

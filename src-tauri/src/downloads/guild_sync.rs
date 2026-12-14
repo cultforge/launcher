@@ -26,7 +26,6 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::watch;
 
 const SCAN_CONCURRENCY: usize = 8;
-const DOWNLOAD_CONCURRENCY: usize = 6;
 const DOWNLOAD_ATTEMPTS: u32 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -599,7 +598,7 @@ pub async fn run_guild_sync_job(
 
     let client = match reqwest::Client::builder()
         .user_agent("CultForge/3 (launcher)")
-        .pool_max_idle_per_host(DOWNLOAD_CONCURRENCY)
+        .pool_max_idle_per_host(crate::net_limits::parallel())
         .connect_timeout(std::time::Duration::from_secs(20))
         .read_timeout(std::time::Duration::from_secs(60))
         .build()
@@ -708,7 +707,7 @@ pub async fn run_guild_sync_job(
                 results
             }
         }))
-        .buffer_unordered(DOWNLOAD_CONCURRENCY);
+        .buffer_unordered(crate::net_limits::parallel());
 
         while let Some(results) = downloads.next().await {
             for (f, result) in results {

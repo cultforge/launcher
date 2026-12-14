@@ -24,7 +24,6 @@ const MANIFEST_URL: &str =
     "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 const ASSET_BASE: &str = "https://resources.download.minecraft.net";
 const LIB_BASE: &str = "https://libraries.minecraft.net";
-const ASSET_CONCURRENCY: usize = 8;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -206,6 +205,7 @@ async fn download_file(
     let mut downloaded: u64 = 0;
     while let Some(chunk) = stream.next().await {
         let bytes = chunk.map_err(|e| format!("Stream error ({url}): {e}"))?;
+        crate::net_limits::throttle(bytes.len()).await;
         file.write_all(&bytes)
             .await
             .map_err(|e| format!("Write {}: {e}", part.display()))?;
@@ -786,7 +786,7 @@ pub async fn install_mojang_version(
                 Ok(())
             }
         }))
-        .buffer_unordered(ASSET_CONCURRENCY);
+        .buffer_unordered(crate::net_limits::parallel().max(2));
 
         while let Some(result) = stream.next().await {
             if let Err(err) = result {
