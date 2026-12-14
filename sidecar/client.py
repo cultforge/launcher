@@ -1529,25 +1529,10 @@ async def forward_to_guilds_ws(frame: dict[str, Any]) -> bool:
         return False
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    global _presence_task, _presence_wake, _guilds_ws_task, _guilds_ws_wake
-    install_ws_logging()
-    await emit_log("INFO", f"CultForge client v{APP_VERSION} starting")
-    app.state.http = httpx.AsyncClient(
-        verify=_ssl_context.result(),
-        timeout=httpx.Timeout(30.0, connect=10.0),
-        limits=httpx.Limits(
-            max_keepalive_connections=20,
-            max_connections=40,
-            keepalive_expiry=30.0,
-        ),
-    )
-    app.state.sdk = None
-    app.state.ready_remote = False
-    app.state.remote_error = None
-    _presence_wake = asyncio.Event()
-    _guilds_ws_wake = asyncio.Event()
+async def _load_remote_sdk(app: FastAPI) -> None:
+    """Load the remote manifest + keyring session. Runs as a task after start-up:
+    awaiting it in the lifespan kept the helper from answering even /ping until
+    CultForge's API replied (up to the 30 s timeout on a bad network)."""
     try:
         await emit_log("INFO", "Loading SDKâ€¦")
         await emit_log("INFO", f"Remote bases: {describe_bases()}")
@@ -1584,10 +1569,39 @@ async def lifespan(app: FastAPI):
         )
         load_keys_from_keyring(None)
 
+
+async def _await_remote_sdk() -> None:
+    """Requests other than /ping wait for the first SDK load, as they did before."""
+    task = getattr(app.state, "sdk_loading", None)
+    if task is not None and not task.done():
+        await asyncio.shield(task)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global _presence_task, _presence_wake, _guilds_ws_task, _guilds_ws_wake
+    install_ws_logging()
+    await emit_log("INFO", f"CultForge client v{APP_VERSION} starting")
+    app.state.http = httpx.AsyncClient(
+        verify=_ssl_context.result(),
+        timeout=httpx.Timeout(30.0, connect=10.0),
+        limits=httpx.Limits(
+            max_keepalive_connections=20,
+            max_connections=40,
+            keepalive_expiry=30.0,
+        ),
+    )
+    app.state.sdk = None
+    app.state.ready_remote = False
+    app.state.remote_error = None
+    _presence_wake = asyncio.Event()
+    _guilds_ws_wake = asyncio.Event()
+    app.state.sdk_loading = asyncio.create_task(_load_remote_sdk(app))
+
     _presence_task = asyncio.create_task(presence_bridge_loop())
     _guilds_ws_task = asyncio.create_task(guilds_chat_bridge_loop())
     yield
-    for task in (_presence_task, _guilds_ws_task):
+    for task in (app.state.sdk_loading, _presence_task, _guilds_ws_task):
         if task is not None:
             task.cancel()
             try:
@@ -1662,8 +1676,12 @@ class LoopbackStatusMiddleware:
                 )
                 await denied(scope, receive, send_with_status)
             else:
+                if path != "/ping":
+                    await _await_remote_sdk()
                 await self.app(scope, receive, send_with_status)
         else:
+            if path != "/ping":
+                await _await_remote_sdk()
             await self.app(scope, receive, send_with_status)
         if status_line and status >= 400:
             await emit_log("WARNING", f"{status_line} failed ({status})")
