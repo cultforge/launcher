@@ -18,7 +18,7 @@ fn entry_for(slot: &str) -> Result<Entry, String> {
     Entry::new(SERVICE, trimmed).map_err(|e| format!("Keyring open failed: {e}"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn secret_has(slot: String) -> Result<bool, String> {
     let entry = entry_for(&slot)?;
     match entry.get_password() {
@@ -28,7 +28,7 @@ pub fn secret_has(slot: String) -> Result<bool, String> {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn secret_set(slot: String, value: String) -> Result<(), String> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
@@ -40,7 +40,7 @@ pub fn secret_set(slot: String, value: String) -> Result<(), String> {
         .map_err(|e| format!("Keyring write failed: {e}"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn secret_clear(slot: String) -> Result<(), String> {
     let entry = entry_for(&slot)?;
     match entry.delete_credential() {
@@ -75,7 +75,7 @@ pub struct SecretStatus {
     pub openai: bool,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn secret_status() -> Result<SecretStatus, String> {
     Ok(SecretStatus {
         gemini: secret_has("assistant.gemini".into())?,

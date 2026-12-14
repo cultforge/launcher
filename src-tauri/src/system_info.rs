@@ -21,7 +21,7 @@ pub struct SystemStats {
 
 const MB: u64 = 1024 * 1024;
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn system_stats() -> SystemStats {
     let mut sys = System::new();
     sys.refresh_memory();

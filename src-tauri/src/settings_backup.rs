@@ -52,7 +52,7 @@ fn push(out: &mut Vec<BackupTarget>, id: &str, label: &str, path: PathBuf) {
 }
 
 /// Cloud-synced folders found on this machine, plus the local data folder.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn detect_backup_targets() -> Vec<BackupTarget> {
     let mut out = Vec::new();
     #[cfg(windows)]
@@ -132,7 +132,11 @@ fn safe_name(name: &str) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn write_settings_backup(root: String, name: String, body: String) -> Result<String, String> {
+pub async fn write_settings_backup(root: String, name: String, body: String) -> Result<String, String> {
+    crate::blocking(move || write_settings_backup_blocking(root, name, body)).await
+}
+
+fn write_settings_backup_blocking(root: String, name: String, body: String) -> Result<String, String> {
     let dir = backup_dir(&root)?;
     fs::create_dir_all(&dir).map_err(|e| format!("Create {}: {e}", dir.display()))?;
     let path = dir.join(safe_name(&name)?);
@@ -140,7 +144,7 @@ pub fn write_settings_backup(root: String, name: String, body: String) -> Result
     fs::write(&tmp, body).map_err(|e| format!("Write backup: {e}"))?;
     fs::rename(&tmp, &path).map_err(|e| format!("Save backup: {e}"))?;
     // Keep the newest KEEP bundles.
-    if let Ok(mut list) = list_settings_backups(root) {
+    if let Ok(mut list) = list_settings_backups_blocking(root) {
         for old in list.drain(KEEP.min(list.len())..) {
             let _ = fs::remove_file(old.path);
         }
@@ -149,7 +153,11 @@ pub fn write_settings_backup(root: String, name: String, body: String) -> Result
 }
 
 #[tauri::command]
-pub fn list_settings_backups(root: String) -> Result<Vec<SettingsBackup>, String> {
+pub async fn list_settings_backups(root: String) -> Result<Vec<SettingsBackup>, String> {
+    crate::blocking(move || list_settings_backups_blocking(root)).await
+}
+
+fn list_settings_backups_blocking(root: String) -> Result<Vec<SettingsBackup>, String> {
     let dir = backup_dir(&root)?;
     let mut out = Vec::new();
     if let Ok(rd) = fs::read_dir(&dir) {
@@ -178,13 +186,21 @@ pub fn list_settings_backups(root: String) -> Result<Vec<SettingsBackup>, String
 }
 
 #[tauri::command]
-pub fn read_settings_backup(root: String, name: String) -> Result<String, String> {
+pub async fn read_settings_backup(root: String, name: String) -> Result<String, String> {
+    crate::blocking(move || read_settings_backup_blocking(root, name)).await
+}
+
+fn read_settings_backup_blocking(root: String, name: String) -> Result<String, String> {
     let path = backup_dir(&root)?.join(safe_name(&name)?);
     fs::read_to_string(&path).map_err(|e| format!("Read backup: {e}"))
 }
 
 #[tauri::command]
-pub fn delete_settings_backup(root: String, name: String) -> Result<(), String> {
+pub async fn delete_settings_backup(root: String, name: String) -> Result<(), String> {
+    crate::blocking(move || delete_settings_backup_blocking(root, name)).await
+}
+
+fn delete_settings_backup_blocking(root: String, name: String) -> Result<(), String> {
     let path = backup_dir(&root)?.join(safe_name(&name)?);
     fs::remove_file(&path).map_err(|e| format!("Delete backup: {e}"))
 }

@@ -168,7 +168,11 @@ fn prune_old(dir: &Path) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn list_build_backups(build_id: String) -> Result<Vec<BackupInfo>, String> {
+pub async fn list_build_backups(build_id: String) -> Result<Vec<BackupInfo>, String> {
+    crate::blocking(move || list_build_backups_blocking(build_id)).await
+}
+
+fn list_build_backups_blocking(build_id: String) -> Result<Vec<BackupInfo>, String> {
     let root = backups_root(&build_id)?;
     list_zip_backups(&root)
 }
@@ -311,7 +315,11 @@ fn restore_build_backup_sync(build_id: String, backup_id: String) -> Result<(), 
 }
 
 #[tauri::command]
-pub fn delete_build_backup(build_id: String, backup_id: String) -> Result<(), String> {
+pub async fn delete_build_backup(build_id: String, backup_id: String) -> Result<(), String> {
+    crate::blocking(move || delete_build_backup_blocking(build_id, backup_id)).await
+}
+
+fn delete_build_backup_blocking(build_id: String, backup_id: String) -> Result<(), String> {
     let root = backups_root(&build_id)?;
     let backup_safe = backup_id
         .chars()

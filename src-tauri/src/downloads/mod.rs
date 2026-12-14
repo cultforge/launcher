@@ -468,17 +468,17 @@ pub async fn mark_guild_instance_synced(plan: GuildManifestSyncPlan) -> Result<(
 
 /// What a finished guild sync did (counts, and every file that isn't installed with the reason).
 /// Each report can be taken once.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn take_guild_sync_report(job_id: String) -> Option<plan::GuildSyncReport> {
     guild_sync::take_report(&job_id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_managed_instances() -> Result<Vec<guild_sync::ManagedInstanceMeta>, String> {
     guild_sync::list_managed_instances()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn cancel_download(job_id: String) -> Result<(), String> {
     let jobs = JOBS.lock().map_err(|_| "Job registry poisoned".to_string())?;
     let job = jobs
@@ -488,7 +488,7 @@ pub fn cancel_download(job_id: String) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_download_jobs() -> Result<Vec<DownloadJobSnapshot>, String> {
     let jobs = JOBS.lock().map_err(|_| "Job registry poisoned".to_string())?;
     Ok(jobs

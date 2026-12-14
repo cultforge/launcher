@@ -21,7 +21,7 @@ fn escape_xml(s: &str) -> String {
 
 /// Show a Windows toast. No-op on non-Windows. Click handling is done in-app via
 /// notification drawer / deep links; the toast is informational.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn show_os_notification(args: OsToastArgs) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {

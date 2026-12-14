@@ -127,7 +127,7 @@ fn prefer_dedicated_gpu(java_path: &str) {
     set_gpu_preference(java_path, true);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_java_gpu_preference(
     java_hint: Option<String>,
     dedicated: bool,
@@ -255,7 +255,7 @@ fn which_on_path(name: &str) -> Option<PathBuf> {
     None
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn resolve_java(preferred_major: Option<u32>) -> Result<JavaInfo, String> {
     let mut candidates: Vec<PathBuf> = candidate_java_bins()
         .into_iter()
@@ -810,7 +810,7 @@ fn reclaim_finished_process() {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_launch_status() -> LaunchStatus {
     reclaim_finished_process();
     let guard = GAME_CHILD.lock().unwrap();
@@ -832,7 +832,7 @@ pub fn get_launch_status() -> LaunchStatus {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn stop_minecraft() -> Result<(), String> {
     let mut guard = GAME_CHILD.lock().unwrap();
     if let Some(mut proc) = guard.take() {
@@ -911,7 +911,7 @@ fn read_tail_bytes(path: &Path, max_bytes: usize) -> String {
     buf
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_instance_log_tail(
     game_dir: String,
     which: String,
@@ -990,7 +990,7 @@ fn collect_logs_in_dir(
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_instance_session_logs(
     game_dir: String,
     started_ms: u64,
@@ -1018,7 +1018,7 @@ pub struct SystemSnapshot {
     pub app_version: String,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn system_snapshot() -> SystemSnapshot {
     SystemSnapshot {
         os: std::env::consts::OS.to_string(),
@@ -1031,7 +1031,7 @@ pub fn system_snapshot() -> SystemSnapshot {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn write_crash_report(
     game_dir: String,
     filename: String,
@@ -1061,7 +1061,7 @@ pub fn write_crash_report(
     Ok(path.to_string_lossy().to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn minimize_to_tray(app: AppHandle) -> Result<(), String> {
     let win = app
         .get_webview_window("main")
@@ -1072,7 +1072,7 @@ pub fn minimize_to_tray(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn restore_from_tray(app: AppHandle) -> Result<(), String> {
     let win = app
         .get_webview_window("main")
@@ -1085,7 +1085,7 @@ pub fn restore_from_tray(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn launch_minecraft(app: AppHandle, args: LaunchMinecraftArgs) -> Result<LaunchStatus, String> {
     reclaim_finished_process();
     {

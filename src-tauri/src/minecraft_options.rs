@@ -270,7 +270,7 @@ fn pack_entry_matches(entry: &str, file_name: &str) -> bool {
         || entry == format!("file/{stem_no_ext}")
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_mod_enabled(
     path: String,
     enabled: bool,
@@ -349,7 +349,7 @@ pub fn set_mod_enabled(
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_minecraft_options(root: String) -> Result<OptionsFile, String> {
     let base = resolve_root(&root)?;
     let (path, exists, entries) = load_entries(&base)?;
@@ -360,7 +360,7 @@ pub fn read_minecraft_options(root: String) -> Result<OptionsFile, String> {
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn write_minecraft_options(
     root: String,
     entries: Vec<OptionsEntry>,
@@ -394,7 +394,7 @@ pub fn write_minecraft_options(
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_resource_pack_enabled(
     root: String,
     pack_file_name: String,
@@ -435,7 +435,7 @@ pub fn set_resource_pack_enabled(
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_shader_pack(root: String, shader_name: Option<String>) -> Result<OptionsFile, String> {
     let base = resolve_root(&root)?;
     let (path, _exists, mut entries) = load_entries(&base)?;

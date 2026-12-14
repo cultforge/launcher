@@ -507,7 +507,11 @@ fn usable_existing(preferred_major: Option<u32>) -> Option<JavaRuntimeInfo> {
 }
 
 #[tauri::command]
-pub fn list_java_runtimes() -> Result<Vec<JavaRuntimeInfo>, String> {
+pub async fn list_java_runtimes() -> Result<Vec<JavaRuntimeInfo>, String> {
+    crate::blocking(move || list_java_runtimes_blocking()).await
+}
+
+fn list_java_runtimes_blocking() -> Result<Vec<JavaRuntimeInfo>, String> {
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for major in [8u32, 11, 17, 21] {
