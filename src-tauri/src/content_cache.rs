@@ -24,6 +24,8 @@ fn is_safe_hash(hash: &str) -> bool {
 pub struct FileHashes {
     pub sha1: String,
     pub sha512: String,
+    /// Sent with published guild builds next to sha512 (2026-12-15).
+    pub sha256: String,
 }
 
 #[tauri::command]
@@ -34,6 +36,7 @@ pub async fn content_hash_file(path: String) -> Result<FileHashes, String> {
 
     let mut sha1 = sha1::Sha1::new();
     let mut sha512 = sha2::Sha512::new();
+    let mut sha256 = sha2::Sha256::new();
     let mut buf = vec![0u8; 1024 * 512];
     loop {
         let read = file
@@ -45,11 +48,13 @@ pub async fn content_hash_file(path: String) -> Result<FileHashes, String> {
         }
         sha1.update(&buf[..read]);
         sha2::Digest::update(&mut sha512, &buf[..read]);
+        sha2::Digest::update(&mut sha256, &buf[..read]);
     }
 
     Ok(FileHashes {
         sha1: hex::encode(sha1.finalize()),
         sha512: hex::encode(sha2::Digest::finalize(sha512)),
+        sha256: hex::encode(sha2::Digest::finalize(sha256)),
     })
 }
 
@@ -195,4 +200,20 @@ pub async fn cache_ensure_image(
         .map_err(|e| format!("Failed writing cached image: {e}"))?;
 
     Ok(Some(encode_data_url(&bytes, ext)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn hashes_a_file_with_sha1_sha256_and_sha512() {
+        let path = std::env::temp_dir().join(format!("cf-hash-{}.bin", std::process::id()));
+        std::fs::write(&path, b"abc").unwrap();
+        let h = content_hash_file(path.to_string_lossy().into_owned()).await.unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(h.sha1, "a9993e364706816aba3e25717850c26c9cd0d89d");
+        assert_eq!(h.sha256, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert!(h.sha512.starts_with("ddaf35a193617aba"));
+    }
 }

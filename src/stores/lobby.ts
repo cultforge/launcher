@@ -6,8 +6,6 @@
  *
  * Desktop: lan_lobby.rs does discovery and reachability; this store sends our
  * profile (debounced when it changes) and mirrors the `lan-lobby` event.
- * Browser preview: five simulated launchers with every state, plus a calm
- * join/leave every few seconds.
  */
 import { useEffect } from "react";
 import { create } from "zustand";
@@ -74,99 +72,6 @@ function currentProfile(id: string, face: string | null, viewing: string | null 
   };
 }
 
-/* --------------------------------------------------------- browser preview */
-
-const S = 1000;
-
-function simPeers(): LobbyPeer[] {
-  const now = Date.now();
-  const peer = (p: Omit<LobbyPeer, "face" | "app" | "firstSeenMs" | "lastSeenMs"> & { hue: number; ago?: number; since?: number }): LobbyPeer => {
-    const { hue, ago = 1, since = 300, ...rest } = p;
-    return { ...rest, face: faceFromHue(hue, p.name), app: "0.1.0", lastSeenMs: now - ago * S, firstSeenMs: now - since * S };
-  };
-  return [
-    peer({ id: "sim-kestrel", name: "Kestrel", hue: 200, status: "playing", playing: { build: "Skyforge", mc: "1.21.4", loader: "fabric" }, addr: "192.168.1.31", state: "online", rttMs: 3 }),
-    peer({
-      id: "sim-mira",
-      name: "Mira",
-      hue: 320,
-      status: "hosting",
-      hosting: { world: "Weekend realm", port: 25565, mc: "1.21.4", loader: "vanilla", build: "Vanilla+ Weekend" },
-      addr: "192.168.1.44",
-      state: "online",
-      rttMs: 2,
-    }),
-    peer({ id: "sim-bram", name: "Bram", hue: 100, status: "idle", addr: "192.168.1.52", state: "one-way", rttMs: 9, since: 120 }),
-    peer({
-      id: "sim-sable",
-      name: "Sable",
-      hue: 160,
-      status: "hosting",
-      hosting: { world: "Create test", port: 25570, mc: "1.19.2", loader: "forge", build: "Create Above" },
-      addr: "192.168.1.60",
-      state: "online",
-      rttMs: 14,
-    }),
-    peer({ id: "sim-juno", name: "Juno", hue: 50, status: "idle", addr: "192.168.1.73", state: "unreachable", ago: 41, since: 900 }),
-  ];
-}
-
-const QUILL = (): LobbyPeer => ({
-  id: "sim-quill",
-  name: "Quill",
-  face: faceFromHue(260, "Quill"),
-  status: "idle",
-  addr: "192.168.1.88",
-  state: "online",
-  rttMs: 6,
-  app: "0.1.0",
-  firstSeenMs: Date.now(),
-  lastSeenMs: Date.now(),
-});
-
-let simTimer = 0;
-let simStep = 0;
-
-function simEvent() {
-  const set = useLobby.setState;
-  const patch = (id: string, p: Partial<LobbyPeer>) => set((s) => ({ peers: s.peers.map((x) => (x.id === id ? { ...x, ...p } : x)) }));
-  const now = Date.now();
-  // Peers that still beacon stay fresh.
-  set((s) => ({ peers: s.peers.map((p) => (p.state === "online" || p.state === "one-way" ? { ...p, lastSeenMs: now } : p)) }));
-  switch (simStep++ % 6) {
-    case 0:
-      set((s) => (s.peers.some((p) => p.id === "sim-quill") ? s : { peers: [...s.peers, QUILL()] }));
-      break;
-    case 1:
-      patch("sim-kestrel", { rttMs: 4 });
-      break;
-    case 2:
-      patch("sim-quill", { state: "quiet", lastSeenMs: now - 11 * S });
-      break;
-    case 3:
-      patch("sim-bram", { state: "online" });
-      patch("sim-kestrel", { rttMs: 3 });
-      break;
-    case 4:
-      set((s) => ({ peers: s.peers.filter((p) => p.id !== "sim-quill") }));
-      break;
-    case 5:
-      patch("sim-bram", { state: "one-way" });
-      break;
-  }
-}
-
-function startSim() {
-  window.clearInterval(simTimer);
-  useLobby.setState({ peers: simPeers(), running: true, error: null });
-  simTimer = window.setInterval(simEvent, 7000);
-}
-
-function stopSim() {
-  window.clearInterval(simTimer);
-  useLobby.setState({ peers: [], running: false });
-}
-
 /* ------------------------------------------------------------------- store */
 
 let initialised = false;
@@ -231,10 +136,7 @@ export const useLobby = create<LobbyStore>()(
           if (st.peers !== prev.peers) notifyViewers();
         });
 
-        if (!native) {
-          if (get().enabled) startSim();
-          return;
-        }
+        if (!native) return;
         void lb.onPeers((peers) => set({ peers }));
         void lb
           .status()
@@ -253,11 +155,6 @@ export const useLobby = create<LobbyStore>()(
 
       setEnabled: async (on) => {
         set({ enabled: on });
-        if (!native) {
-          if (on) startSim();
-          else stopSim();
-          return;
-        }
         if (!on) {
           set({ running: false, peers: [], starting: false });
           await lb.stop().catch(() => {});

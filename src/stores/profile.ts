@@ -3,7 +3,6 @@
  * rank, tier, active title, featured achievements; `api/get_profile_card`)
  * plus what only this launcher keeps (showcase builds, bio, room, head).
  * Server catalogs, other players' cards and rankings live in `standing.ts`.
- * The preview uses sample values.
  */
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
@@ -52,31 +51,12 @@ interface ProfileState {
   setSkin: (s: SkinSpec) => void;
 }
 
-export const SAMPLE_CARD: ProfileCard = {
-  userId: "u-you",
-  name: "You",
-  handle: "you",
-  score: 2400,
-  rank: 42,
-  tier: "B",
-  activeTitle: "architect",
-  featured: ["worldwalker_start", "day_one_grind"],
-  titles: ["architect", "explorer"],
-  achievements: [
-    { id: "worldwalker_start", rarity: "uncommon" },
-    { id: "day_one_grind", rarity: "common" },
-    { id: "master_engineer", rarity: "rare" },
-  ],
-  categories: { combat: 120, progression: 340, survival: 210, activity: 620, exploration: 410, economy: 60, building: 520, social: 90, technology: 30, events: 0 },
-  shareUrl: "https://api.cultforge.com/u/u-you",
-};
-
 export const useProfile = create<ProfileState>()(
   persist(
     (set) => ({
-      card: native ? null : SAMPLE_CARD,
+      card: null,
       showcase: [],
-      bio: native ? "" : "Builds trains, breaks redstone, hosts Friday raids.",
+      bio: "",
       room: "forge",
       skin: defaultSkinFor(useSocial.getState().me.hue),
       setShowcase: (showcase) => set({ showcase }),

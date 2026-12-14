@@ -48,7 +48,7 @@ export function UpdateCard() {
         <div className="min-w-0 flex-1">
           <div className="text-[20px] font-semibold tracking-tight">CultForge</div>
           <div className="text-[12.5px] text-fg-3">
-            Gen3 · {version ?? "…"} · {native ? `${platformName} · reading builds from ${dataDirLabel}` : "browser preview with sample builds"}
+            Gen3 · {version ?? "…"} · {native ? `${platformName} · reading builds from ${dataDirLabel}` : "browser preview"}
           </div>
         </div>
         <Button variant="secondary" icon={<Sparkles className="size-4" />} loading={status === "checking"} disabled={busy} onClick={() => void checkForUpdates()}>

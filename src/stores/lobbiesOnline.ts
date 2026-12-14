@@ -166,63 +166,12 @@ function lobbyErr(e: unknown): string {
   return errText(e);
 }
 
-/* -------------------------------------------------------------- preview set */
-
-const NOW = Date.now();
-const MOCK_LOBBY: PartyLobby = {
-  id: "pl-demo",
-  hostId: "u-me",
-  scope: "friends",
-  status: "forming",
-  capacity: 4,
-  inviteCode: "ASH-7K2Q",
-  targetKind: "guild",
-  targetId: "s-ash",
-  target: { kind: "guild", serverId: "s-ash", guildId: "g-ash", name: "Ashen SMP", address: "smp.ashenorder.gg", port: 25565, buildId: "gr-iron" },
-  members: [
-    { userId: "u-me", name: "Nova", host: true, ready: true, joinedAt: NOW - 6 * 60_000 },
-    { userId: "f-kairo", name: "Kairo", host: false, ready: true, joinedAt: NOW - 4 * 60_000 },
-    { userId: "f-mira", name: "Mira", host: false, ready: false, joinedAt: NOW - 60_000 },
-  ],
-  createdAt: NOW - 6 * 60_000,
-};
-
-const MOCK_INVITES: PartyInvite[] = [
-  {
-    id: "nt-1",
-    lobbyId: "pl-sable",
-    inviteCode: "SBL-44RT",
-    hostId: "f-sable",
-    scope: "friends",
-    at: NOW - 3 * 60_000,
-    lobby: { id: "pl-sable", hostId: "f-sable", scope: "friends", status: "forming", capacity: 6, inviteCode: "SBL-44RT", members: [{ userId: "f-sable", name: "Sable", host: true, ready: true }, { userId: "f-juno", name: "Juno", host: false, ready: false }], target: { kind: "personal", serverId: "s-sable", name: "Sable's Skyblock", address: "sable.cultforge.link" } },
-  },
-];
-
-const MOCK_GUILD_LOBBIES: PartyLobby[] = [
-  {
-    id: "pl-rook",
-    hostId: "u-rook",
-    guildId: "g-ash",
-    scope: "guild",
-    status: "forming",
-    capacity: 8,
-    inviteCode: "RK-90AA",
-    target: { kind: "guild", serverId: "s-hard", guildId: "g-ash", name: "Hardcore S3", address: "hc.ashenorder.gg" },
-    members: [
-      { userId: "u-rook", name: "Rook", host: true, ready: true },
-      { userId: "u-ivy", name: "Ivy", host: false, ready: true },
-      { userId: "u-tamsin", name: "Tamsin", host: false, ready: false },
-    ],
-  },
-];
-
 export const useParty = create<PartyState>()(() => ({
-  lobby: native ? null : MOCK_LOBBY,
+  lobby: null,
   loaded: !native,
   busy: null,
-  invites: native ? [] : MOCK_INVITES,
-  guildLobbies: native ? [] : MOCK_GUILD_LOBBIES,
+  invites: [],
+  guildLobbies: [],
   launched: {},
 }));
 
@@ -346,10 +295,6 @@ export interface CreateInput {
 }
 
 export async function createParty(input: CreateInput) {
-  if (!native) {
-    useParty.setState({ lobby: { ...MOCK_LOBBY, id: `pl-${Date.now()}`, scope: input.scope, guildId: input.guildId, capacity: input.capacity, members: [MOCK_LOBBY.members[0]], status: "forming" } });
-    return true;
-  }
   await clearStarted();
   return act(
     "create",
@@ -364,50 +309,27 @@ export async function createParty(input: CreateInput) {
   );
 }
 
-function mockPatch(p: Partial<PartyLobby>) {
-  useParty.setState((s) => (s.lobby ? { lobby: { ...s.lobby, ...p } } : s));
-}
-
 export function setTarget(target: { kind: "guild" | "personal"; serverId: string; name: string; guildId?: string; address: string }) {
   const l = useParty.getState().lobby;
   if (!l) return Promise.resolve(false);
-  if (!native) {
-    mockPatch({ targetKind: target.kind, targetId: target.serverId, target: { ...target } });
-    return Promise.resolve(true);
-  }
   return act("target", () => sc.mutate("api", "update_party_lobby_(host)", { lobby_id: l.id, target_server_kind: target.kind, target_server_id: target.serverId }, "PATCH"), "Couldn't change the server");
 }
 
 export function setCapacity(capacity: number) {
   const l = useParty.getState().lobby;
   if (!l) return Promise.resolve(false);
-  if (!native) {
-    mockPatch({ capacity });
-    return Promise.resolve(true);
-  }
   return act("capacity", () => sc.mutate("api", "update_party_lobby_(host)", { lobby_id: l.id, capacity }, "PATCH"), "Couldn't change the party size");
 }
 
 export async function inviteToParty(userIds: string[], names: string[]) {
   const l = useParty.getState().lobby;
   if (!l || !userIds.length) return false;
-  if (!native) {
-    toast({ title: `Invited ${names.join(", ")}`, tone: "ok" });
-    return true;
-  }
   const ok = await act("invite", () => sc.mutate("api", "invite_users_to_party_lobby", { lobby_id: l.id, user_ids: userIds }), "Couldn't send the invites");
   if (ok) toast({ title: `Invited ${names.join(", ")}`, body: "They'll see it in their notifications.", tone: "ok" });
   return ok;
 }
 
 export async function joinParty(by: { lobbyId?: string; code?: string }, inviteId?: string) {
-  if (!native) {
-    const inv = useParty.getState().invites.find((i) => i.id === inviteId || i.lobbyId === by.lobbyId);
-    const base = inv?.lobby ?? useParty.getState().guildLobbies.find((g) => g.id === by.lobbyId);
-    if (base) useParty.setState((s) => ({ lobby: { ...base, members: [...base.members, { userId: "u-me", name: "Nova", host: false, ready: false }] }, invites: s.invites.filter((i) => i.id !== inv?.id) }));
-    else toast({ title: "No party with that code", tone: "warn" });
-    return !!base;
-  }
   await clearStarted();
   const body = by.lobbyId ? { lobby_id: by.lobbyId } : { invite_code: by.code };
   const ok = await act("join", () => sc.mutate("api", "join_party_lobby_by_id_or_invite_code", body), "Couldn't join the party");
@@ -418,39 +340,18 @@ export async function joinParty(by: { lobbyId?: string; code?: string }, inviteI
 export function setReady(ready: boolean) {
   const l = useParty.getState().lobby;
   if (!l) return Promise.resolve(false);
-  if (!native) {
-    mockPatch({ members: l.members.map((m) => (m.userId === "u-me" ? { ...m, ready } : m)) });
-    return Promise.resolve(true);
-  }
   return act("ready", () => sc.mutate("api", "set_ready_state_in_party_lobby", { lobby_id: l.id, ready }), "Couldn't change your ready state");
 }
 
 export function startParty() {
   const l = useParty.getState().lobby;
   if (!l) return Promise.resolve(false);
-  if (!native) {
-    if (l.members.some((m) => !m.ready)) {
-      toast({ title: "Not all members are ready.", tone: "bad" });
-      return Promise.resolve(false);
-    }
-    setLobbyPreview({ ...l, status: "starting", startedAt: Date.now() });
-    return Promise.resolve(true);
-  }
   return act("start", () => sc.mutate("api", "start_party_lobby_(host)", { lobby_id: l.id }), "Couldn't start the party");
-}
-
-function setLobbyPreview(lobby: PartyLobby) {
-  useParty.setState((s) => ({ lobby, launched: { ...s.launched, [lobby.id]: true } }));
-  joinTarget(lobby);
 }
 
 export function kickFromParty(userId: string) {
   const l = useParty.getState().lobby;
   if (!l) return Promise.resolve(false);
-  if (!native) {
-    mockPatch({ members: l.members.filter((m) => m.userId !== userId) });
-    return Promise.resolve(true);
-  }
   return act("kick", () => sc.mutate("api", "kick_from_party_lobby", { lobby_id: l.id, user_id: userId }), "Couldn't remove them");
 }
 
@@ -458,10 +359,6 @@ export function kickFromParty(userId: string) {
 export async function leaveParty() {
   const l = useParty.getState().lobby;
   if (!l) return false;
-  if (!native) {
-    useParty.setState({ lobby: null });
-    return true;
-  }
   useParty.setState({ busy: "leave" });
   try {
     await sc.mutate("api", l.hostId === me() ? "cancel_party_lobby_(host)" : "leave_party_lobby", { lobby_id: l.id });

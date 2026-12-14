@@ -218,7 +218,7 @@ function ProjectSheet({ id, target, onClose }: { id: string | null; target?: Bui
       const loader = p.loaders[0] ?? "fabric";
       const newId = createBuild({ name: p.title, mc: p.mc[0] ?? "1.21.1", loader, loaderVersion: "latest", memoryMB: 8192, hues: [p.hue, (p.hue + 60) % 360], sizeMB: 900 });
       onClose();
-      go({ to: "build", id: newId });
+      if (newId) go({ to: "build", id: newId });
       return;
     }
     if (!target || plan.status !== "ready") return;
@@ -464,7 +464,7 @@ export function StorePage({ route }: { route: StoreRoute }) {
   }, [route.project]);
 
   const categories = useCategories(kind);
-  const res = useStoreSearch({ q, kind, category, sort, fitsBuild: matchOnly ? target : undefined }, installed);
+  const res = useStoreSearch({ q, kind, category, sort, fitsBuild: matchOnly ? target : undefined });
   const results = res.ids.map((id) => byId[id]).filter(Boolean);
   const showFeatured = !q && !category && sort === "relevance" && res.status === "ready" && results.length >= 6;
   const featured = showFeatured ? results.slice(0, 3) : [];
@@ -585,7 +585,7 @@ export function StorePage({ route }: { route: StoreRoute }) {
         <div className="mt-5 flex items-center gap-3 rounded-xl border border-warn/30 bg-warn/[0.06] px-4 py-3 text-[12.5px]">
           <CloudOff className="size-4 shrink-0 text-warn" />
           <span className="flex-1 text-fg-2">
-            <span className="font-medium text-fg">{res.error ?? "Couldn't reach Modrinth"}.</span> {res.source === "sample" ? "Showing the sample catalog for now." : "Check your connection and try again."}
+            <span className="font-medium text-fg">{res.error ?? "Couldn't reach Modrinth"}.</span> Check your connection and try again.
           </span>
           <Button size="xs" variant="secondary" icon={<RotateCw className="size-3" />} onClick={res.retry}>
             Retry

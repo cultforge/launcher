@@ -33,10 +33,22 @@ const CACHE_TOTAL_MAX: usize = 32 << 20;
 const OWN_ORIGINS: [&str; 3] = ["http://cfagent.localhost", "https://cfagent.localhost", "cfagent://localhost"];
 
 /// For every page served here: own origin only, no workers, no nested frames, framed only by the launcher.
-const CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; \
+macro_rules! csp {
+    ($dev_ancestors:literal) => {
+        concat!(
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; \
 img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; media-src 'self' data: blob:; \
 worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; \
-frame-ancestors http://tauri.localhost https://tauri.localhost tauri://localhost http://127.0.0.1:8892 http://localhost:8892";
+frame-ancestors http://tauri.localhost https://tauri.localhost tauri://localhost",
+            $dev_ancestors
+        )
+    };
+}
+#[cfg(not(debug_assertions))]
+const CSP: &str = csp!("");
+/// Dev builds (`npm run desktop`) load the launcher from Vite's dev server.
+#[cfg(debug_assertions)]
+const CSP: &str = csp!(" http://127.0.0.1:8892 http://localhost:8892");
 
 static ACTIVE: Lazy<Mutex<Option<String>>> = Lazy::new(|| Mutex::new(None));
 static SLOTS: Lazy<Semaphore> = Lazy::new(|| Semaphore::new(MAX_INFLIGHT));

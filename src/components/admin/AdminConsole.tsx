@@ -14,7 +14,7 @@ import { Button, IconButton } from "@/components/ui/Button";
 import { cn } from "@/lib/cn";
 import { useNow } from "@/lib/hooks";
 import { ADMIN_SECTION_LABEL, useAdmin, type AdminSection } from "@/stores/admin";
-import { StatusPill, type KitTone } from "@/components/adminkit/bits";
+import type { KitTone } from "@/components/adminkit/bits";
 import { ConsoleShell, RoleBadge, ScopeBadge, SearchButton, Sidebar, SidebarHead, SidebarStatus, Topbar, type Crumb } from "@/components/adminkit/shell";
 import { CommandBar } from "./CommandBar";
 import { ConfirmHost } from "./Confirm";
@@ -209,7 +209,6 @@ function StaffTopbar({ onPalette }: { onPalette: () => void }) {
   const back = useAdmin((s) => s.back);
   const setSection = useAdmin((s) => s.setSection);
   const setOpen = useAdmin((s) => s.setOpen);
-  const preview = useAdmin((s) => s.preview);
   const roles = useAdmin((s) => s.roles);
   const handle = useAdmin((s) => s.handle);
 
@@ -230,7 +229,6 @@ function StaffTopbar({ onPalette }: { onPalette: () => void }) {
       search={<SearchButton label="Search people, guilds, invites…" kbd="Ctrl K" onClick={onPalette} />}
       right={
         <>
-          {preview && <StatusPill tone="info">Sample data</StatusPill>}
           <RoleBadge role={handle ? `@${handle}` : "Staff"} detail={roles[0]?.replace(/_/g, " ") ?? "platform admin"} tone="accent" title={roles.join(", ") || undefined} />
           <SessionStatus />
           <IconButton label="Close admin console" kbd="Ctrl Shift A" size="sm" onClick={() => setOpen(false)}>

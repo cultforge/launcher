@@ -14,20 +14,7 @@ export interface SystemStats {
   arch: string;
 }
 
-const SAMPLE: SystemStats = {
-  totalMemoryMb: 32_768,
-  availableMemoryMb: 18_840,
-  cpuThreads: 16,
-  cpuBrand: "Sample CPU",
-  diskFreeMb: 412_000,
-  diskTotalMb: 953_000,
-  diskMount: "C:\\",
-  os: "Preview",
-  osVersion: "",
-  arch: "x86_64",
-};
-
-let last: SystemStats | null = native ? null : SAMPLE;
+let last: SystemStats | null = null;
 const subs = new Set<(s: SystemStats) => void>();
 let timer = 0;
 

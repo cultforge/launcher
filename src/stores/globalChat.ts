@@ -3,7 +3,7 @@
  * History `GET /v1/chat/global/history?before_id=&limit=` (helper command
  * `api/global_chat_history`), send `POST /v1/chat/global {content}`
  * (`api/global_chat_send`), and `chat.message` frames the API fans out over
- * `/v1/ws` (relayed by the helper). The preview shows a sample room.
+ * `/v1/ws` (relayed by the helper).
  */
 import { create } from "zustand";
 import * as sc from "@/backend/sidecar";
@@ -40,14 +40,6 @@ interface GlobalChatState {
   setVisible: (v: boolean) => void;
 }
 
-const M = 60_000;
-const SAMPLE: GlobalMsg[] = [
-  { id: 101, authorId: "f-nova", name: "NovaByte", handle: "nova", bot: false, text: "anyone up for the end raid on Lumen tonight?", at: Date.now() - 42 * M },
-  { id: 102, authorId: "f-kestrel", name: "Kestrel", handle: "kestrel", bot: false, text: "after 9 yes", at: Date.now() - 40 * M },
-  { id: 103, authorId: "p-chloe", name: "Chloe", handle: "chloe", bot: true, text: "Reminder: the guild sync hotfix is out. Repair any build that says *Needs repair*.", at: Date.now() - 25 * M },
-  { id: 104, authorId: "f-moss", name: "MossyCobble", handle: "moss", bot: false, text: "is sodium 0.6 fine with iris on 1.21.4?", at: Date.now() - 6 * M },
-];
-
 function toMsg(o: Row): GlobalMsg | null {
   const id = Number(o.id);
   const text = sc.str(o, "content");
@@ -75,7 +67,7 @@ const merge = (a: GlobalMsg[], b: GlobalMsg[]) => {
 };
 
 export const useGlobalChat = create<GlobalChatState>()((set) => ({
-  messages: native ? [] : SAMPLE,
+  messages: [],
   status: native ? "idle" : "ready",
   exhausted: !native,
   loadingOlder: false,
@@ -120,10 +112,6 @@ export async function sendGlobal(text: string) {
   const me = useSocial.getState().me;
   const temp: GlobalMsg = { id: localId--, authorId: me.id, name: me.name, handle: me.handle, avatar: me.avatar, bot: false, text: content, at: Date.now(), pending: true };
   useGlobalChat.setState((s) => ({ messages: [...s.messages, temp] }));
-  if (!native) {
-    window.setTimeout(() => useGlobalChat.setState((s) => ({ messages: s.messages.map((m) => (m.id === temp.id ? { ...m, id: Date.now(), pending: false } : m)) })), 300);
-    return;
-  }
   try {
     const raw = await sc.mutate<unknown>("api", "global_chat_send", { content });
     const sent = toMsg(sc.objOf(raw, ["message", "data"]));

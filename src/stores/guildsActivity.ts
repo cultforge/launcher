@@ -103,7 +103,7 @@ interface ActivityState {
   live: Record<string, LiveShare | null>;
 }
 
-export const useActivity = create<ActivityState>()(() => ({ feeds: {}, live: native ? {} : previewLive() }));
+export const useActivity = create<ActivityState>()(() => ({ feeds: {}, live: {} }));
 
 export const feedKey = (guildId: string, serverId = "", filter = "all") => `${guildId}|${serverId}|${filter}`;
 export const rawServerId = (id: string) => id.replace(/^guild:/, "");
@@ -223,10 +223,6 @@ export async function loadFeed(guildId: string, serverId = "", filter = "all", o
   if (prev?.loading) return;
   const set = (f: Partial<Feed>) =>
     useActivity.setState((s) => ({ feeds: { ...s.feeds, [key]: { ...(s.feeds[key] ?? { key, events: [], visibility: "public" as const, loading: false, more: false }), ...f } } }));
-  if (!native) {
-    if (!prev) set({ events: previewEvents(guildId).filter((e) => (!serverId || e.serverId === serverId) && matches(e, filter)), visibility: "full", more: false });
-    return;
-  }
   set({ loading: true, error: undefined });
   const before = older && prev?.events.length ? new Date(prev.events[prev.events.length - 1].at).toISOString() : undefined;
   const types = EVENT_FILTERS.find((f) => f.id === filter)?.types || undefined;
@@ -390,44 +386,4 @@ export function handleActivityFrame(f: sc.Frame) {
   const prev = useActivity.getState().live[serverId];
   applyLive(serverId, live);
   pushEvents(guildId, serverId, prev ? live.events.filter((e) => !prev.events.some((x) => x.id === e.id)) : live.events);
-}
-
-/* ------------------------------------------------------------------ preview */
-
-function previewEvents(guildId: string): GameEvent[] {
-  if (guildId !== "g-ash" && guildId !== "g-tide") return [];
-  const now = Date.now();
-  const M = 60_000;
-  const rows: [number, string, string, string, Partial<GameEvent>][] = guildId === "g-tide"
-    ? [
-        [4, "s-tide", "player.joined", "Marin", {}],
-        [30, "s-tide", "player.advancement", "Juno", { title: "Into the Ocean Monument" }],
-        [75, "s-tide", "player.died", "Coral", { cause: "drowned", killer: "Drowned" }],
-      ]
-    : [
-        [1, "s-ash", "player.joined", "Kairo", {}],
-        [3, "s-hard", "player.died", "Bram", { cause: "was blown up by Creeper", killer: "Creeper", line: "[Server thread/INFO]: Bram was blown up by Creeper" }],
-        [9, "s-ash", "player.advancement", "Mira", { title: "Diamonds!" }],
-        [14, "s-hard", "player.advancement", "Rook", { title: "We Need to Go Deeper" }],
-        [22, "s-ash", "player.left", "Nyx", { playtimeSec: 5_820 }],
-        [38, "s-hard", "player.died", "Ilse", { cause: "was slain by Wither Skeleton", killer: "Wither Skeleton" }],
-        [51, "s-ash", "player.joined", "Mira", {}],
-        [64, "s-trial", "player.advancement", "Vex", { title: "Trial(s) Edition" }],
-        [80, "s-hard", "player.died", "Vex", { cause: "fell from a high place" }],
-        [95, "s-ash", "player.left", "Bram", { playtimeSec: 2_400 }],
-        [130, "s-hard", "server.started", "", {}],
-      ];
-  return rows.map(([min, serverId, type, player, extra], i) => ({ id: `pe-${guildId}-${i}`, guildId, serverId, type, kind: kindOf(type), player, at: now - min * M, ...extra }));
-}
-
-function previewLive(): Record<string, LiveShare> {
-  const now = Date.now();
-  const pl = (names: string[], dim = "overworld"): LivePlayer[] =>
-    names.map((name, i) => ({ name, ping: 30 + ((i * 17) % 60), gamemode: "survival", dimension: i % 3 === 2 ? "the_nether" : dim, health: 20 - (i % 4) * 3, food: 18, pos: { x: 120 + i * 37, y: 64 + i, z: -340 + i * 21 } }));
-  const evs = previewEvents("g-ash");
-  return {
-    "s-ash": { guildId: "g-ash", serverId: "s-ash", state: "running", status: "online", version: "1.20.1", world: "ashen_s2", tps: 19.8, mspt: 21.4, count: 21, max: 80, players: pl(["Kairo", "Mira", "Bram", "Nyx", "Rook", "Ilse"]), events: evs.filter((e) => e.serverId === "s-ash"), at: now - 20_000, room: "guild:g-ash:live:s-ash", visibility: "full" },
-    "s-hard": { guildId: "g-ash", serverId: "s-hard", state: "running", status: "online", version: "1.21.1", world: "hardcore_s3", tps: 17.2, mspt: 48.9, count: 9, max: 40, players: pl(["Rook", "Ilse", "Vex"]), events: evs.filter((e) => e.serverId === "s-hard"), at: now - 45_000, room: "guild:g-ash:live:s-hard", visibility: "full" },
-    "s-tide": { guildId: "g-tide", serverId: "s-tide", state: "running", status: "online", version: "1.21.4", world: "reef", tps: 20, mspt: 9.1, count: 4, max: 30, players: pl(["Marin", "Juno"]), events: previewEvents("g-tide"), at: now - 30_000, room: "guild:g-tide:live:s-tide", visibility: "public" },
-  };
 }

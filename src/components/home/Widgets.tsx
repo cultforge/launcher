@@ -4,6 +4,7 @@ import { Cover } from "@/components/ui/Art";
 import { Button } from "@/components/ui/Button";
 import { Bars, Ring } from "@/components/ui/Charts";
 import { Avatar, AvatarStack, Card, Dot } from "@/components/ui/kit";
+import { native } from "@/backend/tauri";
 import { joinFriend } from "@/lib/actions";
 import { cn } from "@/lib/cn";
 import { countdown, hours, plural } from "@/lib/format";
@@ -232,7 +233,7 @@ export function SystemWidget({ className }: { className?: string }) {
   if (!stats) {
     return (
       <Widget title="System" icon={<MemoryStick className="size-3.5" />} className={className}>
-        <div className="h-[118px] animate-pulse rounded-lg bg-white/[0.03]" />
+        {native ? <div className="h-[118px] animate-pulse rounded-lg bg-white/[0.03]" /> : <p className="py-6 text-center text-[12.5px] text-fg-3">Memory and disk show in the desktop app.</p>}
       </Widget>
     );
   }

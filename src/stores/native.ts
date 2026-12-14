@@ -252,7 +252,7 @@ export function installPlan(buildId: string, plan: PlanItem[], label: string) {
   for (const { project: p, version: v } of plan) {
     if (p.kind === "modpack") continue;
     if (!v?.file?.sha512) {
-      toast({ title: `Can't install ${p.title}`, body: p.source === "sample" ? "Sample catalog items are for previewing only." : "Modrinth didn't provide a file hash.", tone: "warn" });
+      toast({ title: `Can't install ${p.title}`, body: "Modrinth didn't provide a file hash.", tone: "warn" });
       return;
     }
     items.push({ projectId: p.id, versionId: v.id, name: p.title, filename: v.file.filename, url: v.file.url, sizeBytes: v.file.sizeBytes, sha512: v.file.sha512, destKind: DEST[p.kind] });

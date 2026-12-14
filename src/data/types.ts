@@ -182,8 +182,8 @@ export interface StoreProject {
   deps: string[];
   versions: ProjectVersion[];
   featured?: boolean;
-  /** "modrinth" for live results, "sample" for the bundled offline catalog. */
-  source?: "modrinth" | "sample";
+  /** "modrinth" for live results. */
+  source?: "modrinth";
   slug?: string;
   iconUrl?: string;
   bannerUrl?: string;
@@ -380,9 +380,13 @@ export interface ReleaseRef {
   versionId?: string;
   version?: string;
   sha512?: string;
+  sha256?: string;
   sizeBytes?: number;
   url?: string;
   env?: "client" | "server" | "both";
+  /** Modrinth's per-side support (required / optional / unsupported), when known. */
+  clientSide?: string;
+  serverSide?: string;
 }
 
 export interface Server {

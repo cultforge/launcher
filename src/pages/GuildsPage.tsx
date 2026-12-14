@@ -1007,10 +1007,9 @@ function MembersPage({ guild }: { guild: Guild }) {
 
 function RankingsPage({ guild }: { guild: Guild }) {
   const members = useGuilds((s) => s.members);
-  const [season, setSeason] = useState<"season" | "all">("season");
   const ranked = members
     .filter((m) => m.guildId === guild.id)
-    .map((m) => ({ ...m, score: season === "season" && !native ? Math.round(m.xp * 0.42) : m.xp }))
+    .map((m) => ({ ...m, score: m.xp }))
     .sort((a, b) => b.score - a.score);
   const podium = [ranked[1], ranked[0], ranked[2]].filter(Boolean);
   return (
@@ -1019,19 +1018,6 @@ function RankingsPage({ guild }: { guild: Guild }) {
         icon={<Trophy />}
         title="Rankings"
         sub="XP from playtime, events and contributions · 100 levels across ten tiers, Wood to Mythforged"
-        action={
-          native ? undefined : (
-            <Segmented
-              size="sm"
-              value={season}
-              onChange={setSeason}
-              options={[
-                { value: "season", label: "This season" },
-                { value: "all", label: "All time" },
-              ]}
-            />
-          )
-        }
       />
       {podium.length > 0 && (
         <div className="mb-5 grid grid-cols-3 items-end gap-4">

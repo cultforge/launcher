@@ -26,11 +26,6 @@ const TARGET_KEY = "cf-gen3-backup-target";
 const AUTO_KEY = "cf-gen3-backup-auto";
 const LAST_KEY = "cf-gen3-backup-last";
 
-const SAMPLE_TARGETS: Target[] = [
-  { id: "onedrive", label: "OneDrive", path: "C:\\Users\\you\\OneDrive", cloud: true },
-  { id: "local", label: "This PC only", path: "%APPDATA%\\CultForge", cloud: false },
-];
-
 async function writeBackup(root: string): Promise<string> {
   const b = await makeBundle();
   const name = bundleName(b.createdAt);
@@ -109,7 +104,7 @@ function RestoreDialog({ bundle, onClose }: { bundle: SettingsBundle | null; onC
  * Drive carry it to your other machines. Also exports and imports a file.
  */
 export function CloudBackup() {
-  const [targets, setTargets] = useState<Target[] | null>(native ? null : SAMPLE_TARGETS);
+  const [targets, setTargets] = useState<Target[] | null>(native ? null : []);
   const [root, setRoot] = useState(() => localStorage.getItem(TARGET_KEY) ?? "");
   const [auto, setAuto] = useState(() => localStorage.getItem(AUTO_KEY) ?? "daily");
   const [files, setFiles] = useState<BackupFile[]>([]);

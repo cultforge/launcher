@@ -5,7 +5,7 @@ import { ChloeDock } from "@/components/chloe/ChloeDock";
 import { Cover } from "@/components/ui/Art";
 import { Button } from "@/components/ui/Button";
 import { Combobox, type Suggestion } from "@/components/ui/Combobox";
-import { Chip, Input, Slider, Switch } from "@/components/ui/kit";
+import { Input, Slider, Switch } from "@/components/ui/kit";
 import { Modal, ModalHeader } from "@/components/ui/Overlay";
 import { Kbd } from "@/components/ui/Tooltip";
 import type { Loader } from "@/data/types";
@@ -23,7 +23,6 @@ import { startLauncherUpdates } from "@/stores/launcherUpdate";
 import { startCfNews } from "@/stores/news";
 import { startStanding } from "@/stores/standing";
 import { toast, useUi } from "@/stores/ui";
-import { native } from "@/backend/tauri";
 
 /* ----------------------------------------------------------------- new build */
 
@@ -113,14 +112,8 @@ function NewBuildModal() {
                 title="Import"
                 body="A .mrpack, a CultForge export, or an existing instance folder."
                 onClick={() => {
-                  if (native) {
-                    // No importer in the desktop backend yet: don't create a stand-in build.
-                    toast({ title: "Importing packs isn't available yet", body: "Install modpacks from the Store, or start from scratch.", tone: "warn" });
-                    return;
-                  }
-                  const id = createBuild({ name: "Imported pack", mc: "1.21.1", loader: "fabric", loaderVersion: "0.16.10", memoryMB: mem, sizeMB: 600 });
-                  onClose();
-                  go({ to: "build", id });
+                  // No importer in the desktop backend yet: don't create a stand-in build.
+                  toast({ title: "Importing packs isn't available yet", body: "Install modpacks from the Store, or start from scratch.", tone: "warn" });
                 }}
               />
             </div>
@@ -242,10 +235,9 @@ function JoinGuildModal() {
   const close = useUi((s) => s.closeModal);
   const join = useGuilds((s) => s.joinWithCode);
   const [code, setCode] = useState("");
-  // Desktop takes codes as pasted (they may be case-sensitive); the preview uses the sample format.
-  const clean = native ? code.trim() : code.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
-  const formatted = native ? clean : clean.length > 4 ? `${clean.slice(0, 4)}-${clean.slice(4)}` : clean;
-  const ready = native ? clean.length >= 4 : clean.length === 8;
+  // Codes are taken as pasted (they may be case-sensitive).
+  const formatted = code.trim();
+  const ready = formatted.length >= 4;
   const onClose = () => {
     close();
     setCode("");
@@ -258,24 +250,10 @@ function JoinGuildModal() {
           autoFocus
           value={formatted}
           onChange={(e) => setCode(e.target.value.replace(/^.*invite\.cultforge\.com\//i, ""))}
-          placeholder={native ? "Invite code or link" : "XXXX-XXXX"}
-          className={cn("h-14 w-full rounded-xl border border-line bg-ink-2 text-center font-mono outline-none placeholder:text-fg-4 focus:border-accent/60", native ? "text-[16px] tracking-normal" : "text-[24px] tracking-[0.3em]")}
+          placeholder="Invite code or link"
+          className={cn("h-14 w-full rounded-xl border border-line bg-ink-2 text-center font-mono outline-none placeholder:text-fg-4 focus:border-accent/60 text-[16px] tracking-normal")}
           aria-label="Invite code"
         />
-        <AnimatePresence>
-          {ready && !native && (
-            <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
-              <div className="flex items-center gap-3 rounded-xl border border-line bg-ink-2/60 p-3">
-                <Cover hues={[45, 300]} seed="lumen" className="size-12 rounded-xl" markClassName="h-[95%] right-[-6%]" fade={false} />
-                <div className="min-w-0 flex-1">
-                  <div className="text-[14px] font-semibold">Lumen Collective</div>
-                  <div className="text-[12px] text-fg-3">64 members · 11 online · Level 9</div>
-                </div>
-                <Chip tone="ok">Valid</Chip>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
         <Button
           variant="primary"
           size="lg"

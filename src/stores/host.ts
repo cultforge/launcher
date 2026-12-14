@@ -1,7 +1,6 @@
 /**
  * Hosted worlds: a build's world running as a local dedicated server.
- * Desktop: driven by world_host.rs events. Browser preview: a simulated
- * server (startup log, "Done", a friend joining, echoing commands).
+ * Driven by world_host.rs events (desktop only).
  */
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
@@ -109,97 +108,6 @@ const fromStatus = (st: HostStatus, prev?: HostEntry): HostEntry => ({
   progress: st.state === "preparing" ? prev?.progress : undefined,
 });
 
-/* --------------------------------------------------------- browser preview */
-
-const sim = new Map<string, number[]>();
-const simClear = (buildId: string) => {
-  for (const t of sim.get(buildId) ?? []) window.clearTimeout(t);
-  sim.delete(buildId);
-};
-const simAfter = (buildId: string, ms: number, fn: () => void) => {
-  const t = window.setTimeout(fn, ms);
-  sim.set(buildId, [...(sim.get(buildId) ?? []), t]);
-};
-const stamp = () => new Date().toTimeString().slice(0, 8);
-const mc = (level: "INFO" | "WARN", msg: string) => mkLine(level, `[${stamp()}] [Server thread/${level}]: ${msg}`);
-
-function simulateStart(build: Build, world: World, s: HostSettings) {
-  const id = build.id;
-  const steps = [
-    [0, "Downloading the server", 0.25],
-    [500, "Downloading the server", 0.7],
-    [900, "Preparing Java", 1],
-  ] as const;
-  for (const [ms, label, f] of steps) simAfter(id, ms, () => patchHost(id, { progress: { label, done: f * 48_000_000, total: 48_000_000 } }));
-  simAfter(id, 1300, () => {
-    patchHost(id, { state: "starting", progress: undefined, startedMs: Date.now() });
-    appendLog(id, [mkLine("INFO", `[CultForge] Starting ${world.name} on port ${s.port} · Minecraft ${build.mc} · ${s.memoryMb} MB`)]);
-  });
-  const boot: [number, "INFO" | "WARN", string][] = [
-    [1500, "INFO", `Starting minecraft server version ${build.mc}`],
-    [1700, "INFO", "Loading properties"],
-    [1800, "INFO", "Default game type: " + s.gamemode.toUpperCase()],
-    [1950, "INFO", `Starting Minecraft server on *:${s.port}`],
-    [2100, "INFO", "Using default channel type"],
-    [2300, "INFO", `Preparing level "${world.name}"`],
-    [2500, "INFO", "Preparing start region for dimension minecraft:overworld"],
-    [2900, "INFO", "Time elapsed: 1184 ms"],
-  ];
-  if (!s.onlineMode) boot.splice(4, 0, [2050, "WARN", "**** SERVER IS RUNNING IN OFFLINE/INSECURE MODE!"]);
-  for (const [ms, level, msg] of boot) simAfter(id, ms, () => appendLog(id, [mc(level, msg)]));
-  simAfter(id, 3100, () => {
-    appendLog(id, [mc("INFO", 'Done (1.62s)! For help, type "help"')]);
-    patchHost(id, { state: "running" });
-    if (s.opMe) simCommand(id, `op ${useSocial.getState().me.name}`, false);
-  });
-  simAfter(id, 7000, () => {
-    appendLog(id, [mc("INFO", "Kestrel joined the game")]);
-    const h: HostEntry | undefined = useHost.getState().hosts[id];
-    if (h?.state === "running" && !h.players.includes("Kestrel")) patchHost(id, { players: [...h.players, "Kestrel"] });
-  });
-}
-
-function simCommand(buildId: string, raw: string, echo = true): void {
-  const cmd = raw.trim().replace(/^\//, "");
-  const [verb, ...rest] = cmd.split(/\s+/);
-  const arg = rest.join(" ");
-  const h: HostEntry | undefined = useHost.getState().hosts[buildId];
-  if (!h || (h.state !== "running" && h.state !== "starting")) return;
-  if (echo) appendLog(buildId, [mkLine("CMD", `> ${cmd}`)]);
-  const reply = (msg: string): void => {
-    window.setTimeout(() => appendLog(buildId, [mc("INFO", msg)]), 120);
-  };
-  switch (verb) {
-    case "list":
-      return reply(`There are ${h.players.length} of a max of 8 players online: ${h.players.join(", ")}`);
-    case "time":
-      return reply("Set the time to 1000");
-    case "weather":
-      return reply(`Set the weather to ${rest[0] ?? "clear"}`);
-    case "save-all":
-      reply("Saving the game (this may take a moment!)");
-      return void window.setTimeout(() => appendLog(buildId, [mc("INFO", "Saved the game")]), 600);
-    case "op":
-      return reply(`Made ${arg} a server operator`);
-    case "deop":
-      return reply(`Made ${arg} no longer a server operator`);
-    case "whitelist":
-      return reply(rest[0] === "add" ? `Added ${rest[1]} to the whitelist` : "Whitelist updated");
-    case "say":
-      return reply(`[Server] ${arg}`);
-    case "kick":
-      reply(`Kicked ${rest[0]}: Kicked by an operator`);
-      reply(`${rest[0]} left the game`);
-      patchHost(buildId, { players: h.players.filter((p) => p !== rest[0]) });
-      return;
-    case "stop":
-      useHost.getState().stop(buildId);
-      return;
-    default:
-      return void window.setTimeout(() => appendLog(buildId, [mc("WARN", "Unknown or incomplete command, see below for error")]), 120);
-  }
-}
-
 /* ------------------------------------------------------------------- store */
 
 let subscribed = false;
@@ -209,10 +117,7 @@ export const useHost = create<HostStore>()(
     (set, get) => ({
       hosts: {},
       logs: {},
-      lan: native ? [] : [
-        { ip: "192.168.1.24", iface: "LAN" },
-        { ip: "100.84.12.7", iface: "Tailscale" },
-      ],
+      lan: [],
       saved: {},
 
       init: () => {
@@ -252,12 +157,6 @@ export const useHost = create<HostStore>()(
           logs: { ...s.logs, [id]: [] },
         }));
         get().remember(id, settings);
-
-        if (!native) {
-          simClear(id);
-          simulateStart(build, world, settings);
-          return true;
-        }
 
         if (!build.location) {
           patchHost(id, { state: "crashed", message: "This build has no folder yet. Play it once first.", progress: undefined });
@@ -300,7 +199,6 @@ export const useHost = create<HostStore>()(
 
       send: (buildId, command) => {
         if (!command.trim()) return;
-        if (!native) return simCommand(buildId, command);
         hb.send(buildId, command).catch((e) => toast({ title: "Command not sent", body: errMsg(e), tone: "bad" }));
       },
 
@@ -308,20 +206,6 @@ export const useHost = create<HostStore>()(
         const h = get().hosts[buildId];
         if (!h || !isLive(h.state) || h.state === "stopping") return;
         patchHost(buildId, { state: "stopping" });
-        if (!native) {
-          simClear(buildId);
-          const s = (msg: string, ms: number) => simAfter(buildId, ms, () => appendLog(buildId, [mc("INFO", msg)]));
-          s("Stopping the server", 50);
-          s("Stopping server", 150);
-          s("Saving players", 300);
-          s("Saving worlds", 450);
-          s("ThreadedAnvilChunkStorage: All dimensions are saved", 900);
-          simAfter(buildId, 1100, () => {
-            appendLog(buildId, [mkLine("INFO", "[CultForge] Server exited (code 0)")]);
-            patchHost(buildId, { state: "stopped", players: [] });
-          });
-          return;
-        }
         hb.stop(buildId).catch((e) => toast({ title: "Couldn't stop the server", body: errMsg(e), tone: "bad" }));
       },
 

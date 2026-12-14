@@ -107,209 +107,15 @@ interface ChloeState {
   setTab: (tab: "chat" | "actions") => void;
 }
 
-// ---------------------------------------------------------------- preview sample
-
-const SAMPLE_ACTIONS: ChloeAction[] = [
-  {
-    id: "ca-sample",
-    tool: "open_launcher",
-    summary: "Open CultForge launcher to builds",
-    risk: "launcher",
-    status: "pending",
-    source: "api",
-    args: { target: "builds" },
-    at: Date.now() - 60_000,
-    expiresAt: Date.now() + 29 * 60_000,
-  },
-];
-
-const SAMPLE_PLAN: ChloePlan = {
-  id: "pl-sample",
-  goal: "ready_to_play",
-  title: "Get ready to play",
-  status: "waiting",
-  steps: [
-    {
-      id: "check",
-      label: "Check the build and your install",
-      tool: "build_readiness",
-      risk: "safe",
-      status: "done",
-      note: "",
-    },
-    {
-      id: "open",
-      label: "Open the launcher on Builds",
-      tool: "open_launcher",
-      risk: "launcher",
-      status: "waiting",
-      note: "",
-      actionId: "ca-sample",
-    },
-    {
-      id: "servers",
-      label: "Show servers for this build",
-      tool: "guild_servers",
-      risk: "safe",
-      status: "pending",
-      note: "",
-    },
-  ],
-};
-
-const SAMPLE_MESSAGES: ChloeMsg[] = [
-  {
-    id: "m1",
-    from: "me",
-    text: "introduce yourself",
-    at: Date.now() - 6 * 60_000,
-  },
-  {
-    id: "m2",
-    from: "chloe",
-    text: "I'm **Chloe**, CultForge's assistant. I keep track of your builds, mods, guilds and account, help untangle Minecraft crashes, and bring you Minecraft news. Anything that touches your PC or account waits for your OK.",
-    at: Date.now() - 6 * 60_000 + 900,
-    intent: "identity",
-    confidence: 0.97,
-    suggestions: ["What can you do?", "What builds do I have?"],
-  },
-  {
-    id: "m3",
-    from: "me",
-    text: "get me ready to play skyward",
-    at: Date.now() - 70_000,
-  },
-  {
-    id: "m4",
-    from: "chloe",
-    text: "Let's get you playing.\n**Skyward** v2.1.0 · Minecraft 1.21.1 (fabric) · 3 mods · from **Skyforge**\nIt's **not installed** on this PC yet. The launcher can install it from Play.",
-    at: Date.now() - 69_000,
-    actionId: "ca-sample",
-    intent: "ready_to_play",
-    confidence: 0.97,
-    plan: SAMPLE_PLAN,
-    suggestions: ["Yes, do it", "No thanks"],
-  },
-];
-
-const CRASH_PLAN: ChloePlan = {
-  id: "pl-crash",
-  goal: "crash_help",
-  title: "Fix a crash",
-  status: "input",
-  steps: [
-    {
-      id: "activity",
-      label: "Check your last session",
-      tool: "last_played",
-      risk: "safe",
-      status: "done",
-      note: "",
-    },
-    {
-      id: "analyze",
-      label: "Read the crash",
-      tool: "crash_analyze",
-      risk: "safe",
-      status: "input",
-      note: "",
-    },
-    {
-      id: "search",
-      label: "Look up unknown errors",
-      tool: "web_lookup",
-      risk: "safe",
-      status: "pending",
-      note: "",
-    },
-    {
-      id: "offer",
-      label: "Offer the fix",
-      tool: "open_launcher",
-      risk: "launcher",
-      status: "pending",
-      note: "",
-    },
-  ],
-};
-
-/** Canned preview replies (there's no server in the browser preview). */
-function sampleReply(text: string): Partial<ChloeMsg> {
-  const t = text.toLowerCase();
-  if (/\b(who are you|introduce|your name)\b/.test(t))
-    return {
-      text: "Chloe here, CultForge's resident helper. My thing: builds and mods, guild news and events, account links, crash triage and Minecraft news.",
-      intent: "identity",
-      confidence: 0.97,
-      suggestions: ["What can you do?", "My game crashed"],
-    };
-  if (/\b(what can you do|help)\b/.test(t))
-    return {
-      text: 'Here\'s what I can do:\n- **Builds and mods**: "do I have Sodium?"\n- **Crashes**: "my game crashed", or paste the log\n- **Guilds**: news, events, servers\n- **Minecraft news**: "what\'s new in Minecraft?"',
-      intent: "capabilities",
-      confidence: 0.97,
-      suggestions: ["What builds do I have?", "My game crashed"],
-    };
-  if (/\bcrash/.test(t))
-    return {
-      text: "Sorry about the crash. Let's sort it out.\nDrop the crash text here, mainly the **Caused by** block. Say **skip** if you can't find it.",
-      intent: "crash_help",
-      confidence: 0.97,
-      suggestions: ["Skip"],
-      plan: CRASH_PLAN,
-    };
-  if (/^(yes|yeah|sure|ok|do it)/.test(t))
-    return { text: "Done.", intent: "affirm", confidence: 0.97 };
-  if (/^(no|nope)/.test(t))
-    return {
-      text: "No problem, I won't do that.",
-      intent: "deny",
-      confidence: 0.97,
-    };
-  return {
-    text: "In the browser preview I'm only a sample. Try **who are you**, **what can you do** or **my game crashed**.",
-    suggestions: ["Who are you?", "What can you do?"],
-  };
-}
-
-/** Preview only: the sample plan moves on once its action is settled. */
-function sampleResume(
-  actionId: string,
-  outcome: "done" | "denied",
-): ChloePlan | undefined {
-  const src = useChloe
-    .getState()
-    .messages.find((m) =>
-      m.plan?.steps.some((st) => st.actionId === actionId),
-    )?.plan;
-  if (!src) return undefined;
-  return {
-    ...src,
-    status: "done",
-    steps: src.steps.map((st) =>
-      st.actionId === actionId
-        ? { ...st, status: outcome }
-        : st.status === "pending"
-          ? { ...st, status: "done" }
-          : st,
-    ),
-  };
-}
-
-const SAMPLE_SERVERS =
-  "Servers for **Skyward**:\n- **Skyforge SMP** `smp.skyforge.example`";
-
 // ---------------------------------------------------------------- store
 
 export const useChloe = create<ChloeState>()((set) => ({
   open: false,
   tab: "chat",
-  messages: native ? [] : SAMPLE_MESSAGES,
+  messages: [],
   sending: false,
-  quota: native
-    ? null
-    : { usedToday: 2, dailyLimit: 10, remaining: 8, unlimited: false },
-  actions: native ? [] : SAMPLE_ACTIONS,
+  quota: null,
+  actions: [],
   busy: [],
   setTab: (tab) => set({ tab }),
   setOpen: (open, tab) => {
@@ -494,33 +300,6 @@ export async function sendToChloe(text: string) {
       ),
       sending: false,
     }));
-  if (!native) {
-    await new Promise((r) => setTimeout(r, 450));
-    const r = sampleReply(body);
-    // "yes"/"no" in the preview settles the sample action like the server would.
-    const waitingOn = useChloe.getState().actions[0]?.id;
-    if (waitingOn && (r.intent === "affirm" || r.intent === "deny")) {
-      const plan = sampleResume(
-        waitingOn,
-        r.intent === "affirm" ? "done" : "denied",
-      );
-      useChloe.setState((s) => ({
-        actions: s.actions.filter((x) => x.id !== waitingOn),
-      }));
-      settle(
-        plan
-          ? {
-              ...r,
-              text: `${r.intent === "affirm" ? "Opened Builds." : "Okay, skipped that."} ${SAMPLE_SERVERS}`,
-              plan,
-            }
-          : r,
-      );
-      return;
-    }
-    settle(r);
-    return;
-  }
   try {
     const o = sc.objOf(
       await sc.mutate("api", "chat_with_chloe_(aiml_+_memory_+_optional_web)", {
@@ -583,23 +362,8 @@ function routeFor(target: string): Route | null {
 }
 
 export async function confirmAction(id: string) {
-  const a = useChloe.getState().actions.find((x) => x.id === id);
   useChloe.setState((s) => ({ busy: [...s.busy, id] }));
   try {
-    if (!native) {
-      await new Promise((r) => setTimeout(r, 400));
-      const plan = sampleResume(id, "done");
-      useChloe.setState((s) => ({
-        actions: s.actions.filter((x) => x.id !== id),
-      }));
-      pushChloe({
-        text: plan ? `Opened Builds. ${SAMPLE_SERVERS}` : "Done.",
-        plan,
-      });
-      const r = routeFor(String(a?.args.target ?? ""));
-      if (r) go(r);
-      return;
-    }
     const o = sc.objOf(
       await sc.request<unknown>(
         `/chloe/actions/${encodeURIComponent(id)}/confirm`,
@@ -657,11 +421,6 @@ export async function denyAction(id: string) {
           plan,
           suggestions: strings(o.suggestions).slice(0, 4),
         });
-    } else {
-      await new Promise((r) => setTimeout(r, 300));
-      const plan = sampleResume(id, "denied");
-      if (plan)
-        pushChloe({ text: `Okay, skipped that. ${SAMPLE_SERVERS}`, plan });
     }
     useChloe.setState((s) => ({
       actions: s.actions.filter((x) => x.id !== id),

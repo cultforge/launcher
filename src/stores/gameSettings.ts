@@ -4,15 +4,14 @@
  * GPU, wrapper, CPU pinning, start memory).
  *
  * Desktop: files come from the instance folder via instance_files.rs; writes
- * are debounced per file. Browser preview: a sample set held in memory.
+ * are debounced per file.
  */
 import { create } from "zustand";
 import { instanceFiles, type InstanceFileInfo } from "@/backend/instanceFiles";
 import { nb } from "@/backend/native";
 import { native } from "@/backend/tauri";
-import type { Build, Loader } from "@/data/types";
+import type { Build, ContentItem, Loader } from "@/data/types";
 import { parseConfig, upsertFlat } from "@/lib/configFormats";
-import { sampleFiles, shaderFileName } from "@/components/build/settings/sample";
 import { useApp } from "./app";
 import { toast } from "./ui";
 
@@ -67,30 +66,10 @@ export const isModConfig = (path: string) => path.startsWith("config/") || path.
 const SAFE_PATH = /^(options\.txt|optionsshaders\.txt|optionsof\.txt|shaderpacks\/[^/]+\.txt|(config|defaultconfigs)\/.+\.(toml|json|json5|properties|cfg|txt|ya?ml|ini|snbt))$/i;
 export const isSettingsPath = (path: string) => SAFE_PATH.test(path) && !path.split("/").some((p) => p === ".." || p === "." || p === "");
 
-/* ------------------------------------------------------------ browser sample */
-
-function ensureSample(buildId: string) {
-  if (native || get().byBuild[buildId]?.list) return;
-  const build = useApp.getState().builds.find((b) => b.id === buildId);
-  if (!build) return;
-  const shaders = useApp.getState().content.filter((c) => c.buildId === buildId && c.kind === "shader");
-  const texts = sampleFiles(build, shaders);
-  const files: Record<string, FileState> = {};
-  for (const [p, text] of Object.entries(texts)) files[p] = { text, defaultText: text, exists: true };
-  patch(buildId, () => ({ files, list: listFromFiles(files), extras: { ...DEFAULT_EXTRAS } }));
-}
-
-function listFromFiles(files: Record<string, FileState>): InstanceFileInfo[] {
-  return Object.entries(files)
-    .filter(([, f]) => f.exists)
-    .map(([path, f]) => ({ path, sizeBytes: new Blob([f.text]).size, modifiedMs: Date.now(), hasDefault: f.defaultText !== null }))
-    .sort((a, b) => a.path.localeCompare(b.path));
-}
-
 /* ----------------------------------------------------------------- loading */
 
 export async function loadList(buildId: string, force = false) {
-  if (!native) return ensureSample(buildId);
+  if (!native) return;
   if (slot(buildId).list && !force) return;
   try {
     const list = await instanceFiles.list(buildId);
@@ -103,12 +82,6 @@ export async function loadList(buildId: string, force = false) {
 const inflight = new Map<string, Promise<FileState | undefined>>();
 
 export function loadFile(buildId: string, path: string, force = false): Promise<FileState | undefined> {
-  if (!native) {
-    ensureSample(buildId);
-    const f = slot(buildId).files[path];
-    if (!f) patch(buildId, (b) => ({ files: { ...b.files, [path]: { text: "", defaultText: null, exists: false } } }));
-    return Promise.resolve(slot(buildId).files[path]);
-  }
   const have = slot(buildId).files[path];
   if (have && !force) return Promise.resolve(have);
   const key = `${buildId}\n${path}`;
@@ -178,15 +151,6 @@ async function flush(buildId: string, path: string) {
 export function writeFile(buildId: string, path: string, text: string, now = false): Promise<void> {
   const prev = slot(buildId).files[path];
   patch(buildId, (b) => ({ files: { ...b.files, [path]: { text, defaultText: prev?.defaultText ?? null, exists: prev?.exists ?? false } } }));
-  if (!native) {
-    patch(buildId, (b) => ({
-      files: { ...b.files, [path]: { ...b.files[path], exists: true, defaultText: prev?.defaultText ?? (prev?.exists ? prev.text : "") } },
-    }));
-    patch(buildId, (b) => ({ list: listFromFiles(b.files) }));
-    if (path === "options.txt") syncSampleOptions(buildId, text);
-    bumpSaved();
-    return Promise.resolve();
-  }
   const key = `${buildId}\n${path}`;
   window.clearTimeout(timers.get(key));
   if (now) return flush(buildId, path);
@@ -194,21 +158,9 @@ export function writeFile(buildId: string, path: string, text: string, now = fal
   return Promise.resolve();
 }
 
-/** Browser preview: keep build.options (shown elsewhere) in step with options.txt. */
-function syncSampleOptions(buildId: string, text: string) {
-  const b = useApp.getState().builds.find((x) => x.id === buildId);
-  if (!b) return;
-  const { entries } = parseConfig("options.txt", text);
-  for (const e of entries) if (e.key in b.options && b.options[e.key] !== e.value) useApp.getState().setOption(buildId, e.key, e.value);
-}
-
 /** Restore a file to its snapshot (or empty if it never existed). */
 export async function resetFile(buildId: string, path: string) {
   const f = slot(buildId).files[path];
-  if (!native) {
-    await writeFile(buildId, path, f?.defaultText ?? "");
-    return;
-  }
   const key = `${buildId}\n${path}`;
   window.clearTimeout(timers.get(key));
   timers.delete(key);
@@ -245,7 +197,6 @@ const extraTimers = new Map<string, number>();
 
 export function setExtras(buildId: string, p: Partial<LauncherExtras>) {
   patch(buildId, (b) => ({ extras: { ...(b.extras ?? DEFAULT_EXTRAS), ...p } }));
-  if (!native) return bumpSaved();
   window.clearTimeout(extraTimers.get(buildId));
   extraTimers.set(
     buildId,
@@ -407,4 +358,8 @@ export async function importBuildSettings(buildId: string, bundle: BuildSettings
 
 /** For shader option files: `shaderpacks/<pack>.txt`. */
 export const shaderOptionsPath = (packFile: string) => `shaderpacks/${packFile}.txt`;
-export { shaderFileName };
+/** File name of a shader pack in shaderpacks/ (what Iris/OptiFine store as the active pack). */
+export function shaderFileName(c: Pick<ContentItem, "name" | "fileName" | "version">): string {
+  if (c.fileName) return c.fileName.replace(/\.disabled$/i, "");
+  return `${c.name.replace(/[^A-Za-z0-9]+/g, "")}_${c.version || "1.0"}.zip`;
+}

@@ -4,6 +4,7 @@ import { Button, HoldButton } from "@/components/ui/Button";
 import { Input, Row } from "@/components/ui/kit";
 import { Modal, ModalHeader } from "@/components/ui/Overlay";
 import { native } from "@/backend/tauri";
+import { desktopOnly } from "@/lib/instanceActions";
 import { useAccount } from "@/stores/account";
 import {
   changeAvatar,
@@ -251,7 +252,7 @@ export function SessionSection() {
   return (
     <Section title="Session">
       <Row title="Sign out" hint="Local builds stay on this PC.">
-        <Button size="sm" variant="secondary" icon={<LogOut className="size-3.5" />} onClick={() => (native ? void useAccount.getState().signOut() : toast({ title: "Signed out" }))}>
+        <Button size="sm" variant="secondary" icon={<LogOut className="size-3.5" />} onClick={() => (native ? void useAccount.getState().signOut() : desktopOnly("Signing out"))}>
           Sign out
         </Button>
       </Row>
