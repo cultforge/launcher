@@ -5,6 +5,7 @@
  * one WebSocket that relays realtime events. Contracts: v2 `src/lib/client.ts`.
  */
 import { call, native } from "./tauri";
+import { TimeoutError, withTimeout } from "@/lib/timeout";
 
 const SECRET_QUERY = "cf_loopback";
 const SECRET_HEADER = "X-CultForge-Loopback-Secret";
@@ -64,8 +65,13 @@ function messageOf(body: unknown, fallback: string): string {
   return fallback;
 }
 
-/** Low-level request against the helper. Throws SidecarError on HTTP or envelope errors. */
-export async function request<T>(path: string, init: { method?: string; query?: Record<string, unknown>; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+/** Longer than the helper's own 30 s upstream timeout, so its answer (or error) normally arrives first. */
+const READ_TIMEOUT_MS = 35_000;
+/** Writes can carry uploads (avatars, guild art, manifests). */
+const WRITE_TIMEOUT_MS = 90_000;
+
+/** Low-level request against the helper. Throws SidecarError on HTTP or envelope errors, and after a time-out. */
+export async function request<T>(path: string, init: { method?: string; query?: Record<string, unknown>; body?: unknown; signal?: AbortSignal; timeoutMs?: number } = {}): Promise<T> {
   await locate();
   const method = init.method ?? "GET";
   const qs = new URLSearchParams();
@@ -76,14 +82,24 @@ export async function request<T>(path: string, init: { method?: string; query?: 
     headers["Content-Type"] = "application/json";
     if (secret) headers[SECRET_HEADER] = secret;
   }
+  const timeoutMs = init.timeoutMs ?? (method === "GET" || method === "HEAD" ? READ_TIMEOUT_MS : WRITE_TIMEOUT_MS);
   let res: Response;
+  let text: string;
   try {
-    res = await fetch(url, { method, headers, body: init.body === undefined ? undefined : JSON.stringify(init.body), signal: init.signal });
+    [res, text] = await withTimeout(
+      timeoutMs,
+      async (signal) => {
+        const r = await fetch(url, { method, headers, body: init.body === undefined ? undefined : JSON.stringify(init.body), signal });
+        return [r, await r.text()] as const;
+      },
+      init.signal,
+    );
   } catch (e) {
     if ((e as Error).name === "AbortError") throw e;
+    // 504: the helper is up but this call got no answer (the remote is slow); 0: the helper itself is unreachable.
+    if (e instanceof TimeoutError) throw new SidecarError("CultForge took too long to answer. Try again.", 504);
     throw new SidecarError("The CultForge helper isn't responding", 0);
   }
-  const text = await res.text();
   let body: unknown = text;
   try {
     body = text ? JSON.parse(text) : null;
@@ -122,7 +138,7 @@ export async function waitReady(timeoutMs = 20_000): Promise<boolean> {
   const until = Date.now() + timeoutMs;
   while (Date.now() < until) {
     try {
-      const r = await request<{ status?: string }>("/ping");
+      const r = await request<{ status?: string }>("/ping", { timeoutMs: 2000 });
       if (r?.status === "ok") return true;
     } catch {
       /* not up yet */

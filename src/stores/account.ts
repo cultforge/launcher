@@ -7,6 +7,7 @@ import { create } from "zustand";
 import * as sc from "@/backend/sidecar";
 import { native } from "@/backend/tauri";
 import type { Me } from "@/data/types";
+import { skipWhileBusy } from "@/lib/timeout";
 import { useSocial } from "./social";
 import { toast, useUi } from "./ui";
 
@@ -194,10 +195,13 @@ export const useAccount = create<AccountState>()((set, get) => {
         await sc.openExternal(url);
         set({ status: "waiting", authUrl: url, busy: false });
         stopPolling();
-        pollTimer = window.setInterval(async () => {
-          const p = await sc.request<{ ready?: boolean; oauth?: Record<string, unknown> }>("/auth/oauth/pending").catch(() => null);
-          if (p?.ready && p.oauth) void handlePending(p.oauth);
-        }, 1500);
+        pollTimer = window.setInterval(
+          skipWhileBusy(async () => {
+            const p = await sc.request<{ ready?: boolean; oauth?: Record<string, unknown> }>("/auth/oauth/pending", { timeoutMs: 10_000 }).catch(() => null);
+            if (p?.ready && p.oauth) void handlePending(p.oauth);
+          }),
+          1500,
+        );
       } catch (e) {
         set({ busy: false, error: e instanceof Error ? e.message : String(e) });
       }

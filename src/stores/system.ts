@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { call, native } from "@/backend/tauri";
+import { skipWhileBusy } from "@/lib/timeout";
 
 export interface SystemStats {
   totalMemoryMb: number;
@@ -18,14 +19,14 @@ let last: SystemStats | null = null;
 const subs = new Set<(s: SystemStats) => void>();
 let timer = 0;
 
-async function poll() {
+const poll = skipWhileBusy(async () => {
   try {
     last = await call<SystemStats>("system_stats");
     subs.forEach((f) => f(last!));
   } catch {
     /* stats are decorative; keep the last reading */
   }
-}
+});
 
 /** Machine stats, refreshed every 15 s while something is watching. */
 export function useSystemStats(): SystemStats | null {
