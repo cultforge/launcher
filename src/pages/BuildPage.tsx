@@ -37,7 +37,7 @@ import { Button, HoldButton, IconButton, Spinner } from "@/components/ui/Button"
 import { Ring } from "@/components/ui/Charts";
 import { Card, Chip, Empty, Glyph, Input, Progress, Segmented, SectionTitle, Stat, Switch, Tabs } from "@/components/ui/kit";
 import { GameSettings } from "@/components/build/GameSettings";
-import { addFiles, exportPack, importWorld, type ContentKind as FileKind } from "@/lib/instanceActions";
+import { addFiles, desktopOnly, exportPack, importWorld, type ContentKind as FileKind } from "@/lib/instanceActions";
 
 const FILE_KIND: Record<string, FileKind> = { mod: "mods", resourcepack: "resourcepacks", shader: "shaderpacks", datapack: "datapacks" };
 import { HostedBadge, HostWorldButton } from "@/components/build/HostWorld";
@@ -157,9 +157,8 @@ function Header({ build }: { build: Build }) {
                 </IconButton>
               )}
               items={[
-                { label: "Open folder", icon: <FolderOpen />, onSelect: () => (native && build.location ? void openFolder(build.location) : toast({ title: "Opened instance folder" })) },
+                { label: "Open folder", icon: <FolderOpen />, onSelect: () => (native ? void openFolder(build.location ?? "") : desktopOnly("Opening folders")) },
                 { label: "Back up now", icon: <Archive />, onSelect: () => app.createBackup(build.id, "full") },
-                { label: "Duplicate", icon: <Copy />, hint: build.kind === "guild" ? "Makes a personal copy you can edit" : undefined, onSelect: () => app.duplicateBuild(build.id) },
                 { label: "Export as .zip", hint: "Mods and settings", icon: <ArrowUpRight />, onSelect: () => void exportPack(build, { mods: true, config: true, worlds: false }) },
                 { label: "Export with worlds", hint: "Mods, settings and saves", icon: <ArrowUpRight />, onSelect: () => void exportPack(build, { mods: true, config: true, worlds: true }) },
                 "sep",
@@ -167,16 +166,6 @@ function Header({ build }: { build: Build }) {
                 { label: "Add resource packs…", icon: <Plus />, onSelect: () => void addFiles(build, "resourcepacks") },
                 { label: "Add shader packs…", icon: <Plus />, onSelect: () => void addFiles(build, "shaderpacks") },
                 ...(build.kind === "guild" ? [{ label: "Sync with guild", icon: <RefreshCw />, onSelect: () => app.syncBuild(build.id) }] : []),
-                "sep",
-                {
-                  label: "Delete build",
-                  icon: <Trash />,
-                  danger: true,
-                  onSelect: () => {
-                    app.deleteBuild(build.id);
-                    go({ to: "play" });
-                  },
-                },
               ]}
             />
           </div>
@@ -189,7 +178,6 @@ function Header({ build }: { build: Build }) {
 function ManagedNotice({ build }: { build: Build }) {
   const guild = useGuilds((s) => s.guilds.find((g) => g.id === build.guildId));
   const sync = useApp((s) => s.syncBuild);
-  const duplicate = useApp((s) => s.duplicateBuild);
   const u = useGuildUpdate(build);
   const job = useBuildJob(build.id);
   const [showFiles, setShowFiles] = useState(false);
@@ -212,9 +200,6 @@ function ManagedNotice({ build }: { build: Build }) {
             {u.needed ? `${updateReason(u)}. Updating fetches only what changed; your worlds and settings stay.` : "Mods and packs follow the guild's release, so you can't add or remove them here. Launch settings are still yours."}
           </div>
         </div>
-        <Button size="sm" variant="ghost" icon={<Copy className="size-3.5" />} onClick={() => duplicate(build.id)}>
-          Make a personal copy
-        </Button>
         {busy ? (
           <Button size="sm" variant="secondary" disabled icon={<Spinner className="size-3.5" />}>
             {build.status === "installing" ? "Installing" : "Working"}
@@ -314,8 +299,8 @@ function Overview({ build, onTab }: { build: Build; onTab: (t: BuildTab) => void
     memOk
       ? { tone: "ok", text: `${memGB} GB of memory suits ${plural(mods, "mod")}.` }
       : { tone: "warn", text: `${memGB} GB is tight for ${plural(mods, "mod")}.`, action: { label: "Adjust", run: () => onTab("settings") } },
-    updates ? { tone: "info", text: `${plural(updates, "update")} available.`, action: { label: "Review", run: () => onTab("content") } } : { tone: "ok", text: "All content is up to date." },
-    disabled ? { tone: "info", text: `${plural(disabled, "item")} turned off.` } : { tone: "ok", text: "Every file passed its hash check." },
+    ...(updates ? [{ tone: "info" as const, text: `${plural(updates, "update")} available.`, action: { label: "Review", run: () => onTab("content") } }] : []),
+    ...(disabled ? [{ tone: "info" as const, text: `${plural(disabled, "item")} turned off.` }] : []),
   ];
 
   return (
@@ -421,7 +406,6 @@ function Overview({ build, onTab }: { build: Build; onTab: (t: BuildTab) => void
 
 function ContentRow({ item, locked }: { item: ContentItem; locked: boolean }) {
   const toggle = useApp((s) => s.toggleContent);
-  const remove = useApp((s) => s.removeContent);
   const update = useApp((s) => s.updateContent);
   return (
     <motion.div layout="position" className={cn("group flex items-center gap-4 rounded-xl px-3 py-2.5 transition-colors hover:bg-white/[0.03]", !item.enabled && "opacity-55")}>
@@ -465,13 +449,12 @@ function ContentRow({ item, locked }: { item: ContentItem; locked: boolean }) {
             )}
             items={[
               { label: "View in Store", icon: <ArrowUpRight />, disabled: !item.projectId, onSelect: () => go({ to: "store", q: item.name }) },
-              { label: "Show in folder", icon: <FolderOpen />, onSelect: () => (native ? void nb.openSubdir(item.buildId, FILE_KIND[item.kind]).catch(() => {}) : toast({ title: `${item.name} file revealed` })) },
-              "sep",
-              { label: "Remove", icon: <Trash />, danger: true, onSelect: () => remove(item.id) },
+              { label: "Show in folder", icon: <FolderOpen />, onSelect: () => (native ? void nb.openSubdir(item.buildId, FILE_KIND[item.kind]).catch(() => {}) : desktopOnly("Opening folders")) },
             ]}
           />
         )}
-        {locked ? <Lock className="mr-2 size-3.5 text-fg-4" /> : <Switch checked={item.enabled} onChange={() => toggle(item.id)} label={`Enable ${item.name}`} />}
+        {/* Only mods can be switched here (.jar ↔ .disabled); packs and shaders are picked in-game. */}
+        {locked ? <Lock className="mr-2 size-3.5 text-fg-4" /> : item.kind === "mod" ? <Switch checked={item.enabled} onChange={() => toggle(item.id)} label={`Enable ${item.name}`} /> : <span className="w-9" />}
       </div>
     </motion.div>
   );
@@ -524,7 +507,6 @@ function ContentTab({ build, initialKind, initialFilter, initialQuery }: { build
             { value: "all", label: "Any" },
             { value: "on", label: "On" },
             { value: "off", label: "Off" },
-            { value: "updates", label: "Updates", count: updates.length },
           ]}
         />
         {!locked && updates.length > 0 && (
@@ -613,7 +595,7 @@ function WorldCard({ w, build }: { w: World; build: Build }) {
           <Button size="xs" variant="ghost" icon={<Archive className="size-3" />} onClick={() => backup(build.id, "worlds")}>
             Back up
           </Button>
-          <Button size="xs" variant="ghost" icon={<FolderOpen className="size-3" />} onClick={() => (native ? void nb.openSubdir(build.id, "saves").catch(() => {}) : toast({ title: `Opened saves/${w.name}` }))}>
+          <Button size="xs" variant="ghost" icon={<FolderOpen className="size-3" />} onClick={() => (native ? void nb.openSubdir(build.id, "saves").catch(() => {}) : desktopOnly("Opening folders"))}>
             Folder
           </Button>
           <HostWorldButton build={build} world={w} />
@@ -708,9 +690,15 @@ function BackupsTab({ build }: { build: Build }) {
                 </div>
               </div>
               <Chip>{bk.scope === "full" ? "Full" : "Worlds"}</Chip>
+              {bk.scope === "worlds" ? (
+                <span className="text-[11.5px] text-fg-3" title="Restoring replaces the whole build folder, so only full backups can be restored here. The worlds are inside the zip.">
+                  Copy worlds from the zip
+                </span>
+              ) : (
               <HoldButton size="sm" variant="secondary" icon={<RotateCcw className="size-3.5" />} onConfirm={() => restore(bk.id)} title="Hold to restore">
                 Hold to restore
               </HoldButton>
+              )}
               <IconButton label="Delete" size="sm" onClick={() => remove(bk.id)}>
                 <Trash className="size-4" />
               </IconButton>

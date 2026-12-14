@@ -17,7 +17,7 @@ interface ImportFilesResult {
 export async function addFiles(build: Build, kind: ContentKind) {
   if (!native) return desktopOnly("Adding files");
   if (build.kind === "guild" && kind === "mods") {
-    toast({ title: "Guild builds manage their own mods", body: "Duplicate it as a personal build to change mods.", tone: "warn" });
+    toast({ title: "Guild builds manage their own mods", body: "Start a personal build to choose your own mods.", tone: "warn" });
     return;
   }
   try {
