@@ -1201,9 +1201,9 @@ class Client:
             http_verb.upper(),
             url,
             params=params if params else None,
-            json=json_data
-            if json_data and http_verb.lower() in ("post", "put", "patch")
-            else None,
+            # Writes always carry a body: FastAPI 422s a missing body model even when every field
+            # is optional (a personal pairing code is POST /v1/agents/pairing with {}).
+            json=json_data if http_verb.lower() in ("post", "put", "patch") else None,
         )
         if response.is_redirect:
             # OAuth (and similar) use 302/307 on purpose — not an error.

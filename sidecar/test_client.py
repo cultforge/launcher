@@ -69,4 +69,25 @@ for status in (401, 403, 404, 409, 413, 429, 502, 503, 504):
     assert r.status_code == status and r.json() == {"error": "e%d" % status, "message": "m"}, (status, r.text)
 assert c.post("/send/api/relay_agent_request", json={"method": "GET"}, headers=S).status_code == 400
 assert client.status_for_path("/send/api/relay_agent_request", "POST") is None, "panel polling must not flood the status log"
-print("ok: loopback gate + log redaction + agent relay")
+# Writes always send a JSON body, even an empty one (POST /v1/agents/pairing for a personal node is {}).
+import asyncio  # noqa: E402
+from ctfgsdk.client import Client  # noqa: E402
+
+sdk = object.__new__(Client)
+sdk._Client__skel = {"api": {"pair": "/v1/agents/pairing", "nodes": "/v1/agents"}}
+sdk.schema = {"api": {"/v1/agents/pairing": {"methods": {"post": {"id": "pair", "parameters": []}}},
+                      "/v1/agents": {"methods": {"get": {"id": "nodes", "parameters": [{"name": "limit", "in": "query"}]}}}}}
+seen = []
+
+
+async def _req(method, url, **kw):
+    seen.append((method, kw))
+    return httpx.Response(200, json={"status": True})
+
+
+sdk._request = _req
+asyncio.run(sdk.dispatch("api", "pair"))
+asyncio.run(sdk.dispatch("api", "nodes", limit=5))
+assert seen[0] == ("POST", {"params": None, "json": {}}), seen[0]
+assert seen[1] == ("GET", {"params": {"limit": 5}, "json": None}), seen[1]
+print("ok: loopback gate + log redaction + agent relay + empty write bodies")

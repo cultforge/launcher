@@ -89,6 +89,7 @@ pub fn valid_path(path: &str) -> bool {
         || path == "/panel"
         || path.starts_with("/panel/")
         || path.starts_with("/static/spa/")
+        || path.starts_with("/static/img/") // the panel logo + favicon
         || path.starts_with("/assets/")
 }
 
@@ -228,7 +229,7 @@ pub fn explain(r: &Refusal) -> (&'static str, String) {
         (429, _) => ("Too many requests", "This node is getting a lot of requests right now. Wait a moment, then reload."),
         (502, _) => ("The node answered badly", "Its reply couldn't be relayed. Updating cf-agent on that PC usually fixes this."),
         (503, _) => ("The node is offline", "It isn't connected to CultForge right now. The controller works again once it's back."),
-        (504, _) => ("The node didn't answer in time", "It may be busy or on a slow connection. Reload to try again."),
+        (504, _) => ("The node didn't answer in time", "It may be busy, on a slow connection, or running a CultAgent older than the remote controller (update cf-agent there). Reload to try again."),
         _ => ("The controller couldn't load this", "Reload to try again."),
     };
     let detail = if r.message.is_empty() || matches!(r.code.as_str(), "not_open" | "stale" | "helper") { String::new() } else { format!(" ({})", r.message) };
@@ -418,7 +419,7 @@ mod tests {
 
     #[test]
     fn paths() {
-        for ok in ["/v1/status", "/v1/servers/s1/console", "/panel", "/panel/dashboard", "/static/spa/assets/index-abc.js", "/assets/x.css"] {
+        for ok in ["/v1/status", "/v1/servers/s1/console", "/panel", "/panel/dashboard", "/static/spa/assets/index-abc.js", "/static/img/logo-disc.png", "/assets/x.css"] {
             assert!(valid_path(ok), "{ok}");
         }
         for bad in [
