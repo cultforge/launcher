@@ -6,7 +6,7 @@ The cross-project index is `G:\CultForge\PUSH.md`; the deploy checklist is
 
 ## What it is
 
-The CultForge desktop launcher, Gen3 `3.1.0`: Tauri 2 (Rust, `src-tauri/`) + React/Vite (`src/`)
+The CultForge desktop launcher, Gen3 `3.1.1`: Tauri 2 (Rust, `src-tauri/`) + React/Vite (`src/`)
 + a Python helper frozen with Nuitka (`sidecar/` -> `src-tauri/resources/client[.exe]`).
 It replaces v2 (`2.4.5`), which updates itself to 3.0.0 through the signed updater feed.
 
@@ -15,7 +15,7 @@ It replaces v2 (`2.4.5`), which updates itself to 3.0.0 through the signed updat
 | Live repo on glitch | `G:\CultForge\library\Launcher\cultforge_gen3`, branch `main` (no remote yet) |
 | GitHub | `https://github.com/cultforge/launcher.git`, branch `main` (today it holds v2, tags `v2.4.0`..`v2.4.5`) |
 | v2 repo on glitch | `G:\CultForge\library\Launcher\cultforge` (`origin` = cultforge/launcher). Read only. |
-| Version | `3.1.0`, in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` (all three) |
+| Version | `3.1.1`, in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` (all three) |
 
 Work happens on branches merged into `main` of the live repo (for this release: `compat` with
 this file and the workflow change). The release **must** come out of `cultforge/launcher`: the
