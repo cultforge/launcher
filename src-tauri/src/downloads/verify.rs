@@ -54,18 +54,6 @@ pub async fn sha512_file(path: &Path) -> Result<String, String> {
     Ok(hex::encode(hasher.finalize()))
 }
 
-pub fn assert_sha512(actual: &str, expected: &str) -> Result<(), String> {
-    if sha512_equal(actual, expected) {
-        Ok(())
-    } else {
-        Err(format!(
-            "SHA-512 mismatch (expected {}, got {})",
-            normalize_sha512(expected),
-            normalize_sha512(actual)
-        ))
-    }
-}
-
 pub async fn sha256_file(path: &Path) -> Result<String, String> {
     let mut file = fs::File::open(path)
         .await

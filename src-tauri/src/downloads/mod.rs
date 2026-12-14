@@ -75,234 +75,130 @@ async fn run_install_job(app: AppHandle, plan: ModrinthInstallPlan) {
         }
     };
 
+    // Each file is fetched (with retries) and verified on its own: one failure no longer leaves the
+    // rest of the plan (often the dependencies) uninstalled. Failures are reported together.
+    let mut failed: Vec<String> = Vec::new();
     for item in &plan.items {
         if *cancel_rx.borrow() {
-            emit_progress(
-                &app,
-                DownloadProgressEvent {
-                    job_id: job_id.clone(),
-                    item_id: item.version_id.clone(),
-                    name: item.name.clone(),
-                    phase: "cancelled".into(),
-                    downloaded_bytes: 0,
-                    total_bytes: item.size_bytes,
-                    error: None,
-                },
-            );
+            emit_progress(&app, item_event(&job_id, item, "cancelled", 0, None));
             set_job_phase(&job_id, "cancelled");
             remove_job(&job_id);
             return;
         }
-
-        emit_progress(
-            &app,
-            DownloadProgressEvent {
-                job_id: job_id.clone(),
-                item_id: item.version_id.clone(),
-                name: item.name.clone(),
-                phase: "downloading".into(),
-                downloaded_bytes: 0,
-                total_bytes: item.size_bytes.max(1),
-                error: None,
-            },
-        );
+        emit_progress(&app, item_event(&job_id, item, "downloading", 0, None));
         set_job_phase(&job_id, "downloading");
 
-        let app_progress = app.clone();
-        let job_progress = job_id.clone();
-        let item_id = item.version_id.clone();
-        let item_name = item.name.clone();
-        let download_result = fetch::download_to_cache(
+        let mut done = 0u64;
+        let result = fetch::download_verified(
             &client,
             &item.url,
             &plan.cache_root,
             &item.sha512,
             &item.filename,
             item.size_bytes,
-            |downloaded, total| {
-                emit_progress(
-                    &app_progress,
-                    DownloadProgressEvent {
-                        job_id: job_progress.clone(),
-                        item_id: item_id.clone(),
-                        name: item_name.clone(),
-                        phase: "downloading".into(),
-                        downloaded_bytes: downloaded,
-                        total_bytes: total,
-                        error: None,
-                    },
-                );
-            },
             &cancel_rx,
             None,
+            |n| {
+                done = (done + n).min(item.size_bytes.max(1));
+                emit_progress(&app, item_event(&job_id, item, "downloading", done, None));
+            },
         )
         .await;
-
-        let cached = match download_result {
-            Ok(path) => path,
-            Err(err) if err == "cancelled" => {
-                emit_progress(
-                    &app,
-                    DownloadProgressEvent {
-                        job_id: job_id.clone(),
-                        item_id: item.version_id.clone(),
-                        name: item.name.clone(),
-                        phase: "cancelled".into(),
-                        downloaded_bytes: 0,
-                        total_bytes: item.size_bytes,
-                        error: None,
-                    },
-                );
+        let result = match result {
+            Err(e) if e == "cancelled" => {
+                emit_progress(&app, item_event(&job_id, item, "cancelled", 0, None));
                 set_job_phase(&job_id, "cancelled");
                 remove_job(&job_id);
                 return;
             }
-            Err(err) => {
-                emit_progress(
-                    &app,
-                    DownloadProgressEvent {
-                        job_id: job_id.clone(),
-                        item_id: item.version_id.clone(),
-                        name: item.name.clone(),
-                        phase: "error".into(),
-                        downloaded_bytes: 0,
-                        total_bytes: item.size_bytes,
-                        error: Some(err),
-                    },
-                );
-                set_job_phase(&job_id, "error");
-                remove_job(&job_id);
-                return;
+            Err(e) => Err(e),
+            Ok(cached) => {
+                emit_progress(&app, item_event(&job_id, item, "installing", item.size_bytes, None));
+                set_job_phase(&job_id, "installing");
+                install::install_cached_file(&cached, &plan.build_location, &item.dest_kind, &item.filename).await.map(|_| ())
             }
         };
-
-        emit_progress(
-            &app,
-            DownloadProgressEvent {
-                job_id: job_id.clone(),
-                item_id: item.version_id.clone(),
-                name: item.name.clone(),
-                phase: "verifying".into(),
-                downloaded_bytes: item.size_bytes,
-                total_bytes: item.size_bytes.max(1),
-                error: None,
-            },
-        );
-        set_job_phase(&job_id, "verifying");
-
-        match verify::sha512_file(&cached).await {
-            Ok(actual) => {
-                if let Err(err) = verify::assert_sha512(&actual, &item.sha512) {
-                    let _ = tokio::fs::remove_file(&cached).await;
-                    emit_progress(
-                        &app,
-                        DownloadProgressEvent {
-                            job_id: job_id.clone(),
-                            item_id: item.version_id.clone(),
-                            name: item.name.clone(),
-                            phase: "error".into(),
-                            downloaded_bytes: 0,
-                            total_bytes: item.size_bytes,
-                            error: Some(err),
-                        },
-                    );
-                    set_job_phase(&job_id, "error");
-                    remove_job(&job_id);
-                    return;
-                }
-            }
-            Err(err) => {
-                emit_progress(
-                    &app,
-                    DownloadProgressEvent {
-                        job_id: job_id.clone(),
-                        item_id: item.version_id.clone(),
-                        name: item.name.clone(),
-                        phase: "error".into(),
-                        downloaded_bytes: 0,
-                        total_bytes: item.size_bytes,
-                        error: Some(err),
-                    },
-                );
-                set_job_phase(&job_id, "error");
-                remove_job(&job_id);
-                return;
-            }
+        match result {
+            Ok(()) => emit_progress(&app, item_event(&job_id, item, "done", item.size_bytes, None)),
+            Err(e) => failed.push(failure_line(item, &e)),
         }
-
-        emit_progress(
-            &app,
-            DownloadProgressEvent {
-                job_id: job_id.clone(),
-                item_id: item.version_id.clone(),
-                name: item.name.clone(),
-                phase: "installing".into(),
-                downloaded_bytes: item.size_bytes,
-                total_bytes: item.size_bytes.max(1),
-                error: None,
-            },
-        );
-        set_job_phase(&job_id, "installing");
-
-        if let Err(err) = install::install_cached_file(
-            &cached,
-            &plan.build_location,
-            &item.dest_kind,
-            &item.filename,
-        )
-        .await
-        {
-            emit_progress(
-                &app,
-                DownloadProgressEvent {
-                    job_id: job_id.clone(),
-                    item_id: item.version_id.clone(),
-                    name: item.name.clone(),
-                    phase: "error".into(),
-                    downloaded_bytes: item.size_bytes,
-                    total_bytes: item.size_bytes.max(1),
-                    error: Some(err),
-                },
-            );
-            set_job_phase(&job_id, "error");
-            remove_job(&job_id);
-            return;
-        }
-
-        emit_progress(
-            &app,
-            DownloadProgressEvent {
-                job_id: job_id.clone(),
-                item_id: item.version_id.clone(),
-                name: item.name.clone(),
-                phase: "done".into(),
-                downloaded_bytes: item.size_bytes,
-                total_bytes: item.size_bytes.max(1),
-                error: None,
-            },
-        );
     }
 
     let total_bytes: u64 = plan.items.iter().map(|item| item.size_bytes).sum();
+    let name = plan.items.first().map(|item| item.name.clone()).unwrap_or_else(|| "Modrinth install".into());
+    let (phase, error) = if failed.is_empty() {
+        ("done", None)
+    } else {
+        ("error", Some(failure_summary(&failed, plan.items.len())))
+    };
     emit_progress(
         &app,
         DownloadProgressEvent {
             job_id: job_id.clone(),
             item_id: "job".into(),
-            name: plan
-                .items
-                .first()
-                .map(|item| item.name.clone())
-                .unwrap_or_else(|| "Modrinth install".into()),
-            phase: "done".into(),
+            name,
+            phase: phase.into(),
             downloaded_bytes: total_bytes,
             total_bytes: total_bytes.max(1),
-            error: None,
+            error,
         },
     );
-
-    set_job_phase(&job_id, "done");
+    set_job_phase(&job_id, phase);
     remove_job(&job_id);
+}
+
+fn item_event(job_id: &str, item: &plan::ModrinthInstallItem, phase: &str, done: u64, error: Option<String>) -> DownloadProgressEvent {
+    DownloadProgressEvent {
+        job_id: job_id.to_string(),
+        item_id: item.version_id.clone(),
+        name: item.name.clone(),
+        phase: phase.into(),
+        downloaded_bytes: done,
+        total_bytes: item.size_bytes.max(1),
+        error,
+    }
+}
+
+/// "Fabric API (needed by Sodium Extra): <why>".
+fn failure_line(item: &plan::ModrinthInstallItem, err: &str) -> String {
+    match item.required_by.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(by) => format!("{} (needed by {by}): {err}", item.name),
+        None => format!("{}: {err}", item.name),
+    }
+}
+
+fn failure_summary(failed: &[String], total: usize) -> String {
+    let ok = total.saturating_sub(failed.len());
+    let head = failed.iter().take(3).cloned().collect::<Vec<_>>().join(" · ");
+    let more = if failed.len() > 3 { format!(" · and {} more", failed.len() - 3) } else { String::new() };
+    format!("{head}{more}. {ok} of {total} files installed; Retry fetches the rest.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(name: &str, by: Option<&str>) -> plan::ModrinthInstallItem {
+        plan::ModrinthInstallItem {
+            project_id: "p".into(),
+            version_id: "v".into(),
+            name: name.into(),
+            filename: "f.jar".into(),
+            url: "https://cdn.modrinth.com/f.jar".into(),
+            size_bytes: 1,
+            sha512: "00".into(),
+            dest_kind: "mods".into(),
+            required_by: by.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn failures_name_the_mod_that_needed_them() {
+        assert_eq!(failure_line(&item("Fabric API", Some("Sodium Extra")), "timed out"), "Fabric API (needed by Sodium Extra): timed out");
+        assert_eq!(failure_line(&item("Sodium", Some(" ")), "x"), "Sodium: x");
+        let all: Vec<String> = (1..=5).map(|i| format!("m{i}: x")).collect();
+        assert_eq!(failure_summary(&all, 7), "m1: x · m2: x · m3: x · and 2 more. 2 of 7 files installed; Retry fetches the rest.");
+    }
 }
 
 #[tauri::command]
