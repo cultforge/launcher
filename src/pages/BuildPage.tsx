@@ -35,6 +35,8 @@ import { openFolder } from "@/stores/native";
 import { Cover } from "@/components/ui/Art";
 import { Button, HoldButton, IconButton, Spinner } from "@/components/ui/Button";
 import { Ring } from "@/components/ui/Charts";
+import { LaunchProfileNote } from "@/components/build/LaunchProfileNote";
+import { PackOrder } from "@/components/build/PackOrder";
 import { Card, Chip, Empty, Glyph, Input, Progress, Segmented, SectionTitle, Stat, Switch, Tabs } from "@/components/ui/kit";
 import { GameSettings } from "@/components/build/GameSettings";
 import { addFiles, desktopOnly, exportPack, importWorld, type ContentKind as FileKind } from "@/lib/instanceActions";
@@ -146,6 +148,9 @@ function Header({ build }: { build: Build }) {
               </span>
               <span className="text-fg-4">·</span>
               <span>Java {build.java}</span>
+            </div>
+            <div className="-ml-2 mt-1.5">
+              <LaunchProfileNote build={build} />
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -453,8 +458,16 @@ function ContentRow({ item, locked }: { item: ContentItem; locked: boolean }) {
             ]}
           />
         )}
-        {/* Only mods can be switched here (.jar ↔ .disabled); packs and shaders are picked in-game. */}
-        {locked ? <Lock className="mr-2 size-3.5 text-fg-4" /> : item.kind === "mod" ? <Switch checked={item.enabled} onChange={() => toggle(item.id)} label={`Enable ${item.name}`} /> : <span className="w-9" />}
+        {item.kind === "datapack" ? (
+          <span className="mr-1 text-[11px] text-fg-4" title="Data packs are turned on per world, with /datapack in the game.">
+            Per world
+          </span>
+        ) : locked && item.kind === "mod" ? (
+          <Lock className="mr-2 size-3.5 text-fg-4" />
+        ) : (
+          // Packs are only switched on in options.txt (the player's own), so guild builds can switch them too.
+          <Switch checked={item.enabled} onChange={() => toggle(item.id)} label={`Enable ${item.name}`} />
+        )}
       </div>
     </motion.div>
   );
@@ -525,6 +538,7 @@ function ContentTab({ build, initialKind, initialFilter, initialQuery }: { build
           </Button>
         )}
       </div>
+      {(kind === "all" || kind === "resourcepack") && <PackOrder buildId={build.id} />}
       <Card className="p-1.5">
         {shown.length ? (
           shown.map((c) => <ContentRow key={c.id} item={c} locked={locked} />)

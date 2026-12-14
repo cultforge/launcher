@@ -17,7 +17,19 @@ import {
   type InstallItem,
   type LocalBuild,
 } from "@/backend/native";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { call, native } from "@/backend/tauri";
+import { instanceFiles } from "@/backend/instanceFiles";
+import { opts } from "@/backend/options";
+import { checkJavaPath, checkJvmArgs, checkWrapper, splitArgs } from "@/lib/options/args";
+import { cleanValues, type GameValues } from "@/lib/options/gameOptions";
+import { mergeOptions, optionValues } from "@/lib/options/optionsTxt";
+import { cleanInstance } from "@/lib/options/prefsSchema";
+import { CONTEXT_LABEL, launchValues, pickContext, resolveLaunch, serverKey, type GameModel, type InstanceOverrides, type ResolvedLaunch } from "@/lib/options/profiles";
+import { useAccount } from "./account";
+import { loadFile, useGameSettings } from "./gameSettings";
+import { syncPackState, togglePack } from "./packs";
+import { useServers } from "./servers";
 import type { Build, FileIssue, GuildRelease, GuildSyncReport, Job, Loader, PlanItem } from "@/data/types";
 import { LOADER_LABEL, plural } from "@/lib/format";
 import { reportLine } from "@/lib/guildBuild";
@@ -126,6 +138,7 @@ export async function hydrate(): Promise<void> {
       selectedId: builds.some((b) => b.id === prev) ? prev : (recent?.id ?? ""),
     });
     if (useGuilds.getState().releases.length) void checkGuildBuilds();
+    for (const b of builds) if (b.location) void syncPackState(b.id);
   } catch (e) {
     useApp.setState({ loading: false, source: "disk", builds: [], content: [], worlds: [], backups: [], sessions: [] });
     toast({ title: "Couldn't read your builds", body: errMsg(e), tone: "bad", action: { label: "Try again", run: () => void hydrate() } });
@@ -140,6 +153,7 @@ export async function refreshContent(buildId: string) {
     content: [...s.content.filter((c) => c.buildId !== buildId), ...content],
     worlds: [...s.worlds.filter((w) => w.buildId !== buildId), ...worlds],
   }));
+  await syncPackState(buildId);
 }
 
 export async function refreshBackups(buildId: string) {
@@ -286,13 +300,13 @@ export const openFolder = (path: string) => nb.openFolder(path).catch(() => {});
  * Install Minecraft (and a loader) for real; the new version becomes the build.
  * Returns a placeholder id at once; the page follows to the real id when done.
  */
-export function createBuild(input: { name: string; mc: string; loader: Loader; loaderVersion: string; hues?: [number, number] }): string {
+export function createBuild(input: { name: string; mc: string; loader: Loader; loaderVersion: string; hues?: [number, number]; memoryMB?: number }): string {
   const tempId = uid("pending");
   void runCreate(tempId, input);
   return tempId;
 }
 
-async function runCreate(tempId: string, input: { name: string; mc: string; loader: Loader; loaderVersion: string; hues?: [number, number] }) {
+async function runCreate(tempId: string, input: { name: string; mc: string; loader: Loader; loaderVersion: string; hues?: [number, number]; memoryMB?: number }) {
   const hue = Math.floor(Math.random() * 360);
   const hues = input.hues ?? [hue, (hue + 70) % 360];
   const placeholder: Build = {
@@ -322,6 +336,15 @@ async function runCreate(tempId: string, input: { name: string; mc: string; load
       result = await nb.installLoader(input.mc, input.loader, wanted.version);
     }
     useLocal.getState().setOverride(result.versionId, { name: input.name, hues });
+    // Settings → Game: defaults for new builds.
+    const p = useUi.getState().prefs;
+    const cfg = await nb.readConfig(result.versionId).catch(() => null);
+    if (cfg) {
+      const memGb = (input.memoryMB ?? p.defaultMemoryMB) / 1024;
+      await nb
+        .writeConfig(result.versionId, { ...cfg, memoryMaxGb: memGb, memoryMinGb: Math.min(cfg.memoryMinGb, memGb), jvmArgs: p.defaultJvmArgs, resolution: p.defaultResolution, fullscreen: p.defaultFullscreen, closeOnLaunch: p.afterLaunch !== "keep" })
+        .catch(() => {});
+    }
     useApp.setState((s) => ({ builds: s.builds.filter((b) => b.id !== tempId) }));
     await hydrate();
     useApp.setState({ selectedId: result.versionId });
@@ -405,8 +428,9 @@ export async function toggleContent(itemId: string) {
   const item = useApp.getState().content.find((c) => c.id === itemId);
   const b = useApp.getState().builds.find((x) => x.id === item?.buildId);
   if (!item?.path || !b?.location) return;
+  if (item.kind === "resourcepack" || item.kind === "shader") return togglePack(item);
   if (item.kind !== "mod") {
-    toast({ title: "Turn packs on and off in Minecraft for now", body: "Options › Resource Packs (or Shader Packs) inside the game." });
+    toast({ title: "Turn data packs on and off in the world", body: "Data packs belong to a world: /datapack enable inside the game." });
     return;
   }
   try {
@@ -498,57 +522,162 @@ function mcAtLeast(mc: string, minor: number): boolean {
   return m ? Number(m[1]) >= minor : true;
 }
 
+/** The launch context (offline, singleplayer, guild server, server) and what it will apply. */
+export function planLaunch(game: GameModel, joinServer: string | null | undefined, inst: InstanceOverrides | null, recommended: GameValues | null = null): ResolvedLaunch & { address: string | null } {
+  const online = game.online;
+  const address = joinServer || (online.enabled && online.autoConnect ? online.autoConnect : null);
+  const isGuild = !!address && useServers.getState().servers.some((x) => x.scope === "guild" && serverKey(x.address) === serverKey(address));
+  const context = pickContext({ address, isGuildServer: isGuild, signedIn: useAccount.getState().status === "signed-in", online: useUi.getState().connection === "online" });
+  return { ...resolveLaunch(game, context, address, inst, recommended), address };
+}
+
+/** Where a guild build ships the options it recommends (options.txt lines). */
+export const RECOMMENDED_FILE = "config/cultforge-recommended.txt";
+
+/** A guild build's recommended options, or null when it ships none. Only options CultForge manages are kept. */
+export async function readRecommended(buildId: string): Promise<GameValues | null> {
+  if (useApp.getState().builds.find((x) => x.id === buildId)?.kind !== "guild") return null;
+  const r = await instanceFiles.read(buildId, RECOMMENDED_FILE).catch(() => null);
+  const v = r?.exists ? cleanValues(optionValues(r.text)) : {};
+  return Object.keys(v).length ? v : null;
+}
+
+/** Per-build overrides from config.json (validated). */
+export async function readOverrides(buildId: string): Promise<InstanceOverrides> {
+  return cleanInstance((await nb.readConfig(buildId).catch(() => null))?.overrides);
+}
+
+let safeNext: string | null = null;
+let launchStarted = 0;
+
+/** After a crash: start once without custom JVM arguments, wrapper or CPU pinning. */
+export function relaunchSafe(buildId: string) {
+  safeNext = buildId;
+  useSession.getState().launch(buildId);
+}
+
 export async function launch(buildId: string, joinServer?: string) {
   const set = useSession.setState;
   const b = useApp.getState().builds.find((x) => x.id === buildId);
   if (!b) return;
+  const safe = safeNext === buildId;
+  safeNext = null;
   const versionId = versionIdFor(b);
   const fail = (msg: string, body?: string) => {
     set({ phase: "idle", buildId: null });
     toast({ title: msg, body, tone: "bad" });
   };
+  const log = (msg: string, level: LogLine["level"] = "INFO") =>
+    set((st) => ({ logs: [...st.logs, { id: st.logs.length + 1, t: Date.now(), level, thread: "launcher", msg }] }));
   if (!versionId) return fail(`Minecraft ${b.mc} with ${LOADER_LABEL[b.loader]} isn't installed`, "Create a build for it first, then try again.");
   try {
     const status = await nb.launchStatus();
     if (status.running) return fail("Minecraft is already running", "Close it first.");
+    const prefs = useUi.getState().prefs;
+
+    if (b.kind === "guild" && prefs.verifyBeforeLaunch && !safe) {
+      await checkGuildBuilds(b.id);
+      const gs = useApp.getState().builds.find((x) => x.id === b.id)?.guildSync;
+      if (gs && (gs.missing || gs.changed)) return fail(`${b.name} needs a repair first`, `${gs.missing} missing and ${gs.changed} changed files. Use Update on the build.`);
+    }
 
     set({ step: 0 });
     const inst = await nb.ensureInstance(b.id, fromLoader(b.loader));
     gameDir = inst.path;
     const cfg = await nb.readConfig(b.id);
+    const over = cleanInstance(cfg.overrides);
+    const plan = planLaunch(prefs.game, joinServer, over, await readRecommended(b.id));
+    const address = plan.address;
+    if (address && !joinServer) set({ server: address });
+    log(`Profile: ${CONTEXT_LABEL[plan.context]}${plan.profile ? ` (${plan.profile} profile)` : " (no profile)"}${safe ? " · safe mode" : ""}`);
+
+    // Arguments typed by the player: split into arrays and checked (again in Rust).
+    const jvm = checkJvmArgs(safe ? [] : splitArgs(b.jvmArgs));
+    if (jvm.refused.length) return fail("Some JVM arguments can't be used", jvm.refused.map((r) => `${r.arg} ${r.reason}`).join("; "));
+    const wrapperArgs = safe ? [] : splitArgs(cfg.wrapper || prefs.wrapper);
+    const wrapperBad = checkWrapper(wrapperArgs);
+    if (wrapperBad) return fail("The launch wrapper can't be used", `${wrapperBad.arg} ${wrapperBad.reason}`);
+    const javaPath = over.javaPath || prefs.javaPath;
+    const javaBad = javaPath ? checkJavaPath(javaPath) : null;
+    if (javaBad) return fail("Custom Java can't be used", javaBad);
+
+    if (!safe && plan.backupBeforePlay) {
+      log("Backing up worlds before playing…");
+      await nb.createBackup(b.id, true).then(() => refreshBackups(b.id), (e) => log(`World backup failed: ${errMsg(e)}`, "WARN"));
+    }
+
+    // Write only the options CultForge manages into options.txt; everything else stays.
+    const values = launchValues(plan);
+    if (!safe && (Object.keys(values).length || Object.keys(plan.caps).length)) {
+      try {
+        const cur = await instanceFiles.read(b.id, "options.txt");
+        const merged = mergeOptions(cur.exists ? cur.text : null, values, b.mc, plan.caps);
+        if (merged.changed.length) {
+          await instanceFiles.write(b.id, "options.txt", merged.text);
+          if (useGameSettings.getState().byBuild[b.id]?.files["options.txt"]) void loadFile(b.id, "options.txt", true);
+        }
+        log(merged.changed.length ? `options.txt: set ${merged.changed.join(", ")}` : "options.txt: already up to date");
+        for (const k of merged.skipped) log(`options.txt: skipped ${k.key} (${k.reason})`, "WARN");
+      } catch (e) {
+        log(`options.txt not updated: ${errMsg(e)}`, "WARN");
+      }
+    }
+
+    let joinWorld: string | null = null;
+    if (!safe && plan.openLastWorld && !address && mcAtLeast(b.mc, 20)) joinWorld = await opts.lastWorld(b.id).catch(() => null);
+    if (joinWorld) log(`Opening world "${joinWorld}"`);
 
     set({ step: 1 });
-    const java = await nb.ensureJava(String(b.java || javaForMc(b.mc)));
+    let javaHint = String(b.java || javaForMc(b.mc));
+    if (!javaPath) {
+      const want = Number(b.java || javaForMc(b.mc));
+      if (prefs.autoJava) javaHint = String((await nb.ensureJava(String(want))).major ?? want);
+      else if (!useApp.getState().java.some((j) => j.major >= want)) return fail(`Java ${want} isn't installed`, "Turn on Settings → Game → Download Java, or set a custom Java path.");
+    }
 
     set({ step: 2 });
     const root = await nb.minecraftRoot();
     const [w, h] = b.resolution.split("x").map(Number);
+    const servers = useServers.getState().servers;
+    const packsFor = (ip: string) => {
+      const o = prefs.game.servers[serverKey(ip)];
+      if (o && o.resourcePacks !== "default") return o.resourcePacks;
+      return prefs.game.online.enabled ? prefs.game.online.resourcePacks : null;
+    };
+    const serverList = serversForBuild(b.id).map((x) => ({ ...x, resourcePacks: packsFor(x.ip) }));
+    if (address && !serverList.some((x) => serverKey(x.ip) === serverKey(address))) {
+      serverList.push({ name: servers.find((x) => serverKey(x.address) === serverKey(address))?.name ?? address, ip: address, resourcePacks: plan.resourcePacks ?? packsFor(address) });
+    }
     const started = await nb.launch({
       versionId,
       gameDir,
       buildId: b.id,
       playerName: useSocial.getState().me.name,
       minecraftRoot: root,
-      javaHint: String(java.major ?? b.java),
+      javaHint,
+      javaPath: javaPath || null,
       memoryMinMb: Math.round(Math.min(cfg.memoryMinGb * 1024, b.memoryMB)),
       memoryMaxMb: b.memoryMB,
-      jvmArgs: b.jvmArgs || null,
+      jvmArgList: jvm.ok,
       fullscreen: b.fullscreen,
       width: w || null,
       height: h || null,
       dedicatedGpu: cfg.dedicatedGpu,
-      cpuPin: cfg.cpuPin ?? false,
-      wrapper: cfg.wrapper || null,
-      serverList: serversForBuild(b.id),
-      joinServer: joinServer ?? null,
-      joinLegacy: joinServer ? !mcAtLeast(b.mc, 20) : null,
+      cpuPin: safe ? false : (cfg.cpuPin ?? false),
+      wrapperArgs,
+      serverList,
+      joinServer: address,
+      joinLegacy: address ? !mcAtLeast(b.mc, 20) : null,
+      joinWorld,
     });
 
     stopping = false;
-    set({ phase: "running", step: 3, startedAt: started.startedMs ?? Date.now() });
+    launchStarted = started.startedMs ?? Date.now();
+    set({ phase: "running", step: 3, startedAt: launchStarted });
     void nb.touchLastPlayed(b.id).catch(() => {});
     useApp.getState().patchBuild(b.id, { lastPlayed: Date.now() });
     if (b.afterLaunch === "hide") void nb.minimizeToTray().catch(() => {});
+    else if (b.afterLaunch === "minimize") void getCurrentWindow().minimize().catch(() => {});
 
     const pull = skipWhileBusy(async () => {
       const text = await nb.logTail(gameDir, "latest").catch(() => "");
@@ -578,8 +707,10 @@ async function ended(exitCode: number | null) {
   const buildId = s.buildId;
   if (!buildId || s.phase === "idle") return;
   const minutes = Math.max(1, Math.round((Date.now() - s.startedAt) / 60_000));
-  useSession.setState({ phase: "idle", buildId: null, server: null, logsOpen: exitCode !== null && exitCode !== 0 && !stopping });
-  void nb.restoreFromTray().catch(() => {});
+  const prefs = useUi.getState().prefs;
+  const crashed = exitCode !== null && exitCode !== 0 && !stopping;
+  useSession.setState({ phase: "idle", buildId: null, server: null, logsOpen: crashed && prefs.crashOpenLog });
+  if (prefs.restoreAfterExit) void nb.restoreFromTray().catch(() => {});
   try {
     const cfg = await nb.addPlaytime(buildId, minutes);
     useApp.getState().patchBuild(buildId, { playtimeMin: Math.round(cfg.playtimeMinutes ?? 0) });
@@ -587,10 +718,20 @@ async function ended(exitCode: number | null) {
     /* playtime is best effort */
   }
   useApp.setState((st) => ({ sessions: [...st.sessions, { id: uid("s"), buildId, startedAt: Date.now() - minutes * 60_000, minutes, server: s.server ?? undefined }] }));
-  if (exitCode !== null && exitCode !== 0 && !stopping) {
-    toast({ title: "Minecraft closed with an error", body: `Exit code ${exitCode}. The log is open in the session bar.`, tone: "bad" });
+  if (crashed) {
+    toast({
+      title: "Minecraft closed with an error",
+      body: `Exit code ${exitCode}.${prefs.crashOpenLog ? " The log is open in the session bar." : ""}`,
+      tone: "bad",
+      ttl: 12_000,
+      action: prefs.crashSafeMode ? { label: "Relaunch in safe mode", run: () => relaunchSafe(buildId) } : undefined,
+    });
   } else {
     toast({ title: `Session saved · ${minutes} min`, tone: "ok" });
+  }
+  if (prefs.screenshotNotice && launchStarted) {
+    const n = await opts.newScreenshots(buildId, launchStarted).catch(() => 0);
+    if (n) toast({ title: `${plural(n, "new screenshot")}`, action: { label: "Open folder", run: () => void opts.openScreenshots(buildId).catch(() => {}) } });
   }
   stopping = false;
 }
@@ -617,7 +758,22 @@ export function startNative() {
   void nb.onExit((e) => {
     if (useSession.getState().buildId === e.buildId) void ended(e.exitCode);
   });
-  void hydrate();
+  void hydrate().then(startTasks);
+}
+
+const WEEK = 7 * 86_400_000;
+/** Start-up chores the player turned on: clean old logs, weekly world backups. */
+async function startTasks() {
+  const p = useUi.getState().prefs;
+  if (p.autoCleanLogs) void opts.clean("logs", p.logRetentionDays).catch(() => {});
+  if (!p.weeklyBackups) return;
+  const { builds, backups } = useApp.getState();
+  for (const b of builds) {
+    if (!b.lastPlayed || Date.now() - b.lastPlayed > WEEK || b.status !== "ready") continue;
+    const newest = Math.max(0, ...backups.filter((x) => x.buildId === b.id).map((x) => x.createdAt));
+    if (Date.now() - newest < WEEK) continue;
+    await createBackup(b.id, "worlds");
+  }
 }
 
 /* -------------------------------------------------------------- guild builds */

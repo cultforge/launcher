@@ -44,6 +44,8 @@ export interface BuildConfig {
   cpuPin?: boolean;
   playtimeMinutes?: number;
   lastPlayedMs?: number;
+  /** Gen3 per-build option overrides (validated with cleanInstance). */
+  overrides?: unknown;
 }
 
 export interface LocalFile {
@@ -150,8 +152,6 @@ export const nb = {
   listContent: (root: string) => call<LocalContent>("list_local_content", { root }),
   setModEnabled: (path: string, enabled: boolean, root: string) =>
     call<{ path: string; fileName: string; enabled: boolean }>("set_mod_enabled", { path, enabled, root }),
-  setPackEnabled: (root: string, packFileName: string, enabled: boolean) => call<unknown>("set_resource_pack_enabled", { root, packFileName, enabled }),
-  setShaderPack: (root: string, shaderName: string | null) => call<unknown>("set_shader_pack", { root, shaderName }),
   openSubdir: (buildId: string, subdir: string) => call<void>("open_instance_subdir", { buildId, subdir }),
   openFolder: (path: string) => call<void>("open_instance_folder", { path }),
 

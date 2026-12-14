@@ -13,7 +13,8 @@ import * as sc from "@/backend/sidecar";
 import { call, native } from "@/backend/tauri";
 import { isLinux, isMac } from "@/lib/platform";
 import { compareVersions } from "@/lib/semver";
-import { toast, useUi } from "./ui";
+import { notify } from "@/lib/notify";
+import { useUi } from "./ui";
 
 export interface LatestRelease {
   version: string | null;
@@ -207,11 +208,15 @@ export function startLauncherUpdates() {
     if (!useUi.getState().prefs.autoUpdate) return;
     if ((await checkForUpdates()) !== "available") return;
     const { latest: l, canInstall, appVersion: have } = useLauncherUpdate.getState();
-    toast({
-      title: `CultForge ${l?.version} is available`,
-      body: `You have ${have}.`,
-      tone: "ok",
-      action: canInstall ? { label: "Install and restart", run: () => void installUpdate() } : { label: "Download", run: openDownload },
-    });
+    notify(
+      "updates",
+      {
+        title: `CultForge ${l?.version} is available`,
+        body: `You have ${have}.`,
+        tone: "ok",
+        action: canInstall ? { label: "Install and restart", run: () => void installUpdate() } : { label: "Download", run: openDownload },
+      },
+      "launcher-update",
+    );
   }, 45_000);
 }
