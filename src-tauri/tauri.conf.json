@@ -2,7 +2,7 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "CultForge",
   "mainBinaryName": "cultforge",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "identifier": "com.cultforge.app",
   "build": {
     "frontendDist": "../dist",
