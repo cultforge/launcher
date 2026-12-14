@@ -2,11 +2,10 @@
  * Discord server widgets (the public widget.json Discord offers for servers
  * that enable it in Server Settings → Widget). Desktop goes through the
  * helper's `/discord/widget/{id}` proxy (v2 contract), with a direct fetch as
- * fallback; the browser preview shows a sample server.
+ * fallback.
  */
 import { useEffect, useState } from "react";
 import * as sc from "@/backend/sidecar";
-import { native } from "@/backend/tauri";
 
 export interface DiscordMember {
   id: string;
@@ -78,32 +77,6 @@ function mapWidget(raw: Record<string, unknown>): DiscordWidget {
   };
 }
 
-const SAMPLE: DiscordWidget = {
-  id: "000000000000000000",
-  name: "CultForge Community",
-  invite: undefined,
-  online: 214,
-  channels: [
-    { id: "v1", name: "🔊 Lounge", position: 0 },
-    { id: "v2", name: "⛏️ Survival crew", position: 1 },
-    { id: "v3", name: "🎵 Music", position: 2 },
-  ],
-  members: [
-    ["Mira", "online", "Minecraft", "v2"],
-    ["Kestrel", "dnd", "Minecraft", "v2"],
-    ["Juno", "idle", undefined, "v1"],
-    ["Pax", "online", "Minecraft"],
-    ["Orrin", "online", undefined, "v1"],
-    ["Sable", "online", "Spotify"],
-    ["Wren", "idle"],
-    ["Tamsin", "online", "Minecraft"],
-    ["Bram", "dnd"],
-    ["Lio", "online", undefined, "v3"],
-    ["Ezra", "online"],
-    ["Nyx", "online", "Minecraft"],
-  ].map(([username, status, game, channelId], i) => ({ id: `m${i}`, username: username as string, status: status as DiscordMember["status"], game, channelId })),
-};
-
 export class DiscordError extends Error {
   readonly code?: string;
   constructor(message: string, code?: string) {
@@ -113,10 +86,6 @@ export class DiscordError extends Error {
 }
 
 export async function fetchWidget(id: string): Promise<DiscordWidget> {
-  if (!native) {
-    await new Promise((r) => setTimeout(r, 350));
-    return { ...SAMPLE, id };
-  }
   try {
     return mapWidget(await sc.request<Record<string, unknown>>(`/discord/widget/${id}`));
   } catch (e) {

@@ -21,16 +21,6 @@ type Tone = "ok" | "neutral" | "bad";
 const NODE_TONE: Record<string, Tone> = { online: "ok", offline: "neutral", error: "bad", revoked: "bad" };
 const NODE_LABEL: Record<string, string> = { online: "Online", offline: "Offline", error: "Error", revoked: "Revoked" };
 
-/** Browser preview of the launcher-side states: `?relay=remote_off|old_agent`. */
-function previewOpen(): RemoteOpen {
-  const want = new URLSearchParams(window.location.search).get("relay");
-  if (want === "remote_off")
-    return { ok: false, status: 409, error: "remote_off", title: "Remote control is off on this node", message: "Turn it on in the node's Advanced settings (the CultAgent panel on that PC), then reload." };
-  if (want === "old_agent")
-    return { ok: false, status: 404, error: "old_agent", title: "This node's CultAgent is too old", message: "Update cf-agent on that PC to use the full controller remotely. Quick actions on the Nodes page still work." };
-  return { ok: false, status: 0, error: "desktop_only" };
-}
-
 function State({ icon, title, children, action }: { icon: ReactNode; title: string; children: ReactNode; action?: ReactNode }) {
   return (
     <div className="mx-auto max-w-[560px] px-6 pt-16">
@@ -71,7 +61,7 @@ export function RemoteController({ nodeId }: { nodeId: string }) {
   const connect = useCallback(
     async (fresh: boolean) => {
       setBusy(true);
-      const r = native ? await openRemote(nodeId, fresh) : previewOpen();
+      const r = native ? await openRemote(nodeId, fresh) : ({ ok: false, status: 0, error: "desktop_only" } as RemoteOpen);
       setOpen(r);
       setFrameLoaded(false);
       setFrame((f) => f + 1);

@@ -7,7 +7,7 @@
  * Browser preview: fake states, `?agent=stopped|missing|error` (default running).
  */
 import { create } from "zustand";
-import { call, native } from "@/backend/tauri";
+import { call } from "@/backend/tauri";
 
 export type LocalAgentState = "checking" | "running" | "stopped" | "missing" | "error";
 
@@ -42,14 +42,6 @@ function stateOf(p: Probe): LocalAgentState {
   return p.installed ? "stopped" : "missing";
 }
 
-function previewProbe(): Probe {
-  const want = new URLSearchParams(window.location.search).get("agent");
-  if (want === "missing") return { installed: false, running: false, port: 8720 };
-  if (want === "stopped") return { installed: true, running: false, port: 8720, configPath: "C:\\Users\\you\\AppData\\Local\\CultForge\\CultAgent\\config.yaml" };
-  if (want === "error") return { installed: true, running: false, port: 8720, error: "Another program is using port 8720" };
-  return { installed: true, running: true, port: Number(new URLSearchParams(window.location.search).get("agentPort")) || 8720, version: "0.2.3 (preview)" };
-}
-
 let probing: Promise<void> | null = null;
 
 /** Check the agent now. Concurrent calls share one probe. */
@@ -58,7 +50,7 @@ export function probeLocalAgent(): Promise<void> {
   useLocalAgent.setState({ busy: true });
   probing = (async () => {
     try {
-      const p = native ? await call<Probe>("cultagent_local_probe") : previewProbe();
+      const p = await call<Probe>("cultagent_local_probe");
       useLocalAgent.setState({ state: stateOf(p), port: p.port, version: p.version ?? undefined, configPath: p.configPath ?? undefined, error: p.error ?? undefined, checkedAt: Date.now() });
     } catch (e) {
       useLocalAgent.setState({ state: "error", error: e instanceof Error ? e.message : String(e), checkedAt: Date.now() });

@@ -8,7 +8,7 @@ import { GlobalModals } from "@/components/shell/GlobalModals";
 import { OfflineBanner } from "@/components/shell/OfflineBanner";
 import { Panels } from "@/components/shell/Panels";
 import { Rail } from "@/components/shell/Rail";
-import { previewSignIn, SignInScreen } from "@/components/shell/SignIn";
+import { SignInScreen } from "@/components/shell/SignIn";
 import { SessionDock } from "@/components/shell/SessionDock";
 import { Splash } from "@/components/shell/Splash";
 import { autoBackupOnStart } from "@/components/settings/CloudBackup";
@@ -27,7 +27,6 @@ import { ServersPage } from "@/pages/ServersPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { StorePage } from "@/pages/StorePage";
 import { useApp } from "@/stores/app";
-import { startEngine } from "@/stores/engine";
 import { startAccount } from "@/stores/account";
 import { startAdmin, useAdmin } from "@/stores/admin";
 import { startNative } from "@/stores/native";
@@ -77,7 +76,6 @@ export default function App() {
     el.dataset.platform = isMac ? "mac" : isLinux ? "linux" : "windows";
   }, [accent, surface, motionPref]);
 
-  useEffect(() => startEngine(), []);
   useEffect(() => {
     startNative();
     startSocialLive();
@@ -88,7 +86,6 @@ export default function App() {
     startAchievements();
     startLobbyFace();
     window.setTimeout(() => void autoBackupOnStart(), 20_000);
-    previewSignIn();
   }, []);
   useGlobalHotkeys();
 

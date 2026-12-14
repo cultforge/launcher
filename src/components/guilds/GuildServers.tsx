@@ -12,7 +12,9 @@ import { useGuilds } from "@/stores/guilds";
 import { freshLive, loadGuildLive, rawServerId, useActivity } from "@/stores/guildsActivity";
 import { checkServer, loadServerRecs, plainDescription, serverImage, useManage } from "@/stores/guildsManage";
 import { useServers } from "@/stores/servers";
+import { GuildGameStatsCard } from "@/components/standing/GameStats";
 import { GameLog, LiveSummary, Roster } from "./GameLog";
+import { GuildStart } from "./GuildStart";
 
 /** What the guild server says it takes to join, and whether this PC has it. */
 function JoinNeeds({ server }: { server: Server }) {
@@ -103,6 +105,7 @@ function GuildServerCard({ server, guild, onManage }: { server: Server; guild: G
               {onManage && (
                 <Button size="sm" variant="ghost" icon={<Settings2 className="size-3.5" />} onClick={onManage} aria-label={`Manage ${server.name}`} />
               )}
+              <GuildStart server={server} />
               <Button size="md" variant={build && !offline ? "primary" : "secondary"} disabled={offline} icon={<Play className="size-3.5 fill-current" />} onClick={() => playServer(server)}>
                 {build ? "Join" : "Get"}
               </Button>
@@ -163,6 +166,7 @@ export function GuildServersTab({ guild, onManage }: { guild: Guild; onManage?: 
           </Card>
         )}
       </div>
+      <GuildGameStatsCard guildId={guild.id} />
       {servers.length > 0 && <GameLog guild={guild} />}
     </div>
   );

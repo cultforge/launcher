@@ -26,7 +26,7 @@ import { native } from "@/backend/tauri";
 import { copy } from "@/lib/actions";
 import { cn } from "@/lib/cn";
 import { useApp } from "@/stores/app";
-import { useJobs } from "@/stores/jobs";
+import { desktopOnly } from "@/lib/instanceActions";
 import { installJava } from "@/stores/native";
 import { useNav, type Route, type SettingsSection } from "@/stores/nav";
 import { useSocial } from "@/stores/social";
@@ -174,13 +174,9 @@ function GameDefaults() {
 function Java() {
   const prefs = useUi((s) => s.prefs);
   const set = useUi((s) => s.setPref);
-  const enqueue = useJobs((s) => s.enqueue);
   const runtimes = useApp((s) => s.java);
   const missing = [21, 17, 8].filter((m) => !runtimes.some((j) => j.major === m));
-  const getJava = (major: number) =>
-    native
-      ? void installJava(major)
-      : enqueue({ kind: "java", title: `Java ${major} runtime`, detail: "Eclipse Temurin · managed", totalMB: 190, rate: 0.2, doneMsg: `Java ${major} installed` });
+  const getJava = (major: number) => (native ? void installJava(major) : desktopOnly("Installing Java"));
   return (
     <Section title="Java" hint="Minecraft needs Java. CultForge picks the right version for each build.">
       <Row title="Download Java when a build needs it" hint="Installs Temurin runtimes into CultForge's own folder.">

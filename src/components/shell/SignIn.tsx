@@ -10,8 +10,6 @@ import { cn } from "@/lib/cn";
 import { useAccount, type Provider } from "@/stores/account";
 import { useSocial } from "@/stores/social";
 
-/** Preview a state in the browser: ?signin=signed-out|waiting|needs-profile|remote-down|connecting */
-const forced = new URLSearchParams(window.location.search).get("signin");
 
 const PROVIDER_LABEL: Record<Provider, string> = { google: "Google", github: "GitHub" };
 
@@ -101,7 +99,7 @@ export function SignInScreen() {
   const hasCache = useSocial((s) => !!s.me.id);
 
   const down = status === "offline" || status === "remote-down";
-  const show = (native || !!forced) && !skipped && status !== "signed-in" && status !== "preview" && !((status === "connecting" || down) && hasCache);
+  const show = native && !skipped && status !== "signed-in" && status !== "preview" && !((status === "connecting" || down) && hasCache);
 
   return (
     <AnimatePresence>
@@ -246,23 +244,11 @@ export function SignInScreen() {
   );
 }
 
-/** Browser preview of a sign-in state (see `forced`). */
-export function previewSignIn() {
-  if (native || !forced) return;
-  useAccount.setState({
-    status: forced as never,
-    provider: "google",
-    authUrl: "https://example.invalid",
-    draft: { name: "Nova", handle: "nova" },
-  });
-  // Without a cached profile these states block the window, as on a first launch.
-  if (forced === "remote-down" || forced === "offline" || forced === "connecting") useSocial.setState((s) => ({ me: { ...s.me, id: "" } }));
-}
-
 /** Desktop pages that need an account show this instead when there's no session. */
 export function AccountGate({ icon, what, children }: { icon: ReactNode; what: string; children: ReactNode }) {
   const status = useAccount((s) => s.status);
-  if (!native || status === "signed-in" || status === "preview") return <>{children}</>;
+  if (!native) return <Empty className="h-full" icon={icon} title={`Sign in to see ${what}`} body="Accounts work in the CultForge desktop app." />;
+  if (status === "signed-in") return <>{children}</>;
   const down = status === "offline" || status === "remote-down" || status === "connecting";
   return (
     <Empty

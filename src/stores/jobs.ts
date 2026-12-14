@@ -1,8 +1,6 @@
 import { create } from "zustand";
 import type { Job } from "@/data/types";
 import { nb } from "@/backend/native";
-import { native } from "@/backend/tauri";
-import * as mock from "@/data/mock";
 import { uid } from "@/lib/rng";
 import { useApp } from "./app";
 import { toast, useUi } from "./ui";
@@ -16,7 +14,6 @@ interface JobsState {
   patch: (id: string, patch: Partial<Job>) => void;
   /** Finish a desktop job: done (with toast) or failed (with Retry). */
   settle: (id: string, result: { ok: true; msg?: string } | { ok: false; error: string }) => void;
-  tick: (dt: number) => void;
   pause: (id: string) => void;
   resume: (id: string) => void;
   cancel: (id: string) => void;
@@ -30,7 +27,7 @@ export const retryHandlers = new Map<string, () => void>();
 export const isActive = (j: Job) => j.state === "running" || j.state === "queued" || j.state === "paused";
 
 export const useJobs = create<JobsState>()((set, get) => ({
-  jobs: native ? [] : mock.jobs,
+  jobs: [],
 
   enqueue: (job) => {
     const id = uid("job");
@@ -46,52 +43,6 @@ export const useJobs = create<JobsState>()((set, get) => ({
     };
     set((s) => ({ jobs: [full, ...s.jobs] }));
     return id;
-  },
-
-  tick: (dt) => {
-    const finished: Job[] = [];
-    const failed: Job[] = [];
-    set((s) => {
-      const max = useUi.getState().prefs.concurrentDownloads;
-      let running = s.jobs.filter((j) => j.state === "running").length;
-      // Walk oldest first so the queue is fair.
-      const next = s.jobs
-        .slice()
-        .reverse()
-        .map((j): Job => {
-          if (!j.external && j.state === "queued" && running < max) {
-            running++;
-            return { ...j, state: "running", startedAt: Date.now() };
-          }
-          if (j.external || j.state !== "running") return j;
-          const p = Math.min(1, j.progress + j.rate * dt * (0.55 + Math.random() * 0.9));
-          if (j.failAt !== undefined && p >= j.failAt) {
-            const f: Job = { ...j, progress: j.failAt, state: "failed", error: j.failError, finishedAt: Date.now(), failAt: undefined };
-            failed.push(f);
-            return f;
-          }
-          if (p >= 1) {
-            const d: Job = { ...j, progress: 1, state: "done", finishedAt: Date.now() };
-            finished.push(d);
-            return d;
-          }
-          return { ...j, progress: p };
-        })
-        .reverse();
-      return { jobs: next };
-    });
-    for (const j of finished) {
-      useApp.getState().applyEffect(j.effect);
-      if (useUi.getState().panel !== "activity") toast({ title: j.doneMsg ?? `${j.title} finished`, tone: "ok" });
-    }
-    for (const j of failed) {
-      toast({
-        title: `${j.title} failed`,
-        body: j.error,
-        tone: "bad",
-        action: { label: "Retry", run: () => get().retry(j.id) },
-      });
-    }
   },
 
   patch: (id, patch) => set((s) => ({ jobs: s.jobs.map((j) => (j.id === id ? { ...j, ...patch } : j)) })),

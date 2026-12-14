@@ -121,16 +121,6 @@ export async function checkForUpdates(): Promise<UpdateStatus> {
   if (now === "checking" || now === "downloading" || now === "restarting") return now;
   useLauncherUpdate.setState({ status: "checking", error: undefined });
   const current = await appVersion();
-  if (!native) {
-    // Preview: no helper to ask. Report the bundled version as current.
-    await new Promise((r) => setTimeout(r, 600));
-    useLauncherUpdate.setState({
-      status: "current",
-      latest: { version: current, tag: current ? `v${current}` : null, binaryUrl: null, binaryName: null, pageUrl: RELEASES_PAGE, publishedAt: Date.now() - 6 * 86_400_000, prerelease: false, note: null },
-      checkedAt: Date.now(),
-    });
-    return "current";
-  }
   const [signed, api] = await Promise.all([
     checkSigned(),
     sc.send("api", "latest_community_launcher_version_and_binary_url", { os: OS }).then(toRelease, (e: unknown) => (e instanceof Error ? e : new Error(String(e)))),

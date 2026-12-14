@@ -11,7 +11,10 @@ UI-first rewrite of the CultForge launcher. Sibling of
   app, everything else too: builds, content, worlds, backups, Java, installs
   and launching (Rust backend ported from v2), plus sign-in, friends, DMs,
   notifications, guilds, guild build sync and servers (`client.py` helper).
-- **The browser preview** (`npm run dev`) always shows the sample world.
+- **The browser preview** (`npm run dev`) has no backend and no sample data:
+  pages show their empty states, account pages say to sign in in the desktop
+  app, and actions say they work in the desktop app (`desktopOnly` in
+  `lib/instanceActions.ts`). Only the Store is live (Modrinth).
 - **Visual rule:** Gen3 is a full overhaul. Do **not** port `cultkit.css`, v2
   themes, HeroUI skins, Phosphor icons or v2 `frags/**` layouts. Borrow v2
   **logic and API contracts** only.
@@ -43,8 +46,7 @@ Run: `npm run desktop` (Tauri window) · `npm run dev` (browser only, http://127
   Overview, Content, Worlds, Settings, Backups. Guild-managed builds lock their
   content and offer "Make a personal copy".
 - **One place for background work:** the Activity panel (Ctrl+J) shows every
-  download, install, sync, backup and Java job with retry/cancel (pause only
-  for simulated jobs).
+  download, install, sync, backup and Java job with retry/cancel.
   The title-bar ring shows overall progress.
 - **Running game = Session dock:** launch steps, timer, RAM/FPS, live log
   console with level filter, **Hold to stop**.
@@ -65,7 +67,7 @@ Run: `npm run desktop` (Tauri window) · `npm run dev` (browser only, http://127
 src/
   index.css                 tokens, accents, surfaces, base styles
   App.tsx                   shell layout + page switch (+ ?open= deep links)
-  data/types.ts, mock.ts    domain types and the mock world
+  data/types.ts             domain types
   stores/
     nav.ts                  Route union, go/replace/back, #/hash initial route
     ui.ts                   prefs (persisted), palette, panels, modals, toasts
@@ -73,7 +75,6 @@ src/
     jobs.ts                 Activity jobs (tick, effects, retry)
     session.ts              launch → running → stop, logs, stats
     social.ts guilds.ts servers.ts
-    engine.ts               simulated tick (browser preview only)
     catalog.ts              Store projects cache, details, install plans
     native.ts               desktop mode: hydrate from disk, progress events,
                             installs, backups, launch/stop/logs/playtime,
@@ -184,7 +185,7 @@ Goals in `patch_nodes/MX03.md` (the user's file; never commit it).
 - **Weekly challenges** (`src/lib/challenges.ts`): six goals that reset Monday 00:00 local, measured from sessions and backups only. Each pays XP once per week (`challengeLog`, "w<weekStart>:<id>"), added to the rank in `useMyRank`.
 - **LAN lobby size** (`useLobby.maxPlayers`, 2–16, persisted): `seatPeers()` seats reachable launchers first (hosts first, then earliest seen); the rest wait in a "Lobby full" row and move up when a seat frees. Purely local: nothing new in the beacon.
 - **Admin console**: see the section below.
-- **Gap-filling widgets** after the design references in `mock/test1-8.png` (inspiration only):
+- **Gap-filling widgets** after the user's design references (inspiration only, kept outside the repo):
   - `src/components/home/Mx03Widgets.tsx`: ChallengesWidget/ChallengeStrip, RecentDownloadsWidget (jobs), QuickActions, PlaytimeDonut, RecentUnlocks, BuildSwitchStrip (Play hero).
   - `src/components/friends/FriendsRail.tsx`: now playing, friend activity, guild chat, people you may know (sends the member user id as the friend-request target).
   - `src/components/servers/ServersRail.tsx`: featured server with event countdown, top servers, recently played.
@@ -209,9 +210,9 @@ Goals in `patch_nodes/MX03.md` (the user's file; never commit it).
 
 ## CultAgent controller (this PC) and remote node tools
 
-- **This PC**: Rust `cultagent_local.rs` (`cultagent_local_probe`, permission set `cultagent-local`) reads `local.bind_port` from the agent's config.yaml (`CULTAGENT_CONFIG`, else platformdirs `%LOCALAPPDATA%\CultForge\CultAgent`, `~/Library/Application Support/CultAgent`, `~/.config/CultAgent`; default 8720) and checks `GET /health` (`service: "cultagent-local"`) then `/v1/status` for the version. It runs in Rust because the panel's LocalOriginGuard answers 403 to a foreign `Origin`. Store: `stores/localAgent.ts`; UI: `components/agents/LocalAgent.tsx` ("This PC" card on Nodes; `#/servers/agent` frames `http://127.0.0.1:<port>/panel/dashboard?embed=1&theme=dark` under a launcher strip). Start hint is the real CLI, `cf-agent run`; not installed links docs.cultforge.com/cultagent/install. Preview: `?agent=stopped|missing|error`, `?agentPort=`.
+- **This PC**: Rust `cultagent_local.rs` (`cultagent_local_probe`, permission set `cultagent-local`) reads `local.bind_port` from the agent's config.yaml (`CULTAGENT_CONFIG`, else platformdirs `%LOCALAPPDATA%\CultForge\CultAgent`, `~/Library/Application Support/CultAgent`, `~/.config/CultAgent`; default 8720) and checks `GET /health` (`service: "cultagent-local"`) then `/v1/status` for the version. It runs in Rust because the panel's LocalOriginGuard answers 403 to a foreign `Origin`. Store: `stores/localAgent.ts`; UI: `components/agents/LocalAgent.tsx` ("This PC" card on Nodes; `#/servers/agent` frames `http://127.0.0.1:<port>/panel/dashboard?embed=1&theme=dark` under a launcher strip). Start hint is the real CLI, `cf-agent run`; not installed links docs.cultforge.com/cultagent/install.
 - **CSP**: `tauri.conf.json` now sets only `frame-src 'self' http://127.0.0.1:* http://localhost:* http://cfagent.localhost cfagent://localhost` (there was no CSP before; the last two are the relay scheme). `dangerousDisableAssetCspModification` stays on: otherwise Tauri adds `script-src`/`style-src` with the hash of index.html's inline style, which would block runtime-injected styles. No `connect-src`: the probe goes through IPC.
-- **Remote controller (relay)**: every node (Nodes list icon + "Open controller" in its detail) opens `#/servers/agent/<node id>` (`components/agents/RemoteAgent.tsx`, `stores/remoteAgent.ts`): the node's own panel framed from the `cfagent` scheme, `http://cfagent.localhost/panel/dashboard?embed=1&remote=1&theme=dark&cf_agent=<id>` on Windows (`cfagent://localhost/...` on macOS/Linux). Rust `cultagent_relay.rs` turns each request into `POST /v1/agents/{id}/relay` through the helper (`/send/api/relay_agent_request`, special-cased in client.py so it works without a manifest entry). The panel uses absolute paths (`/v1`, `/static/spa`, router basename `/panel`), so the scheme serves one node at a time: `cultagent_relay_open` pins it (only called for a node in your list) and checks `GET /v1/remote/policy` for the level or the reason it can't open (remote control off, offline, old agent…); `cf_agent` must match the pin. Paths: `/v1/`, `/panel`, `/static/spa/`, `/assets/` only, no traversal or encoded separators; bodies ≤ 1 MiB, 6 relays in flight. Static files are cached per node + path (+ ETag), Reload clears them. Every response is `no-store` with a CSP limited to its own origin (no workers, frames or foreign connects; framed only by the launcher); foreign `Origin` headers get 403; the iframe sandbox has no popups or top navigation. Relay errors become an in-frame page (HTML) or JSON for the panel's fetches. Browser preview: "Desktop only" note; `?relay=remote_off|old_agent` shows those states.
+- **Remote controller (relay)**: every node (Nodes list icon + "Open controller" in its detail) opens `#/servers/agent/<node id>` (`components/agents/RemoteAgent.tsx`, `stores/remoteAgent.ts`): the node's own panel framed from the `cfagent` scheme, `http://cfagent.localhost/panel/dashboard?embed=1&remote=1&theme=dark&cf_agent=<id>` on Windows (`cfagent://localhost/...` on macOS/Linux). Rust `cultagent_relay.rs` turns each request into `POST /v1/agents/{id}/relay` through the helper (`/send/api/relay_agent_request`, special-cased in client.py so it works without a manifest entry). The panel uses absolute paths (`/v1`, `/static/spa`, router basename `/panel`), so the scheme serves one node at a time: `cultagent_relay_open` pins it (only called for a node in your list) and checks `GET /v1/remote/policy` for the level or the reason it can't open (remote control off, offline, old agent…); `cf_agent` must match the pin. Paths: `/v1/`, `/panel`, `/static/spa/`, `/assets/` only, no traversal or encoded separators; bodies ≤ 1 MiB, 6 relays in flight. Static files are cached per node + path (+ ETag), Reload clears them. Every response is `no-store` with a CSP limited to its own origin (no workers, frames or foreign connects; framed only by the launcher); foreign `Origin` headers get 403; the iframe sandbox has no popups or top navigation. Relay errors become an in-frame page (HTML) or JSON for the panel's fetches. Browser preview: "Desktop only" note.
 - **Remote nodes** (cloud queue, LAUNCHER_V1_ALLOWLIST in cult_core2 `_agent_remote.py`): server menu adds status check, server.properties editor (`server.config.read/update`, hold to apply; the server checks keys), kick/ban (`server.player.kick/ban`), reinstall bound build (`builds.provision`); node menu adds node status, metrics and server list. Recent commands expand to show the node's result (`commandData`). Not allowed for the launcher by the cloud: backups, mods, playit/network, server.remove, files, logs beyond the console snapshot.
 
 ## Admin console
@@ -232,13 +233,11 @@ Goals in `patch_nodes/MX03.md` (the user's file; never commit it).
   mounted and inert; sections in `sections/`). Parsing of loose response
   shapes: `lib/adminParse.ts`; routes: `lib/adminApi.ts`; helper calls:
   `backend/admin.ts`.
-- Browser preview: a non-admin, unless the URL has `?admin=preview` (sample
-  data from `backend/adminMock.ts`, loaded lazily; `&console=users` opens a
-  section).
+- Browser preview: always a non-admin.
 
 ## Previewing
 
-- Deep link a page: `http://127.0.0.1:8892/#/home`, `#/space`, `#/guilds/chat/general`, `#/build/b-sky/content`,
+- Deep link a page: `http://127.0.0.1:8892/#/home`, `#/space`, `#/guilds/chat/general`, `#/build/<id>/content`,
   `#/store`, `#/store/p/<modrinth-slug>`, `#/guilds`, `#/friends/requests`,
   `#/settings/java`.
 - Open an overlay on load: `?open=palette|activity|notifications|messages|
@@ -247,8 +246,8 @@ Goals in `patch_nodes/MX03.md` (the user's file; never commit it).
 
 ## Backends
 
-**Two modes.** `npm run dev` in a browser uses the sample world (`data/mock.ts`)
-and the simulated engine. Inside Tauri (`npm run desktop`), `backend/tauri.ts`
+**Two modes.** `npm run dev` in a browser has no backend: stores stay empty.
+Inside Tauri (`npm run desktop`), `backend/tauri.ts`
 reports `native` and the stores load from disk instead. Every desktop branch
 lives in `stores/native.ts`; app/session actions call it when `native` is true.
 
@@ -356,5 +355,5 @@ Bump the version in `package.json`, `src-tauri/Cargo.toml`,
 ## Known lint warnings
 
 `npm run lint` reports 0 errors and some React Compiler hints (setState in
-effects for route→local state sync, `Date.now()` in render for mock times).
+effects for route→local state sync, `Date.now()` in render for relative times).
 They are harmless; clean them up when touching those files.

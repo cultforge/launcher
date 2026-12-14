@@ -127,29 +127,6 @@ const readDismissed = (): string[] => {
   }
 };
 
-const H = 3_600_000;
-const SAMPLE_UPDATES: HotUpdate[] = [
-  {
-    id: "hu-sample-1",
-    title: "Guild sync hotfix",
-    body: "Fixed guild builds that stopped halfway on slow connections. **Repair** any build that shows *Needs repair* and it will fetch only the missing files.",
-    severity: "warning",
-    channel: "hotfix",
-    links: [],
-    at: Date.now() - 5 * H,
-  },
-  {
-    id: "hu-sample-2",
-    title: "Weekend server maintenance",
-    body: "CultForge services restart on Saturday at 04:00 UTC for about 15 minutes. Local play keeps working.",
-    severity: "info",
-    channel: "announcement",
-    links: [],
-    at: Date.now() - 30 * H,
-  },
-];
-const SAMPLE_FEED: FeedCard[] = SAMPLE_UPDATES.map((u) => ({ id: u.id, kind: "global", title: u.title, preview: u.body.replace(/[*_`]/g, "").slice(0, 180), severity: u.severity, channel: u.channel, pinned: false, at: u.at }));
-
 const parseLinks = (v: unknown): HotUpdate["links"] =>
   Array.isArray(v)
     ? v
@@ -210,8 +187,8 @@ export const isBannerWorthy = (u: HotUpdate) => u.channel === "hotfix" || u.seve
  * detail view (helper `/updates`). Both need a session.
  */
 export const useCfNews = create<CfNewsState>((set, get) => ({
-  feed: native ? [] : SAMPLE_FEED,
-  updates: native ? [] : SAMPLE_UPDATES,
+  feed: [],
+  updates: [],
   status: native ? "idle" : "ready",
   fetchedAt: 0,
   dismissed: typeof localStorage === "undefined" ? [] : readDismissed(),

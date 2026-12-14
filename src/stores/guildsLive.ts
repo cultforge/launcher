@@ -726,7 +726,7 @@ function toSyncFile(f: Row): GuildSyncFile {
     sizeBytes: Number(f.size_bytes ?? f.sizeBytes ?? f.size) || 0,
     sha512: sc.str(hashes, "sha512") || sc.str(f, "sha512", "sha_512"),
     sha256: sc.str(hashes, "sha256") || sc.str(f, "sha256", "sha_256"),
-    environment: sc.str(f, "environment", "env") || "both",
+    environment: sc.str(f, "side", "environment", "env") || "both",
   };
 }
 
@@ -750,7 +750,8 @@ export async function fetchInstallManifest(r: GuildRelease): Promise<InstallMani
     throw new Error(`Couldn't load the file list: ${errMsg(e)}`);
   }
   const m = sc.objOf(raw, ["data", "manifest", "install_manifest"]);
-  const unavailable = (Array.isArray(m.unresolved) ? m.unresolved : []).map((u) => (typeof u === "string" ? u : sc.str((u ?? {}) as Row, "name", "slug", "ref") || sc.str(((u as Row)?.entry ?? {}) as Row, "name", "slug"))).filter(Boolean);
+  // Server-only entries the guild couldn't resolve don't concern this PC.
+  const unavailable = (Array.isArray(m.unresolved) ? m.unresolved : []).filter((u) => !isServerOnly(sc.str((u ?? {}) as Row, "side", "env"))).map((u) => (typeof u === "string" ? u : sc.str((u ?? {}) as Row, "name", "slug", "ref") || sc.str(((u as Row)?.entry ?? {}) as Row, "name", "slug"))).filter(Boolean);
   const files = sc.listOf(m, ["files", "items", "entries"]).map(toSyncFile);
   if (sc.str(m, "mode").toLowerCase() === "pending" || !files.length) {
     throw new Error(
@@ -837,6 +838,9 @@ export function toServerRef(r: ReleaseRef): Row {
   if (r.versionId) o.version_id = r.versionId;
   if (r.url) o.download_url = r.url;
   if (r.sha512) o.sha512 = r.sha512;
+  if (r.sha256) o.sha256 = r.sha256;
+  if (r.projectId) o.project_id = r.projectId;
+  if (r.clientSide && r.serverSide) Object.assign(o, { client_side: r.clientSide, server_side: r.serverSide });
   if (r.sizeBytes) o.size = r.sizeBytes;
   return o;
 }
@@ -914,9 +918,10 @@ export async function announceRelease(guildId: string, title: string, body: stri
   await sc.mutate("guilds", "create_guild_news", { guild_id: guildId, title, body, body_format: "markdown", is_published: true });
 }
 
-/** SHA-512 of a file in a local build (to find it on Modrinth). */
-export async function hashLocalFile(path: string): Promise<string> {
-  return (await nb.hashFile(path)).sha512.toLowerCase();
+/** SHA-512 (to find it on Modrinth) and SHA-256 of a file in a local build; both go into the published build. */
+export async function hashLocalFile(path: string): Promise<{ sha512: string; sha256: string }> {
+  const h = await nb.hashFile(path);
+  return { sha512: h.sha512.toLowerCase(), sha256: (h.sha256 ?? "").toLowerCase() };
 }
 
 /** Load guilds and servers whenever a session starts; clear them when it ends. Desktop only. */

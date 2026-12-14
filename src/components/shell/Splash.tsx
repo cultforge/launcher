@@ -42,7 +42,7 @@ export function Splash() {
   const motionPref = useUi((s) => s.prefs.motion);
   const phase = usePhase();
   const name = useSocial((s) => s.me.name);
-  const signedIn = useAccount((s) => s.status === "signed-in" || s.status === "preview");
+  const signedIn = useAccount((s) => s.status === "signed-in");
   const [shown, setShown] = useState(enabled);
   const [t, setT] = useState(0);
   const [start] = useState(() => performance.now());

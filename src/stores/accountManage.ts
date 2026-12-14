@@ -9,7 +9,6 @@
  *   handle, avatar    helper /auth/update_handle, /auth/update_avatar
  *   delete            helper /auth/delete_account (soft delete; the helper
  *                     clears the session and broadcasts session_cleared)
- * The preview simulates each step.
  */
 import { create } from "zustand";
 import * as sc from "@/backend/sidecar";
@@ -37,8 +36,8 @@ interface ManageState {
 }
 
 export const useAccountManage = create<ManageState>()(() => ({
-  providers: native ? null : ["google", "github"],
-  hasPassword: !native,
+  providers: null,
+  hasPassword: false,
   status: native ? "idle" : "ready",
   linking: null,
   busy: null,
@@ -67,11 +66,6 @@ export async function loadProviders() {
 
 export async function linkProvider(p: LinkProvider) {
   const label = LINK_PROVIDERS.find((x) => x.id === p)?.label ?? p;
-  if (!native) {
-    useAccountManage.setState((s) => ({ providers: [...new Set([...(s.providers ?? []), p])] }));
-    toast({ title: `${label} linked`, tone: "ok" });
-    return;
-  }
   setBusy(`link:${p}`);
   try {
     const redirect = `${await sc.origin()}/auth/callback`;
@@ -95,11 +89,6 @@ export async function unlinkProvider(p: LinkProvider) {
     toast({ title: `${label} is your only way to sign in`, body: "Link another account first.", tone: "warn" });
     return;
   }
-  if (!native) {
-    useAccountManage.setState((st) => ({ providers: (st.providers ?? []).filter((x) => x !== p) }));
-    toast({ title: `${label} unlinked` });
-    return;
-  }
   setBusy(`unlink:${p}`);
   try {
     await sc.mutate("auth", "unlink_oauth_provider", { provider: p }, "DELETE");
@@ -116,10 +105,6 @@ export async function unlinkProvider(p: LinkProvider) {
 export async function changePassword(current: string, next: string) {
   if (next.length < 8) throw new Error("Use at least 8 characters.");
   if (current === next) throw new Error("The new password is the same as the current one.");
-  if (!native) {
-    toast({ title: "Password updated", tone: "ok" });
-    return;
-  }
   setBusy("password");
   try {
     await sc.mutate("auth", "update_password", { old_password: await sha256Hex(current), new_password: await sha256Hex(next) });
@@ -139,10 +124,6 @@ export async function sendPasswordReset() {
     toast({ title: "No email on this account", body: "Link Google, GitHub, Discord or Microsoft to add one.", tone: "warn" });
     return;
   }
-  if (!native) {
-    toast({ title: "Check your email", body: `A reset link is on its way to ${email}.`, tone: "ok" });
-    return;
-  }
   setBusy("reset");
   try {
     await sc.mutate("auth", "password_forgot", { email });
@@ -156,10 +137,6 @@ export async function sendPasswordReset() {
 
 /** Revoke every session on every device, this one included. */
 export async function signOutEverywhere() {
-  if (!native) {
-    toast({ title: "Signed out everywhere" });
-    return;
-  }
   setBusy("logout-all");
   try {
     const o = sc.objOf(await sc.mutate("auth", "ct_logout_all"), []);
@@ -176,11 +153,6 @@ export async function signOutEverywhere() {
 export async function changeHandle(handle: string) {
   const h = handle.replace(/^@/, "").trim();
   if (!/^[A-Za-z0-9_.-]{3,50}$/.test(h)) throw new Error("3 to 50 letters, numbers, dots, dashes or underscores.");
-  if (!native) {
-    useSocial.setState((s) => ({ me: { ...s.me, handle: h } }));
-    toast({ title: `You're now @${h}`, tone: "ok" });
-    return;
-  }
   setBusy("handle");
   try {
     const r = await sc.request<{ status?: boolean; message?: string }>("/auth/update_handle", { method: "POST", body: { new_handle_name: h } });
@@ -219,14 +191,6 @@ async function squarePng(file: File): Promise<string> {
 
 /** Upload a new profile picture, or clear it with `null`. */
 export async function changeAvatar(file: File | null) {
-  if (!native) {
-    if (file) {
-      const dataUrl = await squarePng(file);
-      useSocial.setState((s) => ({ me: { ...s.me, avatar: dataUrl } }));
-    } else useSocial.setState((s) => ({ me: { ...s.me, avatar: undefined } }));
-    toast({ title: file ? "Profile picture updated" : "Profile picture removed", tone: "ok" });
-    return;
-  }
   setBusy("avatar");
   try {
     const body = file ? { avatar_base64: await squarePng(file), content_type: "image/png" } : { avatar_url: null };
@@ -244,10 +208,6 @@ export async function changeAvatar(file: File | null) {
 
 /** Delete (deactivate) the account. Throws a readable error; 409 means you still own guilds. */
 export async function deleteAccount(opts: { deleteOwnedGuilds: boolean }): Promise<void> {
-  if (!native) {
-    toast({ title: "Account deleted", body: "Preview only: nothing was removed.", tone: "warn" });
-    return;
-  }
   setBusy("delete");
   try {
     const r = await sc.request<{ status?: boolean; message?: string }>("/auth/delete_account", { method: "POST", body: { confirm: true, delete_owned_guilds: opts.deleteOwnedGuilds } });

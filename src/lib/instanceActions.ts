@@ -4,7 +4,7 @@ import { refreshContent } from "@/stores/native";
 import { toast } from "@/stores/ui";
 
 const err = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const desktopOnly = (what: string) => toast({ title: `${what} works in the desktop app`, body: "The browser preview uses sample builds." });
+export const desktopOnly = (what: string) => toast({ title: `${what} works in the desktop app`, body: "Open CultForge on your PC to use it." });
 
 export type ContentKind = "mods" | "resourcepacks" | "shaderpacks" | "datapacks";
 

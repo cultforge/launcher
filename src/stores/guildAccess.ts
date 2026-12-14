@@ -24,12 +24,7 @@ interface GuildAccessState {
   forGuilds: string;
 }
 
-const PREVIEW: Record<string, GuildAccess> = {
-  "g-ash": { owner: false, perms: ["agent.view", "agent.manage", "agent.command", "agent.console", "lobby.create", "lobby.invite"] },
-  "g-tide": { owner: false, perms: ["lobby.create"] },
-};
-
-export const useGuildAccess = create<GuildAccessState>()(() => ({ access: native ? {} : PREVIEW, forGuilds: "" }));
+export const useGuildAccess = create<GuildAccessState>()(() => ({ access: {}, forGuilds: "" }));
 
 /** Owner, or the permission itself (the guild owner holds every permission). */
 export function can(access: Record<string, GuildAccess>, guildId: string | undefined, perm: string): boolean {

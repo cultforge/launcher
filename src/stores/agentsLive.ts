@@ -258,75 +258,16 @@ export function nodeCaps(node: AgentNode, ctx: AgentCtx): NodeCaps {
   };
 }
 
-/* -------------------------------------------------------------- preview set */
-
-const MIN = 60_000;
-const T0 = Date.now();
-
-const MOCK_NODES: AgentNode[] = [
-  { id: "n-tower", ownerId: "u-me", name: "Nova's tower", platform: "windows", arch: "x86_64", version: "0.1.4", capabilities: ["server.start", "server.stop", "console"], status: "online", lastSeen: T0 - 9_000, created: T0 - 40 * 24 * 60 * MIN },
-  { id: "n-ash", ownerId: "u-kairo", guildId: "g-ash", name: "Ashen rack 01", platform: "linux", arch: "x86_64", version: "0.1.4", capabilities: ["server.start", "server.stop", "console", "playit"], status: "online", lastSeen: T0 - 4_000, created: T0 - 120 * 24 * 60 * MIN },
-  { id: "n-laptop", ownerId: "u-me", name: "Old laptop", platform: "linux", arch: "aarch64", version: "0.1.2", capabilities: [], status: "offline", lastSeen: T0 - 3 * 24 * 60 * MIN, created: T0 - 200 * 24 * 60 * MIN },
-];
-
-const MOCK_WORKLOADS: Record<string, AgentWorkload[]> = {
-  "n-tower": [{ id: "w-coop", nodeId: "n-tower", personalServerId: "s-coop", name: "Skyforge Co-op", localServerId: "skyforge", mc: "1.21.4", loader: "fabric", network: "playit", desired: "running", reported: "running", updated: T0 - 2 * MIN }],
-  "n-ash": [
-    { id: "w-ash", nodeId: "n-ash", guildId: "g-ash", guildServerId: "s-ash", name: "Ashen SMP", localServerId: "ashen-smp", mc: "1.20.1", loader: "forge", network: "direct", desired: "running", reported: "running", updated: T0 - MIN },
-    { id: "w-hard", nodeId: "n-ash", guildId: "g-ash", guildServerId: "s-hard", name: "Hardcore S3", localServerId: "hardcore-s3", mc: "1.21.1", loader: "neoforge", network: "direct", desired: "stopped", reported: "stopped", updated: T0 - 50 * MIN },
-  ],
-  "n-laptop": [],
-};
-
-const MOCK_BINDINGS: Record<string, AgentBinding[]> = {
-  "n-tower": [{ id: "b-1", nodeId: "n-tower", scope: "personal", personalServerId: "s-coop", workloadId: "w-coop", primary: true, revoked: false }],
-  "n-ash": [
-    { id: "b-2", nodeId: "n-ash", scope: "guild", guildId: "g-ash", guildServerId: "s-ash", workloadId: "w-ash", primary: true, revoked: false },
-    { id: "b-3", nodeId: "n-ash", scope: "guild", guildId: "g-ash", guildServerId: "s-hard", workloadId: "w-hard", primary: true, revoked: false },
-  ],
-  "n-laptop": [],
-};
-
-const MOCK_TELEMETRY: Record<string, AgentTelemetry> = {
-  "n-tower": { recordedAt: T0 - 12_000, metrics: { status: "online", version: "1.21.4", players: { online: 2, max: 6 }, cpu: { percent: 23 }, ram: { used_mb: 5300, total_mb: 32768 }, disk: { used_gb: 212, total_gb: 931 }, tps: 20, mspt: 11.6 } },
-  "n-ash": { recordedAt: T0 - 6_000, metrics: { status: "online", version: "1.20.1", players: { online: 21, max: 80 }, cpu: { percent: 61 }, ram: { used_mb: 11800, total_mb: 16384 }, disk: { used_gb: 140, total_gb: 480 }, tps: 19.4, mspt: 38.2 } },
-  "n-laptop": { metrics: {} },
-};
-
-const MOCK_COMMANDS: Record<string, AgentCommand[]> = {
-  "n-tower": [{ id: "c-1", nodeId: "n-tower", workloadId: "w-coop", action: "server.start", status: "succeeded", created: T0 - 64 * MIN, finished: T0 - 63 * MIN }],
-  "n-ash": [
-    { id: "c-2", nodeId: "n-ash", workloadId: "w-hard", action: "server.stop", status: "succeeded", created: T0 - 52 * MIN, finished: T0 - 51 * MIN },
-    { id: "c-3", nodeId: "n-ash", workloadId: "w-ash", action: "server.restart", status: "expired", error: "Command expired (agent offline or timed out).", created: T0 - 26 * 60 * MIN, finished: T0 - 26 * 60 * MIN + 2 * MIN },
-  ],
-  "n-laptop": [],
-};
-
-const MOCK_CONSOLE: Record<string, ConsoleSnap> = {
-  "w-ash": {
-    updatedAt: T0 - 20_000,
-    lines: [
-      "[12:01:04 INFO]: Starting minecraft server version 1.20.1",
-      "[12:01:19 INFO]: Done (14.92s)! For help, type \"help\"",
-      "[12:14:52 INFO]: Kairo joined the game",
-      "[12:15:33 INFO]: Mira joined the game",
-      "[12:31:07 WARN]: Can't keep up! Is the server overloaded? Running 2104ms or 42 ticks behind",
-      "[12:40:11 INFO]: Kairo has made the advancement [Diamonds!]",
-    ].map((t, i) => ({ key: `m${i}`, text: t, level: t.includes("WARN") ? "warn" : "info" })),
-  },
-  "w-coop": { updatedAt: T0 - 90_000, lines: [{ key: "c0", text: "[18:02:11 INFO]: Done (6.41s)! For help, type \"help\"", level: "info" }] },
-};
-
 export const useAgents = create<AgentsState>()(() => ({
-  nodes: native ? [] : MOCK_NODES,
+  nodes: [],
   loaded: !native,
   loading: false,
   error: null,
-  workloads: native ? {} : MOCK_WORKLOADS,
-  bindings: native ? {} : MOCK_BINDINGS,
-  commands: native ? {} : MOCK_COMMANDS,
-  telemetry: native ? {} : MOCK_TELEMETRY,
-  consoles: native ? {} : MOCK_CONSOLE,
+  workloads: {},
+  bindings: {},
+  commands: {},
+  telemetry: {},
+  consoles: {},
   inflight: {},
 }));
 
@@ -548,7 +489,6 @@ export interface CommandInput {
 /** Enqueue a command (start/stop/restart, console…). The caller has already asked for confirmation where it matters. */
 export async function runCommand(node: AgentNode, input: CommandInput): Promise<AgentCommand | null> {
   const confirm = HIGH_RISK.has(input.action);
-  if (!native) return simulate(node, input);
   try {
     const raw = await sc.mutate("api", "enqueue_command_for_a_node", {
       node_id: node.id,
@@ -574,7 +514,6 @@ export async function runCommand(node: AgentNode, input: CommandInput): Promise<
 
 /** Release a command the server is holding (`awaiting_confirm`). */
 export async function confirmCommand(node: AgentNode, cmd: AgentCommand) {
-  if (!native) return upsertCommand({ ...cmd, status: "queued", confirmToken: undefined });
   if (!cmd.confirmToken) {
     toast({ title: "This command can't be confirmed from here", body: "Its confirmation code was issued to whoever sent it.", tone: "warn" });
     return;
@@ -609,7 +548,6 @@ export interface PairingCode {
 
 /** A short-lived code for `cf-agent register --code <code>` on the machine to add. */
 export async function createPairing(guildId?: string): Promise<PairingCode | null> {
-  if (!native) return { code: "K7Q2-9XMD", expiresAt: Date.now() + 10 * MIN, guildId };
   try {
     const o = recordOf(await sc.mutate("api", "create_a_short-lived_pairing_code_for_cf-agent_claim", guildId ? { guild_id: guildId } : {})) ?? {};
     const code = text(o, "code");
@@ -631,7 +569,6 @@ export const DEVICE_LINK_URL = "https://cultforge.com/agent/link";
  */
 export async function approveDevice(userCode: string, guildId?: string): Promise<"approved" | "browser" | null> {
   const code = userCode.trim().toUpperCase();
-  if (!native) return "approved";
   try {
     await sc.request(`/send/api/${encodeURIComponent("approve_a_pending_device_login_(browser_/_launcher)")}`, { method: "POST", body: { user_code: code, ...(guildId ? { guild_id: guildId } : {}) } });
     void loadNodes();
@@ -647,11 +584,6 @@ export async function approveDevice(userCode: string, guildId?: string): Promise
 }
 
 export async function revokeNode(node: AgentNode) {
-  if (!native) {
-    useAgents.setState((s) => ({ nodes: s.nodes.map((n) => (n.id === node.id ? { ...n, status: "revoked" } : n)) }));
-    toast({ title: `${node.name} can no longer sign in`, tone: "ok" });
-    return;
-  }
   try {
     await sc.mutate("api", "revoke_agent_credentials", { node_id: node.id });
     toast({ title: `${node.name} can no longer sign in`, body: "Pair it again to bring it back.", tone: "ok" });
@@ -663,10 +595,6 @@ export async function revokeNode(node: AgentNode) {
 
 export async function detachNode(node: AgentNode) {
   if (!node.guildId) return;
-  if (!native) {
-    useAgents.setState((s) => ({ nodes: s.nodes.map((n) => (n.id === node.id ? { ...n, guildId: undefined } : n)) }));
-    return;
-  }
   try {
     await sc.mutate("api", "detach_an_agent_node_from_a_guild", { guild_id: node.guildId, node_id: node.id });
     toast({ title: `${node.name} left the guild`, tone: "ok" });
@@ -695,7 +623,6 @@ async function bindingCall(label: string, run: () => Promise<unknown>, nodeId: s
 }
 
 export function bindServer(node: AgentNode, t: BindTarget, primary: boolean, serverName: string) {
-  if (!native) return mockBind(node, t, primary);
   return bindingCall(
     `${serverName} now runs on ${node.name}`,
     () =>
@@ -707,10 +634,6 @@ export function bindServer(node: AgentNode, t: BindTarget, primary: boolean, ser
 }
 
 export function unbindServer(node: AgentNode, t: BindTarget, serverName: string) {
-  if (!native) {
-    useAgents.setState((s) => ({ bindings: { ...s.bindings, [node.id]: (s.bindings[node.id] ?? []).filter((b) => (t.kind === "guild" ? b.guildServerId : b.personalServerId) !== t.serverId) } }));
-    return Promise.resolve();
-  }
   return bindingCall(
     `${serverName} is no longer bound to ${node.name}`,
     () =>
@@ -722,10 +645,6 @@ export function unbindServer(node: AgentNode, t: BindTarget, serverName: string)
 }
 
 export function makePrimary(node: AgentNode, t: BindTarget, serverName: string) {
-  if (!native) {
-    useAgents.setState((s) => ({ bindings: { ...s.bindings, [node.id]: (s.bindings[node.id] ?? []).map((b) => ((t.kind === "guild" ? b.guildServerId : b.personalServerId) === t.serverId ? { ...b, primary: true } : b)) } }));
-    return Promise.resolve();
-  }
   return bindingCall(
     `${node.name} is now the primary node for ${serverName}`,
     () =>
@@ -734,56 +653,6 @@ export function makePrimary(node: AgentNode, t: BindTarget, serverName: string) 
         : sc.mutate("api", "set_primary_agent_for_a_personal_server", { server_id: t.serverId, node_id: node.id }, "PUT"),
     node.id,
   );
-}
-
-/* -------------------------------------------------------------- preview sim */
-
-function mockBind(node: AgentNode, t: BindTarget, primary: boolean) {
-  const id = `b-${Math.random().toString(36).slice(2, 7)}`;
-  const wl = `w-${Math.random().toString(36).slice(2, 7)}`;
-  useAgents.setState((s) => ({
-    bindings: { ...s.bindings, [node.id]: [...(s.bindings[node.id] ?? []), { id, nodeId: node.id, scope: t.kind, guildId: t.guildId, guildServerId: t.kind === "guild" ? t.serverId : undefined, personalServerId: t.kind === "personal" ? t.serverId : undefined, workloadId: wl, primary, revoked: false }] },
-    workloads: { ...s.workloads, [node.id]: [...(s.workloads[node.id] ?? []), { id: wl, nodeId: node.id, guildId: t.guildId, guildServerId: t.kind === "guild" ? t.serverId : undefined, personalServerId: t.kind === "personal" ? t.serverId : undefined, name: "New server", network: "direct", desired: "stopped", reported: "stopped" }] },
-  }));
-  return Promise.resolve();
-}
-
-/** What the preview's fake node answers (shaped like cf-agent's dispatch result). */
-const PREVIEW_RESULT: Record<string, Row> = {
-  "server.status": { ok: true, data: { state: "running", pid: 18244, uptime_seconds: 5400, players_online: 2 } },
-  "node.status": { ok: true, data: { running: true, servers: 1, network: "playit" } },
-  "server.list": { ok: true, data: { servers: [{ id: "skyforge", name: "Skyforge Co-op", state: "running", port: 25565 }] } },
-  "server.config.read": {
-    ok: true,
-    data: { properties: { motd: "Skyforge Co-op", "max-players": "6", difficulty: "normal", gamemode: "survival", pvp: "true", "white-list": "true", "view-distance": "10", "simulation-distance": "8", "spawn-protection": "16", "online-mode": "true", "rcon.password": "[redacted]" } },
-  },
-};
-
-function simulate(node: AgentNode, input: CommandInput): AgentCommand {
-  const cmd: AgentCommand = { id: `c-${Math.random().toString(36).slice(2, 8)}`, nodeId: node.id, workloadId: input.workloadId, action: input.action, status: "queued", created: Date.now() };
-  upsertCommand(cmd);
-  useAgents.setState((s) => ({ inflight: { ...s.inflight, [cmd.id]: true } }));
-  window.setTimeout(() => upsertCommand({ ...cmd, status: "dispatched" }), 900);
-  window.setTimeout(() => {
-    const done = { ...cmd, status: node.status === "online" ? "succeeded" : "expired", finished: Date.now(), error: node.status === "online" ? undefined : "Command expired (agent offline or timed out).", result: node.status === "online" ? (PREVIEW_RESULT[input.action] ?? { ok: true }) : undefined };
-    upsertCommand(done);
-    useAgents.setState((s) => {
-      const inflight = { ...s.inflight };
-      delete inflight[cmd.id];
-      const state = input.action === "server.stop" ? "stopped" : input.action === "server.start" || input.action === "server.restart" ? "running" : null;
-      if (!state || done.status !== "succeeded" || !input.workloadId) return { inflight };
-      return { inflight, workloads: { ...s.workloads, [node.id]: (s.workloads[node.id] ?? []).map((w) => (w.id === input.workloadId ? { ...w, desired: state, reported: state, updated: Date.now() } : w)) } };
-    });
-    if (input.action === "server.console.execute" && input.workloadId) {
-      const wl = input.workloadId;
-      useAgents.setState((s) => {
-        const snap = s.consoles[wl] ?? { lines: [] };
-        return { consoles: { ...s.consoles, [wl]: { updatedAt: Date.now(), lines: [...snap.lines, { key: `x${Date.now()}`, text: `> ${String(input.payload?.command ?? "")}`, level: "info" }] } } };
-      });
-    }
-    if (done.status === "expired") toast({ title: `${actionLabel(cmd.action)} didn't go through`, body: done.error, tone: "bad" });
-  }, 2600);
-  return cmd;
 }
 
 /* -------------------------------------------------------------------- start */

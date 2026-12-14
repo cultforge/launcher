@@ -9,14 +9,12 @@
  * - nothing security-relevant is persisted (only the last open section);
  * - mutations need an active step-up capability; a 401/403 drops it.
  *
- * Browser preview: admin only with `?admin=preview` (mock data, see
- * `backend/adminMock.ts`), otherwise a non-admin.
+ * Browser preview: always a non-admin.
  */
 import { create } from "zustand";
 import { native } from "@/backend/tauri";
 import { SidecarError } from "@/backend/sidecar";
 import {
-  adminPreview,
   adminRequest,
   fetchCatalog,
   fetchWhoami,
@@ -104,8 +102,6 @@ interface AdminState {
   /** null = not checked yet. Only `true` shows anything. */
   isAdmin: boolean | null;
   checking: boolean;
-  /** Mock session in the browser preview. */
-  preview: boolean;
   roles: string[];
   userId: string | null;
   handle: string | null;
@@ -172,11 +168,9 @@ const CLEARED = {
 let generation = 0;
 let expiryTimer = 0;
 
-/** The account is signed in for real (desktop), or the preview runs with ?admin=preview. */
+/** The account is signed in for real (desktop). */
 function accountReady(): boolean {
-  const status = useAccount.getState().status;
-  if (adminPreview) return status === "preview" || status === "signed-in";
-  return native && status === "signed-in";
+  return native && useAccount.getState().status === "signed-in";
 }
 
 const currentAccount = () => useSocial.getState().me.id || null;
@@ -201,7 +195,6 @@ function scheduleExpiry(at: number | null) {
 export const useAdmin = create<AdminState>()((set, get) => ({
   ...CLEARED,
   isAdmin: null,
-  preview: adminPreview,
   section: savedSection(),
 
   refresh: async () => {
@@ -382,7 +375,7 @@ let started = false;
 export function startAdmin() {
   if (started) return;
   started = true;
-  if (!native && !adminPreview) {
+  if (!native) {
     useAdmin.setState({ isAdmin: false });
     return;
   }
@@ -419,28 +412,5 @@ export function startAdmin() {
     if (accountReady()) void useAdmin.getState().refresh();
   }, RECHECK_MS);
 
-  if (accountReady()) {
-    void useAdmin
-      .getState()
-      .refresh()
-      .then((ok) => {
-        // Preview deep link: ?admin=preview&console=users opens the console on a section,
-        // console=user:<id> / guild:<id> on an entity page.
-        const want = new URLSearchParams(window.location.search).get("console");
-        if (ok && adminPreview && want !== null) {
-          const a = useAdmin.getState();
-          const m = /^(user|guild):(.+)$/.exec(want);
-          if (m) {
-            a.setSection(m[1] === "user" ? "users" : "guilds");
-            useAdmin.getState().openEntity({ kind: m[1] as AdminEntity["kind"], id: m[2] });
-            useAdmin.setState({ history: [] });
-          } else {
-            const s = asSection(want);
-            if (s) a.setSection(s);
-            useAdmin.setState({ history: [] });
-          }
-          useAdmin.getState().setOpen(true);
-        }
-      });
-  }
+  if (accountReady()) void useAdmin.getState().refresh();
 }

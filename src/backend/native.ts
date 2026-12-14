@@ -158,7 +158,7 @@ export const nb = {
   startModrinthInstall: (plan: { jobId: string; buildId: string; buildLocation: string; cacheRoot: string; items: InstallItem[] }) =>
     call<string>("start_modrinth_install", { plan }),
   cancelDownload: (jobId: string) => call<void>("cancel_download", { jobId }),
-  hashFile: (path: string) => call<{ sha1: string; sha512: string }>("content_hash_file", { path }),
+  hashFile: (path: string) => call<{ sha1: string; sha512: string; sha256: string }>("content_hash_file", { path }),
 
   listBackups: (buildId: string) => call<BackupInfo[]>("list_build_backups", { buildId }),
   createBackup: (buildId: string, worldsOnly: boolean) => call<BackupInfo>("create_build_backup", { buildId, worldsOnly }),

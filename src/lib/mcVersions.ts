@@ -2,12 +2,11 @@
  * Minecraft and mod loader versions for the New build dialog. Desktop asks
  * the Rust backend: `list_mojang_versions` (Mojang's version manifest) and
  * `list_loader_versions` (Fabric/Quilt meta, Forge and NeoForge maven). The
- * browser preview uses the sample lists.
+ * browser preview has no backend and shows the error state.
  */
 import { useCallback, useEffect, useState } from "react";
 import { javaForMc, nb, type LoaderVersion } from "@/backend/native";
-import { call, native } from "@/backend/tauri";
-import { javaFor as sampleJava, loaderVersions as sampleLoader, MC_RELEASES, MC_SNAPSHOTS } from "@/data/mock";
+import { call } from "@/backend/tauri";
 import type { Loader } from "@/data/types";
 
 interface MojangVersion {
@@ -49,11 +48,10 @@ const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function useMcVersions(): McVersions {
   const [state, setState] = useState<Omit<McVersions, "retry">>(() =>
-    !native ? { releases: MC_RELEASES, snapshots: MC_SNAPSHOTS, status: "ready" } : manifestValue ? { ...manifestValue, status: "ready" } : { releases: [], snapshots: [], status: "loading" },
+    manifestValue ? { ...manifestValue, status: "ready" } : { releases: [], snapshots: [], status: "loading" },
   );
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (!native) return;
     let live = true;
     loadManifest()
       .then((v) => live && setState({ ...v, status: "ready" }))
@@ -88,10 +86,6 @@ export function useLoaderVersion(loader: Loader, mc: string): LoaderChoice {
       setState({ status: "ready", pick: loader === "vanilla" ? mc : undefined, count: 0 });
       return;
     }
-    if (!native) {
-      setState({ status: "ready", pick: sampleLoader(loader, mc).recommended, count: 1 });
-      return;
-    }
     const key = `${loader}:${mc}`;
     let p = loaderCache.get(key);
     if (!p) {
@@ -111,7 +105,6 @@ export function useLoaderVersion(loader: Loader, mc: string): LoaderChoice {
 
 /** Java major a version needs (snapshots use the newest). */
 export function javaFor(mc: string): number {
-  if (!native) return sampleJava(mc);
   if (!/^\d+\.\d+/.test(mc)) return 21;
   return javaForMc(mc);
 }

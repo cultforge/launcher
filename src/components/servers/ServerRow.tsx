@@ -12,6 +12,7 @@ import { useApp } from "@/stores/app";
 import { useGuilds } from "@/stores/guilds";
 import { useServers } from "@/stores/servers";
 import { useSession } from "@/stores/session";
+import { GuildStart } from "@/components/guilds/GuildStart";
 import { LiveStrip } from "./LiveShare";
 
 /**
@@ -130,6 +131,7 @@ export function ServerRow({ server, onManage, discovered }: { server: Server; on
                   {release ? `${release.name} ${release.version}` : `${LOADER_LABEL[server.loader]} ${server.mc}`}
                   {build ? <span className="text-ok"> · you have it</span> : release ? <span className="text-warn"> · not installed</span> : null}
                 </div>
+                {server.scope === "guild" && <GuildStart server={server} className="mt-2" />}
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {server.tags.map((t) => (
                     <Chip key={t}>{t}</Chip>

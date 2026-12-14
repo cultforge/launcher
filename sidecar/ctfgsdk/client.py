@@ -196,6 +196,30 @@ class Client:
         )
         # CultAgent control-plane (api host) + guild-scoped listing.
         self._ensure_api_command("list_my_cultagent_nodes", "/v1/agents", "get")
+        # Guild members start agent-hosted guild servers; synced player stats (2026-12-15).
+        self._ensure_api_command(
+            "guild_server_start_state_for_members",
+            "/v1/guilds/{guild_id}/servers/{server_id}/power",
+            "get",
+        )
+        self._ensure_api_command(
+            "start_guild_server_as_member",
+            "/v1/guilds/{guild_id}/servers/{server_id}/start",
+            "post",
+        )
+        self._ensure_api_command(
+            "synced_player_stats_and_unlocks",
+            "/v1/profile/{identifier}/game-stats",
+            "get",
+        )
+        self._ensure_api_command(
+            "set_my_synced_stats_visibility", "/v1/profile/me/game-stats", "patch"
+        )
+        self._ensure_api_command(
+            "guild_player_stats_from_agent_servers",
+            "/v1/guilds/{guild_id}/game-stats",
+            "get",
+        )
         self._ensure_api_command(
             "create_a_short-lived_pairing_code_for_cf-agent_claim",
             "/v1/agents/pairing",

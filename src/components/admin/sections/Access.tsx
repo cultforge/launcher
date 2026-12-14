@@ -56,7 +56,6 @@ export function AccessSection() {
   const catalogError = useAdmin((s) => s.catalogError);
   const refresh = useAdmin((s) => s.refresh);
   const loadCatalog = useAdmin((s) => s.loadCatalog);
-  const preview = useAdmin((s) => s.preview);
   const { state, expiresAt, left } = useCapability(5_000);
   const [filter, setFilter] = useState("");
   const [kind, setKind] = useState<"all" | "read" | "write">("all");
@@ -121,7 +120,6 @@ export function AccessSection() {
                         {r}
                       </StatusPill>
                     ))}
-                    {preview && <StatusPill tone="info">sample session</StatusPill>}
                   </span>,
                 ],
                 ["Last check", <RelTime key="c" at={checkedAt} empty="Just now" />],

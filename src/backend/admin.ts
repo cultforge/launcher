@@ -11,16 +11,11 @@
  *   GET  /admin/catalog  → { data: [{ method, path, mutate }], auth }
  *   POST /admin/request  ← { method, path, query, body }
  *
- * The browser preview has no helper. With `?admin=preview` in the URL it
- * answers from `adminMock.ts` (clearly sample data) so the console can be
- * looked at; without it the preview is a non-admin.
+ * The browser preview has no helper, so it is always a non-admin.
  */
 import { native } from "./tauri";
 import { request, SidecarError } from "./sidecar";
 import { asRecord, unwrapAdminData, type Rec } from "@/lib/adminParse";
-
-/** Browser preview with `?admin=preview`: mock staff session. Never true in the desktop app. */
-export const adminPreview = !native && typeof window !== "undefined" && new URLSearchParams(window.location.search).get("admin") === "preview";
 
 export interface CatalogEntry {
   method: string;
@@ -67,8 +62,6 @@ export interface AdminCall {
 /** 401/403 from a staff call: the capability expired (or admin was revoked). */
 export const isCapabilityError = (e: unknown) => e instanceof SidecarError && (e.status === 401 || e.status === 403);
 
-const mock = () => import("./adminMock");
-
 /** Seconds or ms epoch → ms. */
 const epochMs = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? (v < 1e12 ? v * 1000 : v) : null);
 
@@ -109,21 +102,19 @@ export function parseWhoami(raw: unknown): Whoami {
 }
 
 export async function fetchWhoami(): Promise<Whoami> {
-  if (adminPreview) return parseWhoami(await (await mock()).mockWhoami());
   if (!native) throw new SidecarError("No helper in the browser preview", 0);
   return parseWhoami(await request<unknown>("/admin/whoami"));
 }
 
 export async function postStepUp(): Promise<LocalCapability> {
-  if (adminPreview) return parseLocal(asRecord(await (await mock()).mockStepUp())?.local);
   if (!native) throw new SidecarError("No helper in the browser preview", 0);
   const raw = asRecord(await request<unknown>("/admin/step-up", { method: "POST" })) ?? {};
   return parseLocal(raw.local ?? asRecord(raw.data)?.local);
 }
 
 export async function fetchCatalog(): Promise<{ entries: CatalogEntry[]; auth: CatalogAuth }> {
-  const raw = adminPreview ? await (await mock()).mockCatalog() : native ? await request<unknown>("/admin/catalog") : null;
-  if (raw === null) throw new SidecarError("No helper in the browser preview", 0);
+  if (!native) throw new SidecarError("No helper in the browser preview", 0);
+  const raw = await request<unknown>("/admin/catalog");
   const top = asRecord(raw) ?? {};
   const list = unwrapAdminData<unknown>(raw);
   const entries = (Array.isArray(list) ? list : [])
@@ -145,7 +136,6 @@ export async function fetchCatalog(): Promise<{ entries: CatalogEntry[]; auth: C
 /** One staff call through the helper's catalog-guarded proxy. */
 export async function adminRequest(c: AdminCall): Promise<unknown> {
   const call = { method: c.method.toUpperCase(), path: c.path, query: c.query, body: c.body };
-  if (adminPreview) return (await mock()).mockRequest(call);
   if (!native) throw new SidecarError("No helper in the browser preview", 0);
   return request<unknown>("/admin/request", { method: "POST", body: call });
 }

@@ -8,6 +8,7 @@ import { WatchingEyes } from "@/components/head/Eyes";
 import { Cover } from "@/components/ui/Art";
 import { Button } from "@/components/ui/Button";
 import { Avatar, Chip } from "@/components/ui/kit";
+import { GameStatsCard } from "@/components/standing/GameStats";
 import { FeaturedStrip, ServerAchievements, ServerTitles, StandingCard, TierChip } from "@/components/standing/Standing";
 import { Modal, ModalHeader } from "@/components/ui/Overlay";
 import { RankEmblem, RankLadder, tierBackdrop } from "@/components/ui/Rank";
@@ -438,6 +439,7 @@ export function SpacePage({ route }: { route: SpaceRoute }) {
                 <div className="col-span-12 space-y-5 lg:col-span-4">
                   <TierCard rank={myRank} onLadder={() => setLadder(true)} />
                   {myCard && <StandingCard card={myCard} mine />}
+                  <GameStatsCard userId="me" />
                   <PlaytimeDonut />
                 </div>
                 <div className="col-span-12 lg:col-span-8">
@@ -545,8 +547,9 @@ function VisitorBody({ remoteId, name, state, lan }: { remoteId: string | null; 
   const got = card.achievements.map((a) => ({ a, def: catalog.find((x) => x.id === a.id) }));
   return (
     <div className="grid grid-cols-12 gap-5">
-      <div className="col-span-12 lg:col-span-4">
+      <div className="col-span-12 space-y-5 lg:col-span-4">
         <StandingCard card={card} />
+        <GameStatsCard userId={remoteId} name={name} />
       </div>
       <div className="col-span-12 lg:col-span-8">
         <div className="mb-2 text-[12px] font-semibold uppercase tracking-[0.08em] text-fg-3">CultForge achievements</div>

@@ -14,7 +14,6 @@ import type { Server } from "@/data/types";
 import { asRow, dataOf, errText, listOf, num, rawServerId, recordOf, statusOf, strings, text, time, type Row } from "@/lib/apiRows";
 import { onSession } from "./account";
 import { hydrateServers } from "./guildsLive";
-import { useServers } from "./servers";
 import { useSocial } from "./social";
 import { toast } from "./ui";
 
@@ -213,63 +212,10 @@ function toLive(o: Row | null): LiveSnap | null {
   };
 }
 
-/* -------------------------------------------------------------- preview set */
-
-const NOW = Date.now();
-function mockDetail(s: Server): PersonalServerDetail {
-  const [host, port] = s.address.split(":");
-  return {
-    id: s.id,
-    ownerId: "u-me",
-    name: s.name,
-    description: s.motd,
-    address: host,
-    port: Number(port) || 25565,
-    effective: s.address,
-    tunnel: s.region === "Tunnel",
-    requiredBuild: s.mc,
-    themeColor: "#7A2CFF",
-    active: s.status !== "offline",
-    visibility: s.id === "s-coop" ? "unlisted" : "private",
-    joinPolicy: s.id === "s-coop" ? "friends" : "allowlist",
-    allowIds: [],
-    allowNames: s.id === "s-week" ? ["kairo", "mira.exe"] : [],
-    denyIds: [],
-    preferredNode: s.id === "s-coop" ? "n-tower" : undefined,
-  };
-}
-
-const MOCK_LIVE: Record<string, LiveEntry> = {
-  "s-coop": {
-    visibility: "full",
-    state: "running",
-    version: "1.21.4",
-    players: 2,
-    max: 6,
-    tps: 20,
-    mspt: 11.6,
-    world: "Sky islands",
-    roster: [
-      { key: "p1", name: "Nova", ping: 4, gamemode: "survival", dimension: "overworld", userId: "u-me" },
-      { key: "p2", name: "Kairo", ping: 38, gamemode: "survival", dimension: "the_nether", userId: "f-kairo" },
-    ],
-    events: [
-      { id: "e1", type: "advancement", player: "Kairo", at: NOW - 4 * 60_000, text: "Kairo made the advancement Hot Stuff" },
-      { id: "e2", type: "join", player: "Kairo", at: NOW - 22 * 60_000, text: "Kairo joined" },
-      { id: "e3", type: "death", player: "Nova", at: NOW - 41 * 60_000, text: "Nova died (fall)" },
-    ],
-    recordedAt: NOW - 8_000,
-  },
-};
-
-const MOCK_DISCOVERED: Server[] = [
-  { id: "public:ps-ember", name: "Emberfall Vanilla+", address: "emberfall.cultforge.link", scope: "public", region: "Tunnel", ping: 64, players: 7, max: 20, status: "online", mc: "1.21.4", loader: "vanilla", tags: ["Community"], motd: "Small friendly survival · datapacks only", favorite: false, history: Array(24).fill(6), hue: 24 },
-];
-
 export const usePersonal = create<PersonalState>()(() => ({
   details: {},
-  live: native ? {} : MOCK_LIVE,
-  discovered: native ? [] : MOCK_DISCOVERED,
+  live: {},
+  discovered: [],
   discoverLoaded: !native,
   discoverLoading: false,
 }));
@@ -278,12 +224,6 @@ export const usePersonal = create<PersonalState>()(() => ({
 
 export async function loadDetail(serverId: string): Promise<PersonalServerDetail | null> {
   const id = rawServerId(serverId);
-  if (!native) {
-    const s = useServers.getState().servers.find((x) => x.id === serverId);
-    const d = usePersonal.getState().details[id] ?? (s ? mockDetail(s) : null);
-    if (d) usePersonal.setState((st) => ({ details: { ...st.details, [id]: d } }));
-    return d;
-  }
   try {
     const d = toDetail(recordOf(await sc.send("api", "get_personal_server", { server_id: id })));
     if (d) usePersonal.setState((st) => ({ details: { ...st.details, [id]: d } }));
@@ -326,21 +266,6 @@ export interface ServerSettings {
 
 export async function updateServer(serverId: string, fields: ServerSettings): Promise<boolean> {
   const id = rawServerId(serverId);
-  if (!native) {
-    usePersonal.setState((s) => {
-      const d = s.details[id];
-      if (!d) return s;
-      return {
-        details: {
-          ...s.details,
-          [id]: { ...d, name: fields.name ?? d.name, description: fields.description ?? d.description, address: fields.server_address ?? d.address, port: fields.port ?? d.port, requiredBuild: fields.required_build ?? d.requiredBuild, active: fields.is_active ?? d.active, visibility: fields.visibility ?? d.visibility, joinPolicy: fields.join_policy ?? d.joinPolicy },
-        },
-      };
-    });
-    useServers.setState((s) => ({ servers: s.servers.map((x) => (x.id === serverId ? { ...x, name: fields.name ?? x.name, motd: fields.description ?? x.motd } : x)) }));
-    toast({ title: "Saved", tone: "ok" });
-    return true;
-  }
   try {
     const d = toDetail(recordOf(await sc.mutate("api", "update_personal_server", { server_id: id, ...fields }, "PATCH")));
     if (d) usePersonal.setState((s) => ({ details: { ...s.details, [id]: d } }));
@@ -362,15 +287,6 @@ export interface AclInput {
 
 export async function updateAcl(serverId: string, acl: AclInput): Promise<boolean> {
   const id = rawServerId(serverId);
-  if (!native) {
-    usePersonal.setState((s) => {
-      const d = s.details[id];
-      if (!d) return s;
-      const deny = acl.denylist_user_ids ?? d.denyIds.filter((x) => x !== acl.remove_deny_user_id);
-      return { details: { ...s.details, [id]: { ...d, allowIds: acl.allowlist_user_ids ?? d.allowIds, allowNames: acl.allowlist_usernames ?? d.allowNames, denyIds: deny } } };
-    });
-    return true;
-  }
   try {
     const d = toDetail(recordOf(await sc.mutate("api", "update_personal_server_acl", { server_id: id, ...acl })));
     if (d) usePersonal.setState((s) => ({ details: { ...s.details, [id]: d } }));
@@ -384,14 +300,6 @@ export async function updateAcl(serverId: string, acl: AclInput): Promise<boolea
 /** Kick (or ban: also adds their account to the deny list) through the server's primary node. */
 export async function kickPlayer(serverId: string, p: { name: string; userId?: string; ban: boolean; reason?: string }): Promise<boolean> {
   const id = rawServerId(serverId);
-  if (!native) {
-    usePersonal.setState((s) => {
-      const l = s.live[id];
-      return l ? { live: { ...s.live, [id]: { ...l, players: Math.max(0, l.players - 1), roster: l.roster.filter((r) => r.name !== p.name) } } } : s;
-    });
-    toast({ title: `${p.ban ? "Banned" : "Kicked"} ${p.name}`, tone: "ok" });
-    return true;
-  }
   try {
     const out = asRow(dataOf(await sc.mutate("api", "kick_personal_server_player", { server_id: id, minecraft_name: p.name, user_id: p.userId, ban: p.ban, reason: p.reason })));
     const cmd = asRow(out.command);

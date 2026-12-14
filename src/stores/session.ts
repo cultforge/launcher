@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { native } from "@/backend/tauri";
-import { hours } from "@/lib/format";
+import { desktopOnly } from "@/lib/instanceActions";
 import { useApp } from "./app";
 import * as desk from "./native";
 import { toast, useUi } from "./ui";
@@ -17,19 +17,6 @@ export interface LogLine {
 
 export const LAUNCH_STEPS = ["Verifying files", "Preparing Java", "Starting Minecraft"];
 
-const CHATTER: [LogLine["level"], string, string][] = [
-  ["INFO", "Server thread", "Saving chunks for level 'ServerLevel[world]'/minecraft:overworld"],
-  ["INFO", "Render thread", "Reloading ResourceManager: vanilla, fabric, mod_resources"],
-  ["INFO", "Server thread", "Nova has made the advancement [Hot Stuff]"],
-  ["WARN", "Render thread", "Missing sound for event: minecraft:item.goat_horn.play"],
-  ["INFO", "Render thread", "Loaded 2048 recipes"],
-  ["INFO", "Server thread", "Autosave complete in 184 ms"],
-  ["INFO", "Render thread", "[Sodium] Chunk build pool resized to 6 threads"],
-  ["WARN", "Server thread", "Can't keep up! Is the server overloaded? Running 2104ms or 42 ticks behind"],
-  ["INFO", "Render thread", "Connecting to smp.ashenorder.gg, 25565"],
-  ["INFO", "Server thread", "Preparing spawn area: 84%"],
-];
-
 let lineId = 0;
 const line = (level: LogLine["level"], thread: string, msg: string): LogLine => ({ id: ++lineId, t: Date.now(), level, thread, msg });
 
@@ -44,12 +31,11 @@ interface SessionState {
   mem: number[];
   fps: number;
   logsOpen: boolean;
-  /** RAM/FPS are only simulated; the real game doesn't report them yet. */
+  /** RAM/FPS: the game doesn't report them yet, so the dock hides them. */
   stats: boolean;
   /** `address` (host:port) connects straight to that server once the game is up. */
   launch: (buildId: string, server?: string, address?: string) => boolean;
   stop: () => void;
-  tick: (dt: number) => void;
   toggleLogs: () => void;
 }
 
@@ -64,9 +50,13 @@ export const useSession = create<SessionState>()((set, get) => ({
   mem: [],
   fps: 0,
   logsOpen: false,
-  stats: !native,
+  stats: false,
 
   launch: (buildId, server, address) => {
+    if (!native) {
+      desktopOnly("Playing");
+      return false;
+    }
     const s = get();
     const build = useApp.getState().builds.find((b) => b.id === buildId);
     if (!build) return false;
@@ -98,64 +88,14 @@ export const useSession = create<SessionState>()((set, get) => ({
         line("INFO", "main", `Memory ${build.memoryMB / 1024} GB · ${build.jvmArgs || "default JVM arguments"}`),
       ],
     });
-    if (native) void desk.launch(buildId, address);
+    void desk.launch(buildId, address);
     return true;
   },
 
   stop: () => {
     const s = get();
     if (s.phase !== "running" && s.phase !== "launching") return;
-    if (native) return void desk.stop();
-    const buildId = s.buildId;
-    const minutes = s.phase === "running" ? Math.max(1, Math.round((Date.now() - s.startedAt) / 60_000)) : 0;
-    set({ phase: "stopping", logs: [...s.logs, line("INFO", "Render thread", "Stopping!")] });
-    window.setTimeout(() => {
-      set({ phase: "idle", buildId: null, server: null, logsOpen: false });
-      if (buildId && minutes > 0) {
-        useApp.getState().addSession(buildId, minutes, s.server ?? undefined);
-        toast({ title: `Session saved · ${hours(minutes)}`, tone: "ok" });
-      }
-    }, 650);
-  },
-
-  tick: (dt) => {
-    if (native) return;
-    const s = get();
-    if (s.phase === "launching") {
-      const stepT = s.stepT + dt;
-      if (stepT < 0.95) {
-        set({ stepT });
-        return;
-      }
-      const step = s.step + 1;
-      const msgs = ["Verified 1,204 files against their hashes", "Using managed Java runtime", "Setting user: Nova"];
-      const logs = [...s.logs, line("INFO", "main", msgs[s.step] ?? "")];
-      if (step >= LAUNCH_STEPS.length) {
-        set({ phase: "running", step, stepT: 0, startedAt: Date.now(), logs: [...logs, line("INFO", "Render thread", "Backend library: LWJGL version 3.3.3")] });
-        const build = useApp.getState().builds.find((b) => b.id === s.buildId);
-        const after = build?.afterLaunch ?? useUi.getState().prefs.afterLaunch;
-        if (after !== "keep") {
-          toast({ title: "Minecraft is running", body: after === "hide" ? "CultForge will sit in the tray until you close the game." : "CultForge minimized itself." });
-        }
-      } else {
-        set({ step, stepT: 0, logs });
-      }
-      return;
-    }
-    if (s.phase === "running") {
-      const build = useApp.getState().builds.find((b) => b.id === s.buildId);
-      const cap = (build?.memoryMB ?? 6144) / 1024;
-      const prev = s.mem[s.mem.length - 1] ?? cap * 0.35;
-      const nextMem = Math.min(cap * 0.95, Math.max(cap * 0.2, prev + (Math.random() - 0.46) * cap * 0.05));
-      const mem = [...s.mem, nextMem].slice(-48);
-      const fps = Math.round(110 + Math.random() * 70);
-      let logs = s.logs;
-      if (Math.random() < 0.22) {
-        const [level, thread, msg] = CHATTER[Math.floor(Math.random() * CHATTER.length)];
-        logs = [...logs, line(level, thread, msg)].slice(-400);
-      }
-      set({ mem, fps, logs });
-    }
+    void desk.stop();
   },
 
   toggleLogs: () => set((s) => ({ logsOpen: !s.logsOpen })),
