@@ -269,13 +269,13 @@ export function installPlan(buildId: string, plan: PlanItem[], label: string) {
     return;
   }
   const items: InstallItem[] = [];
-  for (const { project: p, version: v } of plan) {
+  for (const { project: p, version: v, requiredBy } of plan) {
     if (p.kind === "modpack") continue;
     if (!v?.file?.sha512) {
-      toast({ title: `Can't install ${p.title}`, body: "Modrinth didn't provide a file hash.", tone: "warn" });
+      toast({ title: `Can't install ${p.title}`, body: `Modrinth didn't provide a file hash${requiredBy ? ` (${requiredBy} needs it)` : ""}, so it can't be checked.`, tone: "warn" });
       return;
     }
-    items.push({ projectId: p.id, versionId: v.id, name: p.title, filename: v.file.filename, url: v.file.url, sizeBytes: v.file.sizeBytes, sha512: v.file.sha512, destKind: DEST[p.kind] });
+    items.push({ projectId: p.id, versionId: v.id, name: p.title, filename: v.file.filename, url: v.file.url, sizeBytes: v.file.sizeBytes, sha512: v.file.sha512, destKind: DEST[p.kind], requiredBy });
   }
   if (!items.length) return;
   const nativeId = crypto.randomUUID();

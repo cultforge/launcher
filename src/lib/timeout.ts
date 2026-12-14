@@ -61,3 +61,31 @@ export function skipWhileBusy(task: () => Promise<unknown>): () => Promise<void>
     }
   };
 }
+
+/**
+ * How long to wait before retry `attempt` (0-based) of a request that failed with
+ * `status` (undefined = no answer), or null to give up. Rate limits wait for the
+ * server's reset hint (capped); 5xx and network errors back off briefly.
+ */
+export function retryDelay(attempt: number, status: number | undefined, resetMs?: number, attempts = 3): number | null {
+  if (attempt + 1 >= attempts) return null;
+  if (status === 429) return Math.min(Math.max(resetMs ?? 2000, 500), 10_000);
+  if (status === undefined || status >= 500) return 600 * (attempt + 1);
+  return null;
+}
+
+/** Sleep that ends early (rejecting with AbortError) when `signal` aborts. */
+export function sleep(ms: number, signal?: AbortSignal | null): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new DOMException("Aborted", "AbortError"));
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(t);
+        reject(new DOMException("Aborted", "AbortError"));
+      },
+      { once: true },
+    );
+  });
+}

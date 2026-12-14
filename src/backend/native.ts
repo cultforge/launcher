@@ -112,6 +112,8 @@ export interface InstallItem {
   sizeBytes: number;
   sha512: string;
   destKind: "mods" | "resourcepacks" | "shaderpacks" | "datapacks";
+  /** The mod that needs this one (dependency), for error messages. */
+  requiredBy?: string;
 }
 
 export type DownloadPhase = "queued" | "downloading" | "verifying" | "installing" | "done" | "error" | "cancelled";

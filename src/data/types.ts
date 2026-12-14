@@ -161,8 +161,10 @@ export interface ProjectVersion {
   sizeKB: number;
   /** Primary download (live catalog only). */
   file?: VersionFile;
-  /** Project ids this version requires (live catalog only). */
+  /** Project ids this version requires ("v:<version id>" when Modrinth names only a version). */
   deps?: string[];
+  /** Project ids this version is marked incompatible with. */
+  conflicts?: string[];
 }
 
 export interface StoreProject {
@@ -199,6 +201,8 @@ export interface PlanItem {
   version?: ProjectVersion;
   /** Pulled in because another item in the plan requires it. */
   requiredBy?: string;
+  /** Project ids this version requires. */
+  needs?: string[];
 }
 
 /** Content to add to a build once an install finishes. */
@@ -390,6 +394,10 @@ export interface ReleaseRef {
   /** The publisher's override per side; unset = auto (Modrinth, else env). */
   client?: SideSetting;
   server?: SideSetting;
+  /** Studio only (never sent): added because this mod needs it. */
+  requiredBy?: string;
+  /** Studio only (never sent): project ids this version requires, when known. */
+  needs?: string[];
 }
 
 /** Modrinth's words for whether a side runs a file. */

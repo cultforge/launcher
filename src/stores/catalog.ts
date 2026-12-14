@@ -1,8 +1,10 @@
 import { create } from "zustand";
 import * as modrinth from "@/backend/modrinth";
+import { nb } from "@/backend/native";
+import { native } from "@/backend/tauri";
 import type { Build, PlanItem, ProjectKind, StoreProject } from "@/data/types";
-import { isInstalled, versionFits } from "@/lib/compat";
-import { LOADER_LABEL } from "@/lib/format";
+import { resolveDeps, VERSION_DEP, type DepSource } from "@/lib/deps";
+import { useApp } from "./app";
 
 /**
  * Every Store project the launcher has seen, keyed by id. Live Modrinth results
@@ -58,37 +60,62 @@ export async function loadCategories(kind: ProjectKind): Promise<string[]> {
   return list;
 }
 
-const buildLabel = (b: Build) => `${LOADER_LABEL[b.loader]} ${b.mc}`;
-
-function pickVersion(p: StoreProject, b: Build) {
-  return p.versions.find((v) => v.channel === "release" && versionFits(v, p, b)) ?? p.versions.find((v) => versionFits(v, p, b));
-}
+const source: DepSource = {
+  project: (id) => loadDetail(id),
+  projectsOfVersions: async (ids) => new Map([...(await modrinth.versionsByIds(ids))].map(([vid, v]) => [vid, v.projectId])),
+};
 
 /**
- * The project plus every required dependency the build doesn't have yet, each
- * pinned to the newest version that fits the build. Throws a readable error
- * when something has no compatible version.
+ * The project plus every required dependency the build doesn't have yet
+ * (recursively), each pinned to the newest version that fits the build.
+ * Throws a readable error naming the mod that needed what failed.
  */
-export async function resolvePlan(root: StoreProject, build: Build, installed: Set<string>): Promise<PlanItem[]> {
-  const out: PlanItem[] = [];
-  const seen = new Set<string>();
-  const queue: { id: string; requiredBy?: string }[] = [{ id: root.id }];
+export async function resolvePlan(root: StoreProject, build: Pick<Build, "id" | "mc" | "loader">, installed: Set<string>): Promise<PlanItem[]> {
+  const known = await knownProjectIds(build.id);
+  return resolveDeps([{ id: root.id }], build, known.length ? new Set([...installed, ...known]) : installed, source);
+}
 
-  while (queue.length) {
-    const { id, requiredBy } = queue.shift()!;
-    if (seen.has(id)) continue;
-    seen.add(id);
+/** Resolve dependencies only (the Release studio's list): `queue` entries carry who needs them. */
+export const resolveMissing = (queue: { id: string; requiredBy: string }[], target: Pick<Build, "mc" | "loader">, have: Set<string>) => resolveDeps(queue, target, have, source);
 
-    const p = root.source === "modrinth" ? await loadDetail(id) : getProject(id);
-    if (!p) continue;
-    if (requiredBy && isInstalled(installed, p)) continue;
+/** Required project ids of each version id (bulk; "v:" deps mapped to projects). */
+export async function needsOfVersions(versionIds: string[]): Promise<Map<string, string[]>> {
+  const got = await modrinth.versionsByIds(versionIds);
+  const vonly = [...got.values()].flatMap((v) => (v.version.deps ?? []).filter((d) => d.startsWith(VERSION_DEP)).map((d) => d.slice(VERSION_DEP.length)));
+  const mapped = vonly.length ? await modrinth.versionsByIds(vonly) : new Map<string, { projectId: string }>();
+  return new Map(
+    [...got].map(([vid, v]) => [vid, (v.version.deps ?? []).map((d) => (d.startsWith(VERSION_DEP) ? mapped.get(d.slice(VERSION_DEP.length))?.projectId : d)).filter((d): d is string => !!d)]),
+  );
+}
 
-    const version = p.source === "modrinth" ? pickVersion(p, build) : (p.versions.find((v) => v.mc.includes(build.mc)) ?? p.versions[0]);
-    if (!version) {
-      throw new Error(requiredBy ? `${p.title}, which ${requiredBy} needs, has no version for ${buildLabel(build)}.` : `${p.title} has no version for ${buildLabel(build)}.`);
+/*
+ * Files on disk carry no project ids, and name matching misses renamed jars
+ * ("cloth-config-11.1.jar" is Cloth Config API), so a dependency already in the
+ * build was downloaded again next to the old file: two copies, and the game
+ * refuses to start. Hash the build's files once and ask Modrinth what they are.
+ */
+const fileIds = new Map<string, string | null>(); // "<path>|<size>" → project id (null: not on Modrinth)
+
+async function knownProjectIds(buildId: string): Promise<string[]> {
+  if (!native) return [];
+  const files = useApp.getState().content.filter((c) => c.buildId === buildId && c.path);
+  const todo = files.filter((c) => !fileIds.has(`${c.path}|${c.sizeKB}`));
+  if (todo.length) {
+    const hashed: { key: string; sha512: string }[] = [];
+    for (let i = 0; i < todo.length; i += 8) {
+      await Promise.all(
+        todo.slice(i, i + 8).map(async (c) => {
+          const h = await nb.hashFile(c.path!).catch(() => null);
+          if (h?.sha512) hashed.push({ key: `${c.path}|${c.sizeKB}`, sha512: h.sha512.toLowerCase() });
+        }),
+      );
     }
-    out.push({ project: p, version, requiredBy });
-    for (const dep of p.source === "modrinth" ? (version.deps ?? []) : p.deps) if (!seen.has(dep)) queue.push({ id: dep, requiredBy: p.title });
+    try {
+      const found = await modrinth.versionsByHash(hashed.map((h) => h.sha512));
+      for (const h of hashed) fileIds.set(h.key, found.get(h.sha512)?.projectId ?? null);
+    } catch {
+      /* Modrinth unreachable: fall back to name matching this time */
+    }
   }
-  return out;
+  return files.map((c) => fileIds.get(`${c.path}|${c.sizeKB}`)).filter((x): x is string => !!x);
 }

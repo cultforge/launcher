@@ -26,7 +26,6 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::watch;
 
 const SCAN_CONCURRENCY: usize = 8;
-const DOWNLOAD_ATTEMPTS: u32 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -497,60 +496,19 @@ fn job_event(job_id: &str, name: &str, phase: &str, done: u64, total: u64, error
     }
 }
 
-/// Download one cache entry, verifying its hash; a bad or stale cached copy is thrown away and
-/// fetched again. Retries transient failures.
+/// Download one cache entry, verifying its hash (see `fetch::download_verified`).
 async fn fetch_verified(
     client: &reqwest::Client,
     file: &PlannedFile,
     cache_root: &str,
     cancel_rx: &watch::Receiver<bool>,
     abort: &AtomicBool,
-    mut on_bytes: impl FnMut(u64),
+    on_bytes: impl FnMut(u64),
 ) -> Result<PathBuf, String> {
     let filename = file.rel.rsplit('/').next().unwrap_or(&file.rel).to_string();
-    let mut last = String::from("Download failed");
-    for attempt in 0..DOWNLOAD_ATTEMPTS {
-        let mut seen = 0u64;
-        let got = fetch::download_to_cache(
-            client,
-            file.file.url.trim(),
-            cache_root,
-            &file.sha512,
-            &filename,
-            file.file.size_bytes,
-            |d, _| {
-                if d > seen {
-                    on_bytes(d - seen);
-                    seen = d;
-                }
-            },
-            cancel_rx,
-            Some(abort),
-        )
-        .await;
-        match got {
-            Ok(path) => match verify::file_matches_digest(&path, &file.sha512).await {
-                Ok(true) => return Ok(path),
-                Ok(false) => {
-                    let _ = tokio::fs::remove_file(&path).await;
-                    last = "The downloaded file didn't match the guild's hash".into();
-                }
-                Err(e) => {
-                    let _ = tokio::fs::remove_file(&path).await;
-                    last = e;
-                }
-            },
-            Err(e) if e == "cancelled" => return Err(e),
-            Err(e) => last = e,
-        }
-        if *cancel_rx.borrow() || abort.load(Ordering::Relaxed) {
-            return Err("cancelled".into());
-        }
-        if attempt + 1 < DOWNLOAD_ATTEMPTS {
-            tokio::time::sleep(std::time::Duration::from_millis(600 * u64::from(attempt + 1))).await;
-        }
-    }
-    Err(last)
+    fetch::download_verified(client, &file.file.url, cache_root, &file.sha512, &filename, file.file.size_bytes, cancel_rx, Some(abort), on_bytes)
+        .await
+        .map_err(|e| if e.contains("didn't match its hash") { "The downloaded file didn't match the guild's hash".into() } else { e })
 }
 
 /// Copy a verified cache file to its place in the build and check the result.
@@ -859,6 +817,10 @@ mod tests {
         assert_eq!(plan.files[0].sha512, "c".repeat(64));
         assert_eq!(plan.rejected.len(), 1);
         assert!(plan.rejected[0].reason.contains("packed archive"));
+        // The API can keep a stale SHA-256 next to a fresh SHA-512: only the SHA-512 counts.
+        let mut both = f("mods/a.jar", SHA_A, "both");
+        both.sha256 = "d".repeat(64);
+        assert_eq!(digest_of(&both).as_deref(), Some(SHA_A));
     }
 
     #[test]

@@ -45,6 +45,9 @@ pub struct ModrinthInstallItem {
     pub size_bytes: u64,
     pub sha512: String,
     pub dest_kind: String,
+    /// The mod that pulled this one in as a dependency, for error messages.
+    #[serde(default)]
+    pub required_by: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

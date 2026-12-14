@@ -176,3 +176,101 @@ pub async fn download_to_cache(
 
     Ok(final_path)
 }
+
+pub const DOWNLOAD_ATTEMPTS: u32 = 3;
+
+/// How long to wait before retrying a failed download, or `None` when another try can't help
+/// (refused URL, 4xx other than a rate limit, last attempt).
+pub fn retry_wait(attempt: u32, attempts: u32, err: &str) -> Option<std::time::Duration> {
+    use std::time::Duration;
+    if attempt + 1 >= attempts {
+        return None;
+    }
+    if err.starts_with("Download host not allowlisted") || err.starts_with("Only https") || err.starts_with("Invalid download URL") || err.starts_with("Cache root") {
+        return None;
+    }
+    if err.contains("(429") {
+        return Some(Duration::from_secs(4 * u64::from(attempt + 1)));
+    }
+    if err.contains("client error") {
+        return None;
+    }
+    Some(Duration::from_millis(700 * u64::from(attempt + 1)))
+}
+
+/// Download into the cache and check the hash (SHA-512, or SHA-256 when that's all there is).
+/// A bad or stale cached copy is thrown away and fetched again; transient failures and rate
+/// limits are retried. `on_bytes` gets byte deltas.
+#[allow(clippy::too_many_arguments)]
+pub async fn download_verified(
+    client: &reqwest::Client,
+    url: &str,
+    cache_root: &str,
+    digest: &str,
+    filename: &str,
+    expected_size: u64,
+    cancel_rx: &tokio::sync::watch::Receiver<bool>,
+    abort: Option<&AtomicBool>,
+    mut on_bytes: impl FnMut(u64),
+) -> Result<PathBuf, String> {
+    let mut last = String::from("Download failed");
+    for attempt in 0..DOWNLOAD_ATTEMPTS {
+        let mut seen = 0u64;
+        let got = download_to_cache(
+            client,
+            url.trim(),
+            cache_root,
+            digest,
+            filename,
+            expected_size,
+            |d, _| {
+                if d > seen {
+                    on_bytes(d - seen);
+                    seen = d;
+                }
+            },
+            cancel_rx,
+            abort,
+        )
+        .await;
+        match got {
+            Ok(path) => match crate::downloads::verify::file_matches_digest(&path, digest).await {
+                Ok(true) => return Ok(path),
+                Ok(false) => {
+                    let _ = fs::remove_file(&path).await;
+                    last = "The downloaded file didn't match its hash".into();
+                }
+                Err(e) => {
+                    let _ = fs::remove_file(&path).await;
+                    last = e;
+                }
+            },
+            Err(e) if e == "cancelled" => return Err(e),
+            Err(e) => last = e,
+        }
+        if *cancel_rx.borrow() || abort.is_some_and(|f| f.load(Ordering::Relaxed)) {
+            return Err("cancelled".into());
+        }
+        match retry_wait(attempt, DOWNLOAD_ATTEMPTS, &last) {
+            Some(wait) => tokio::time::sleep(wait).await,
+            None => break,
+        }
+    }
+    Err(last)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retries_transient_failures_only() {
+        let rate = "Download HTTP error: HTTP status client error (429 Too Many Requests) for url (https://cdn.modrinth.com/x)";
+        assert_eq!(retry_wait(0, 3, rate), Some(std::time::Duration::from_secs(4)));
+        assert!(retry_wait(0, 3, "Download HTTP error: HTTP status client error (404 Not Found) for url (x)").is_none());
+        assert!(retry_wait(0, 3, "Download host not allowlisted: evil.example").is_none());
+        assert!(retry_wait(1, 3, "Download stream error: connection reset").is_some());
+        assert!(retry_wait(2, 3, "Download stream error: connection reset").is_none(), "last attempt");
+        assert!(retry_wait(0, 3, "The downloaded file didn't match its hash").is_some(), "a corrupt copy is fetched again");
+    }
+}

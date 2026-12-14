@@ -11,7 +11,7 @@ export interface StoreQuery {
   category: string | null;
   sort: modrinth.SortIndex;
   /** When set, only show what fits this build. */
-  fitsBuild?: Build;
+  fitsBuild?: Pick<Build, "id" | "mc" | "loader">;
 }
 
 export interface StoreResults {

@@ -4,7 +4,8 @@
  * Docs: https://docs.modrinth.com/api/
  */
 import type { Loader, ProjectKind, ProjectVersion, StoreProject } from "@/data/types";
-import { TimeoutError, withTimeout } from "@/lib/timeout";
+import { runsOn } from "@/lib/deps";
+import { retryDelay, sleep, TimeoutError, withTimeout } from "@/lib/timeout";
 
 const BASE = "https://api.modrinth.com/v2";
 const MOD_LOADERS: Loader[] = ["fabric", "quilt", "forge", "neoforge"];
@@ -14,21 +15,27 @@ export type SortIndex = "relevance" | "downloads" | "updated";
 
 export class ModrinthError extends Error {
   readonly status?: number;
-  constructor(message: string, status?: number) {
+  /** Rate limits: Modrinth's hint for when to try again. */
+  readonly resetMs?: number;
+  constructor(message: string, status?: number, resetMs?: number) {
     super(message);
     this.status = status;
+    this.resetMs = resetMs;
   }
 }
 
 const TIMEOUT_MS = 20_000;
 
-async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
+async function once<T>(path: string, init: RequestInit | undefined, signal?: AbortSignal): Promise<T> {
   try {
     return await withTimeout(
       TIMEOUT_MS,
       async (s) => {
-        const res = await fetch(`${BASE}${path}`, { headers: { Accept: "application/json" }, signal: s });
-        if (res.status === 429) throw new ModrinthError("Modrinth is rate limiting us. Try again in a minute.", 429);
+        const res = await fetch(`${BASE}${path}`, { ...init, headers: { Accept: "application/json", ...(init?.body ? { "Content-Type": "application/json" } : {}) }, signal: s });
+        if (res.status === 429) {
+          const reset = Number(res.headers.get("retry-after") ?? res.headers.get("x-ratelimit-reset"));
+          throw new ModrinthError("Modrinth is rate limiting us. Try again in a minute.", 429, reset > 0 ? reset * 1000 : undefined);
+        }
         if (!res.ok) throw new ModrinthError(`Modrinth returned ${res.status}`, res.status);
         return (await res.json()) as T;
       },
@@ -40,6 +47,21 @@ async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
     throw new ModrinthError("Couldn't reach Modrinth");
   }
 }
+
+/** One request; rate limits, 5xx and dropped connections are retried (dependency lookups fire many at once). */
+async function request<T>(path: string, init?: RequestInit, signal?: AbortSignal): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await once<T>(path, init, signal);
+    } catch (e) {
+      const wait = e instanceof ModrinthError ? retryDelay(attempt, e.status, e.resetMs) : null;
+      if (wait === null) throw e;
+      await sleep(wait, signal);
+    }
+  }
+}
+
+const get = <T,>(path: string, signal?: AbortSignal) => request<T>(path, undefined, signal);
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -183,7 +205,7 @@ export interface SearchQuery {
 export async function search(q: SearchQuery, signal?: AbortSignal): Promise<{ projects: StoreProject[]; total: number }> {
   const facets: string[][] = [[`project_type:${q.kind}`]];
   if (q.category) facets.push([`categories:${q.category}`]);
-  if (q.loader && q.kind === "mod") facets.push(q.loader === "quilt" ? ["categories:quilt", "categories:fabric"] : [`categories:${q.loader}`]);
+  if (q.loader && q.kind === "mod") facets.push(runsOn({ loader: q.loader, mc: q.mc ?? "" }).map((l) => `categories:${l}`));
   if (q.mc) facets.push([`versions:${q.mc}`]);
   const params = new URLSearchParams({
     query: q.query,
@@ -251,7 +273,7 @@ interface Version {
   game_versions: string[];
   loaders: string[];
   date_published: string;
-  dependencies: { project_id: string | null; dependency_type: string }[];
+  dependencies: { project_id: string | null; version_id?: string | null; dependency_type: string }[];
   files: { url: string; filename: string; size: number; primary: boolean; hashes: { sha512?: string } }[];
 }
 
@@ -305,7 +327,9 @@ function fromVersion(v: Version): ProjectVersion {
     channel: v.version_type === "release" ? "release" : "beta",
     sizeKB: Math.max(1, Math.round((file?.size ?? 0) / 1024)),
     file: file ? { url: file.url, filename: file.filename, sizeBytes: file.size, sha512: file.hashes.sha512 } : undefined,
-    deps: v.dependencies.filter((d) => d.dependency_type === "required" && d.project_id).map((d) => d.project_id!),
+    // Some versions name a dependency by version only; "embedded" ones ship inside the jar.
+    deps: [...new Set(v.dependencies.filter((d) => d.dependency_type === "required" && (d.project_id || d.version_id)).map((d) => d.project_id || `v:${d.version_id}`))],
+    conflicts: v.dependencies.filter((d) => d.dependency_type === "incompatible" && d.project_id).map((d) => d.project_id!),
   };
 }
 
@@ -346,26 +370,11 @@ export async function versionsByHash(hashes: string[], signal?: AbortSignal): Pr
   const out = new Map<string, HashMatch>();
   for (let i = 0; i < hashes.length; i += 200) {
     const chunk = hashes.slice(i, i + 200);
-    let res: Response;
-    try {
-      res = await withTimeout(
-        TIMEOUT_MS,
-        (s) =>
-          fetch(`${BASE}/version_files`, {
-            method: "POST",
-            headers: { Accept: "application/json", "Content-Type": "application/json" },
-            body: JSON.stringify({ hashes: chunk, algorithm: "sha512" }),
-            signal: s,
-          }),
-        signal,
-      );
-    } catch (e) {
-      if ((e as Error).name === "AbortError") throw e;
-      throw new ModrinthError(e instanceof TimeoutError ? "Modrinth is taking too long to answer. Try again." : "Couldn't reach Modrinth");
-    }
-    if (res.status === 429) throw new ModrinthError("Modrinth is rate limiting us. Try again in a minute.", 429);
-    if (!res.ok) throw new ModrinthError(`Modrinth returned ${res.status}`, res.status);
-    const body = (await res.json()) as Record<string, { id: string; project_id: string; version_number: string; files: { url: string; filename: string; size: number; hashes: { sha512?: string }; primary?: boolean }[] }>;
+    const body = await request<Record<string, { id: string; project_id: string; version_number: string; files: { url: string; filename: string; size: number; hashes: { sha512?: string }; primary?: boolean }[] }>>(
+      "/version_files",
+      { method: "POST", body: JSON.stringify({ hashes: chunk, algorithm: "sha512" }) },
+      signal,
+    );
     for (const [hash, v] of Object.entries(body)) {
       const file = v.files.find((f) => f.hashes.sha512?.toLowerCase() === hash.toLowerCase()) ?? v.files.find((f) => f.primary) ?? v.files[0];
       if (!file) continue;
@@ -384,4 +393,21 @@ export async function projectsByIds(ids: string[], signal?: AbortSignal): Promis
     for (const p of list) out.set(p.id, { title: p.title, slug: p.slug, clientSide: p.client_side, serverSide: p.server_side, icon: p.icon_url ?? undefined });
   }
   return out;
+}
+
+/** Versions by id (bulk), each with its project id. Unknown ids are simply absent. */
+export async function versionsByIds(ids: string[], signal?: AbortSignal): Promise<Map<string, { projectId: string; version: ProjectVersion }>> {
+  const out = new Map<string, { projectId: string; version: ProjectVersion }>();
+  const uniq = [...new Set(ids.filter(Boolean))];
+  for (let i = 0; i < uniq.length; i += 100) {
+    const list = await get<Version[]>(`/versions?ids=${encodeURIComponent(JSON.stringify(uniq.slice(i, i + 100)))}`, signal);
+    for (const v of list) out.set(v.id, { projectId: v.project_id, version: fromVersion(v) });
+  }
+  return out;
+}
+
+/** Minecraft releases Modrinth knows, newest first. */
+export async function gameVersions(signal?: AbortSignal): Promise<string[]> {
+  const list = await get<{ version: string; version_type: string }[]>("/tag/game_version", signal);
+  return sortMc(list.filter((v) => v.version_type === "release").map((v) => v.version));
 }
