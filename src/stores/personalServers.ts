@@ -11,6 +11,7 @@ import { create } from "zustand";
 import * as sc from "@/backend/sidecar";
 import { native } from "@/backend/tauri";
 import type { Server } from "@/data/types";
+import { fallbackOf, joinAddressOf } from "@/lib/agentAddress";
 import { asRow, dataOf, errText, listOf, num, rawServerId, recordOf, statusOf, strings, text, time, type Row } from "@/lib/apiRows";
 import { onSession } from "./account";
 import { hydrateServers } from "./guildsLive";
@@ -30,6 +31,8 @@ export interface PersonalServerDetail {
   /** Address players actually use (a tunnel when the agent set one). */
   effective: string;
   tunnel: boolean;
+  /** When the agent last set or cleared its tunnel address. */
+  tunnelAt?: number;
   requiredBuild: string;
   buildId?: string;
   themeColor: string;
@@ -91,14 +94,9 @@ interface PersonalState {
 const VIS = new Set(["private", "unlisted", "public"]);
 const POL = new Set(["open", "allowlist", "friends", "guild_members"]);
 
-function effectiveOf(o: Row): { effective: string; tunnel: boolean } {
-  const source = text(o, "address_source").toLowerCase();
-  const eff = text(o, "effective_address", "tunnel_address");
-  const effPort = num(o.effective_port ?? o.tunnel_port) ?? 25565;
-  if (eff && source !== "configured") return { effective: eff.includes(":") ? eff : `${eff}:${effPort}`, tunnel: true };
-  const cfg = text(o, "configured_address", "server_address");
-  const port = num(o.configured_port ?? o.port) ?? 25565;
-  return { effective: !cfg || cfg.includes(":") || port === 25565 ? cfg : `${cfg}:${port}`, tunnel: false };
+function effectiveOf(o: Row): { effective: string; tunnel: boolean; tunnelAt?: number } {
+  const { address, tunnel } = joinAddressOf(o);
+  return { effective: address, tunnel, tunnelAt: time(o.tunnel_updated_at) };
 }
 
 function toDetail(o: Row | null): PersonalServerDetail | null {
@@ -112,7 +110,7 @@ function toDetail(o: Row | null): PersonalServerDetail | null {
     ownerId: text(o, "owner_id"),
     name: text(o, "name"),
     description: text(o, "description"),
-    address: text(o, "server_address"),
+    address: fallbackOf(text(o, "server_address")),
     port: num(o.port) ?? 25565,
     ...effectiveOf(o),
     requiredBuild: text(o, "required_build"),
@@ -222,14 +220,15 @@ export const usePersonal = create<PersonalState>()(() => ({
 
 /* ------------------------------------------------------------------ loading */
 
-export async function loadDetail(serverId: string): Promise<PersonalServerDetail | null> {
+/** `quiet`: a background refresh, no toast when it fails. */
+export async function loadDetail(serverId: string, quiet = false): Promise<PersonalServerDetail | null> {
   const id = rawServerId(serverId);
   try {
     const d = toDetail(recordOf(await sc.send("api", "get_personal_server", { server_id: id })));
     if (d) usePersonal.setState((st) => ({ details: { ...st.details, [id]: d } }));
     return d;
   } catch (e) {
-    toast({ title: "Couldn't load the server settings", body: errText(e), tone: "bad" });
+    if (!quiet) toast({ title: "Couldn't load the server settings", body: errText(e), tone: "bad" });
     return null;
   }
 }

@@ -15,6 +15,8 @@ import { create } from "zustand";
 import * as sc from "@/backend/sidecar";
 import { native } from "@/backend/tauri";
 import type { GuildPost, GuildRelease, Server } from "@/data/types";
+import { AGENT_PLACEHOLDER, fallbackOf, isPlaceholder, joinAddressOf } from "@/lib/agentAddress";
+import { time } from "@/lib/apiRows";
 import { effectiveSides } from "@/lib/releaseDiff";
 import { useApp } from "./app";
 import { useGuilds } from "./guilds";
@@ -71,8 +73,13 @@ export interface GuildServerRec {
   active: boolean;
   icon?: string;
   cover?: string;
-  effective?: string;
-  source?: string;
+  /** Where players connect now ("" = nowhere yet); `tunnel` when CultAgent supplied it. */
+  effective: string;
+  tunnel: boolean;
+  /** When the agent last set or cleared its tunnel address. */
+  tunnelAt?: number;
+  /** The primary CultAgent node (set while one is bound). */
+  node?: string;
 }
 
 export interface FormField {
@@ -439,24 +446,30 @@ export async function deleteChannel(guildId: string, ch: ChannelRec) {
 
 /* ------------------------------------------------------------ guild servers */
 
-const toServerRec = (o: Row): GuildServerRec => ({
-  id: sc.str(o, "id"),
-  name: sc.str(o, "name"),
-  description: sc.str(o, "description"),
-  address: sc.str(o, "configured_address", "server_address"),
-  port: num(o.configured_port ?? o.port) || 25565,
-  requiredBuild: sc.str(o, "required_build"),
-  buildId: sc.str(o, "build_id") || undefined,
-  themeColor: sc.str(o, "theme_color") || "#7A2CFF",
-  active: o.is_active !== false,
-  icon: sc.str(o, "icon_url") || undefined,
-  cover: sc.str(o, "cover_url") || undefined,
-  effective: sc.str(o, "effective_address") ? `${sc.str(o, "effective_address")}:${num(o.effective_port) || 25565}` : undefined,
-  source: sc.str(o, "address_source") || undefined,
-});
+function toServerRec(o: Row): GuildServerRec {
+  const join = joinAddressOf(o);
+  return {
+    id: sc.str(o, "id"),
+    name: sc.str(o, "name"),
+    description: sc.str(o, "description"),
+    address: fallbackOf(sc.str(o, "configured_address", "server_address")),
+    port: num(o.configured_port ?? o.port) || 25565,
+    requiredBuild: sc.str(o, "required_build"),
+    buildId: sc.str(o, "build_id") || undefined,
+    themeColor: sc.str(o, "theme_color") || "#7A2CFF",
+    active: o.is_active !== false,
+    icon: sc.str(o, "icon_url") || undefined,
+    cover: sc.str(o, "cover_url") || undefined,
+    effective: join.address,
+    tunnel: join.tunnel,
+    tunnelAt: time(o.tunnel_updated_at),
+    node: sc.str(o, "preferred_agent_node_id") || undefined,
+  };
+}
 
 export async function loadServerRecs(guildId: string) {
   const raw = await sc.send("guilds", "list_guild_servers", { guild_id: guildId }).catch(() => null);
+  if (raw === null && useManage.getState().servers[guildId]) return; // a failed refresh keeps the list
   patchMap("servers", guildId, sc.listOf(raw, ["data", "servers", "items"]).map(toServerRec).filter((s) => s.id));
 }
 
@@ -483,7 +496,8 @@ export async function saveServer(guildId: string, d: ServerDraft, before?: Guild
     guild_id: guildId,
     name: d.name.trim(),
     description: description || undefined,
-    server_address: d.address.trim(),
+    // An agent-hosted server may have no fallback; the API requires an address, so it gets the never-resolving placeholder.
+    server_address: d.address.trim() || AGENT_PLACEHOLDER,
     port: d.port || 25565,
     required_build: d.requiredBuild.trim(),
     build_id: d.buildId || undefined,
@@ -493,8 +507,10 @@ export async function saveServer(guildId: string, d: ServerDraft, before?: Guild
   const ok = await run(d.id ? "Couldn't save the server" : "Couldn't add the server", () =>
     d.id ? sc.mutate("guilds", "update_guild_server", { ...body, server_id: d.id }, "PATCH") : sc.mutate("guilds", "create_guild_server", body),
   d.id ? `Saved ${d.name}` : `Added ${d.name}`);
-  if (ok) await Promise.all([loadServerRecs(guildId), hydrateServers()]);
-  return !!ok;
+  if (!ok) return null;
+  await Promise.all([loadServerRecs(guildId), hydrateServers()]);
+  // The server's id (for binding a new one to its CultAgent node).
+  return d.id ?? (sc.str(sc.objOf(ok, ["data", "server"]), "id") || null);
 }
 
 export async function deleteServer(guildId: string, s: GuildServerRec) {
@@ -889,6 +905,7 @@ export async function joinGuildServer(server: Server): Promise<JoinResult> {
     useManage.setState((s) => ({ checks: { ...s.checks, [server.id]: check } }));
     if (!check.canJoin || !check.connect) return { ok: false, message: check.message || "Requirements not met." };
     const { address, port } = check.connect;
+    if (isPlaceholder(address)) return { ok: false, message: "Its CultAgent node hasn't reported an address yet. Try again once the server is running." };
     return { ok: true, address: address.includes(":") || port === 25565 ? address : `${address}:${port}` };
   } catch (e) {
     if (e instanceof sc.SidecarError && (e.status === 0 || sc.isRemoteDown(e))) return { ok: false, message: errMsg(e), offline: true };

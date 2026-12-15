@@ -9,12 +9,15 @@ import { Button, IconButton, Spinner } from "@/components/ui/Button";
 import { Avatar, Chip, Dot, Input, Segmented, Switch } from "@/components/ui/kit";
 import { Modal, ModalHeader } from "@/components/ui/Overlay";
 import type { Server } from "@/data/types";
+import { AGENT_PLACEHOLDER } from "@/lib/agentAddress";
 import { rawServerId } from "@/lib/apiRows";
 import { cn } from "@/lib/cn";
+import { skipWhileBusy } from "@/lib/timeout";
 import { bindServer, loadBindings, makePrimary, unbindServer, useAgents, type AgentNode } from "@/stores/agentsLive";
 import { kickPlayer, loadDetail, updateAcl, updateServer, usePersonal, usePersonalLive, type JoinPolicy, type PersonalServerDetail, type Visibility } from "@/stores/personalServers";
 import { useSocial } from "@/stores/social";
 import { useConfirm } from "./Confirm";
+import { AgentAddress } from "./AgentAddress";
 import { EventFeed, LiveStats } from "./LiveShare";
 
 type Tab = "settings" | "access" | "players" | "nodes";
@@ -30,7 +33,9 @@ function SettingsTab({ server, d }: { server: Server; d: PersonalServerDetail })
   const [active, setActive] = useState(d.active);
   const [busy, setBusy] = useState(false);
   const portN = Number(port);
-  const ok = name.trim().length > 0 && address.trim().length > 0 && Number.isInteger(portN) && portN >= 1 && portN <= 65535;
+  // Hosted by CultAgent: the agent reports the address; the typed one is only a fallback.
+  const bound = !!d.preferredNode || d.tunnel;
+  const ok = name.trim().length > 0 && (bound || address.trim().length > 0) && Number.isInteger(portN) && portN >= 1 && portN <= 65535;
   const dirty = name !== d.name || address !== d.address || portN !== d.port || description !== d.description || requiredBuild !== d.requiredBuild || active !== d.active;
   return (
     <form
@@ -39,7 +44,7 @@ function SettingsTab({ server, d }: { server: Server; d: PersonalServerDetail })
         e.preventDefault();
         if (!ok || !dirty) return;
         setBusy(true);
-        await updateServer(server.id, { name: name.trim(), server_address: address.trim(), port: portN, description, required_build: requiredBuild.trim(), is_active: active });
+        await updateServer(server.id, { name: name.trim(), server_address: address.trim() || AGENT_PLACEHOLDER, port: portN, description, required_build: requiredBuild.trim(), is_active: active });
         setBusy(false);
       }}
     >
@@ -47,17 +52,23 @@ function SettingsTab({ server, d }: { server: Server; d: PersonalServerDetail })
         <Label>Name</Label>
         <Input value={name} maxLength={100} onChange={(e) => setName(e.target.value)} />
       </div>
-      <div className="grid grid-cols-[minmax(0,1fr)_110px] gap-3">
+      {bound && (
         <div>
           <Label>Address</Label>
-          <Input value={address} maxLength={255} onChange={(e) => setAddress(e.target.value)} className="font-mono" />
+          <AgentAddress nodeId={d.preferredNode} address={d.effective} tunnel={d.tunnel} at={d.tunnelAt} fallback={!!d.address} />
+        </div>
+      )}
+      <div className="grid grid-cols-[minmax(0,1fr)_110px] gap-3">
+        <div>
+          <Label>{bound ? "Fallback address (optional)" : "Address"}</Label>
+          <Input value={address} maxLength={255} placeholder={bound ? "None" : undefined} onChange={(e) => setAddress(e.target.value)} className="font-mono" />
         </div>
         <div>
           <Label>Port</Label>
           <Input value={port} inputMode="numeric" onChange={(e) => setPort(e.target.value.replace(/\D/g, "").slice(0, 5))} className="font-mono" />
         </div>
       </div>
-      {d.tunnel && <div className="-mt-2 text-[11.5px] text-fg-4">Players connect through your node's tunnel: {d.effective}</div>}
+      {bound && <div className="-mt-2 text-[11.5px] text-fg-4">Players use the fallback while the agent's tunnel is down.</div>}
       <div>
         <Label>Description</Label>
         <textarea
@@ -364,7 +375,11 @@ export function ManageServerModal({ server, onClose }: { server: Server | null; 
   const [tab, setTab] = useState<Tab>("settings");
   const d = usePersonal((s) => (server ? s.details[rawServerId(server.id)] : undefined));
   useEffect(() => {
-    if (server) void loadDetail(server.id);
+    if (!server) return;
+    void loadDetail(server.id);
+    // The agent changes the address on its own (tunnel up/down): follow it while open.
+    const t = window.setInterval(skipWhileBusy(() => (document.hidden ? Promise.resolve() : loadDetail(server.id, true))), 30_000);
+    return () => window.clearInterval(t);
   }, [server]);
   return (
     <Modal open={!!server} onClose={onClose} label="Manage server" className="max-w-[600px]">

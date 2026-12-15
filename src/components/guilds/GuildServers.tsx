@@ -64,7 +64,7 @@ function GuildServerCard({ server, guild, onManage }: { server: Server; guild: G
   const offline = server.status === "offline";
   const icon = rec ? serverImage(guild.id, rec, "icon") : undefined;
   const cover = rec ? serverImage(guild.id, rec, "cover") : undefined;
-  const tunnel = rec?.source && rec.source !== "configured";
+  const tunnel = rec?.tunnel;
   return (
     <Card className="overflow-hidden">
       <div className="flex items-stretch">

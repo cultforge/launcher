@@ -9,6 +9,7 @@ import { call } from "@/backend/tauri";
 import { nb } from "@/backend/native";
 import type { ChatMsg, Guild, GuildMember, GuildPost, GuildRelease, Loader, ReleaseRef, ReleaseRefKind, Server } from "@/data/types";
 import { changelogLines, sideSetting } from "@/lib/releaseDiff";
+import { joinAddressOf } from "@/lib/agentAddress";
 import { skipWhileBusy, withTimeout } from "@/lib/timeout";
 import { onSession } from "./account";
 import { useApp } from "./app";
@@ -78,17 +79,6 @@ function serverExtras(desc: string) {
     }
   }
   return out;
-}
-
-function joinAddress(o: Row): string {
-  const source = sc.str(o, "address_source").toLowerCase();
-  const eff = sc.str(o, "effective_address", "tunnel_address");
-  const effPort = Number(o.effective_port ?? o.tunnel_port) || 25565;
-  if (eff && source !== "configured") return eff.includes(":") ? eff : `${eff}:${effPort}`;
-  const cfg = sc.str(o, "configured_address", "server_address", "address");
-  const port = Number(o.configured_port ?? o.port) || 25565;
-  if (!cfg) return "";
-  return cfg.includes(":") ? cfg : port === 25565 ? cfg : `${cfg}:${port}`;
 }
 
 /* ------------------------------------------------------------------ mapping */
@@ -260,7 +250,8 @@ export function saveFavorite(id: string, on: boolean) {
 
 function toServer(o: Row, scope: Server["scope"], guildId: string | undefined, releases: GuildRelease[]): Server | null {
   const id = sc.str(o, "id");
-  const address = joinAddress(o);
+  // No address yet (an agent-hosted server whose tunnel isn't up and has no fallback): not joinable, so not listed.
+  const address = joinAddressOf(o).address;
   if (!id || !address) return null;
   const desc = sc.str(o, "description");
   const extra = serverExtras(desc);
@@ -404,6 +395,7 @@ export async function hydrateGuilds() {
 }
 
 export function clearGuilds() {
+  serversGen++;
   window.clearInterval(pingTimer);
   leaveAllRooms();
   channelIds.clear();
@@ -416,22 +408,47 @@ export function clearGuilds() {
 let pingTimer = 0;
 let mpingPort = 0;
 
-export async function hydrateServers() {
+/** Bumped on sign-out so a late poll answer can't bring the servers back. */
+let serversGen = 0;
+
+/** Guild and personal servers as the API lists them. `lenient`: a list that fails to load counts as empty. */
+async function listServers(lenient: boolean): Promise<Server[]> {
+  const get = (p: Promise<unknown>) => (lenient ? p.catch(() => []) : p);
   const releases = useGuilds.getState().releases;
   const guildServers = await Promise.all(
     useGuilds.getState().guilds.map(async (g) =>
-      sc
-        .listOf(await sc.send("guilds", "list_guild_servers", { guild_id: g.id }).catch(() => []), ["data", "servers", "items"])
-        .map((o) => toServer(o, "guild", g.id, releases)),
+      sc.listOf(await get(sc.send("guilds", "list_guild_servers", { guild_id: g.id })), ["data", "servers", "items"]).map((o) => toServer(o, "guild", g.id, releases)),
     ),
   );
-  const personal = sc
-    .listOf(await sc.send("api", "list_my_personal_servers").catch(() => []), ["data", "servers", "items"])
-    .map((o) => toServer(o, "personal", undefined, releases));
-  const servers = [...guildServers.flat(), ...personal].filter((s): s is Server => !!s);
+  const personal = sc.listOf(await get(sc.send("api", "list_my_personal_servers")), ["data", "servers", "items"]).map((o) => toServer(o, "personal", undefined, releases));
+  return [...guildServers.flat(), ...personal].filter((s): s is Server => !!s);
+}
+
+export async function hydrateServers() {
+  const servers = await listServers(true);
   useServers.setState({ servers });
   await startPings(servers.map((s) => s.address));
 }
+
+/**
+ * CultAgent tunnel addresses change while the launcher runs (playit, server
+ * start/stop). Re-read the lists and take new addresses and newly joinable
+ * servers, keeping ping and live-share stats. A failed round changes nothing.
+ */
+const followAddresses = skipWhileBusy(async () => {
+  const gen = serversGen;
+  const fresh = await withTimeout(30_000, () => listServers(false));
+  const now = useServers.getState().servers;
+  const key = (list: Server[]) => list.map((s) => `${s.id}@${s.address}`).sort().join();
+  if (gen !== serversGen || key(fresh) === key(now)) return;
+  const old = new Map(now.map((s) => [s.id, s]));
+  const servers = fresh.map((s) => {
+    const o = old.get(s.id);
+    return o ? { ...o, address: s.address } : s;
+  });
+  useServers.setState({ servers });
+  await startPings(servers.map((s) => s.address));
+});
 
 async function startPings(addresses: string[]) {
   window.clearInterval(pingTimer);
@@ -1039,6 +1056,10 @@ export function startGuildsLive() {
   }, 60_000);
   sc.onFrame(handleGuildFrame);
   sc.onFrame(handleActivityFrame);
+  // Agent-hosted servers: a new tunnel address reaches the lists (and Join) within a minute.
+  window.setInterval(() => {
+    if (!document.hidden && useServers.getState().servers.length + useGuilds.getState().guilds.length > 0) void followAddresses();
+  }, 60_000);
   // Backstop for missed live_share frames: the open guild every 2 minutes.
   window.setInterval(() => {
     const id = useGuilds.getState().activeId;

@@ -3,13 +3,15 @@
  * row menus, editing in a docked drawer, settings as labelled sections with
  * a sticky save bar. Gating comes from ManageConsole (rightsOf).
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Copy, Crown, Hash, ImageUp, LogOut, Pin, PinOff, Plus, Rocket, Server as ServerIcon, SquarePen, Trash, UserCheck } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Segmented, Switch } from "@/components/ui/kit";
 import type { Guild, GuildPost, GuildRelease } from "@/data/types";
 import { copy } from "@/lib/actions";
 import { size as fmtSize } from "@/lib/format";
+import { skipWhileBusy } from "@/lib/timeout";
+import { bindServer, nodeCaps, useAgentCtx, useAgents } from "@/stores/agentsLive";
 import { useGuilds } from "@/stores/guilds";
 import { rawServerId } from "@/stores/guildsActivity";
 import {
@@ -44,6 +46,7 @@ import { DetailDrawer, EntityHeader, PropertyList, SubHeading } from "@/componen
 import { DangerRow, DangerZone, Field, SaveBar, Select, SettingsSection, TextArea, TextInput, ToggleRow } from "@/components/adminkit/forms";
 import { PageBody, PageHeader } from "@/components/adminkit/shell";
 import { DataTable, EntityCell, FilterChip, SearchField, Toolbar, ToolbarDivider } from "@/components/adminkit/table";
+import { AgentAddress } from "@/components/servers/AgentAddress";
 import { AttendeesDrawer, EventEditDrawer } from "./EventTools";
 import { ReleaseStudio } from "./ReleaseStudio";
 
@@ -507,17 +510,32 @@ function ServerDrawer({ guild, rec, onClose }: { guild: Guild; rec: GuildServerR
   const releases = allReleases.filter((r) => r.guildId === guild.id);
   const [d, setD] = useState<ServerDraft>(EMPTY_SERVER);
   const [busy, setBusy] = useState(false);
+  /** "" = players use the typed address; else the CultAgent node to bind on save. */
+  const [hostNode, setHostNode] = useState<string | null>(null);
+  const ctx = useAgentCtx();
+  const nodes = useAgents((s) => s.nodes);
+  const hosts = useMemo(() => nodes.filter((n) => n.guildId === guild.id && nodeCaps(n, ctx).bindGuild), [nodes, ctx, guild.id]);
   useEffect(() => {
     if (!rec) return;
     setD(rec === "new" ? EMPTY_SERVER : { ...rec, description: plainDescription(rec.description) });
+    setHostNode(null);
   }, [rec]);
   const pickBuild = (id: string) => {
     const r = releases.find((x) => x.id === id);
     setD({ ...d, buildId: id || undefined, requiredBuild: r ? `${r.name} ${r.version}` : d.requiredBuild });
   };
   const existing = rec && rec !== "new" ? rec : null;
-  const errs = { name: d.name.trim().length < 2 ? "At least 2 characters" : null, address: !d.address.trim() ? "Where players connect" : null, build: !d.requiredBuild.trim() ? "Say what players need" : null };
-  const bad = errs.name || errs.address || errs.build;
+  // The list refreshes while the drawer is open; the agent's address follows it.
+  const live = useManage((s) => s.servers[guild.id]?.find((x) => x.id === existing?.id)) ?? existing;
+  const bound = !!live && (!!live.node || live.tunnel);
+  const agent = bound || hostNode !== null;
+  const errs = {
+    name: d.name.trim().length < 2 ? "At least 2 characters" : null,
+    address: !agent && !d.address.trim() ? "Where players connect" : null,
+    node: hostNode === "" ? "Pick the node that runs it" : null,
+    build: !d.requiredBuild.trim() ? "Say what players need" : null,
+  };
+  const bad = errs.name || errs.address || errs.node || errs.build;
   const icon = existing ? serverImage(guild.id, existing, "icon") : undefined;
   return (
     <DetailDrawer
@@ -551,9 +569,14 @@ function ServerDrawer({ guild, rec, onClose }: { guild: Guild; rec: GuildServerR
             disabled={!!bad}
             onClick={async () => {
               setBusy(true);
-              const ok = await saveServer(guild.id, { ...d, id: existing?.id }, existing ?? undefined);
+              const id = await saveServer(guild.id, { ...d, id: existing?.id }, existing ?? undefined);
+              const node = !bound && hosts.find((n) => n.id === hostNode);
+              if (id && node) {
+                await bindServer(node, { kind: "guild", serverId: id, guildId: guild.id }, true, d.name.trim());
+                await loadServerRecs(guild.id);
+              }
               setBusy(false);
-              if (ok) onClose();
+              if (id) onClose();
             }}
           >
             {rec === "new" ? "Add server" : "Save"}
@@ -565,15 +588,45 @@ function ServerDrawer({ guild, rec, onClose }: { guild: Guild; rec: GuildServerR
         <Field label="Name" error={d.name ? errs.name : null}>
           <TextInput value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} maxLength={100} invalid={!!d.name && !!errs.name} />
         </Field>
+        {bound ? (
+          <Field label="Address" hint="Reported by the agent; it changes when its tunnel does.">
+            <AgentAddress nodeId={live.node} address={live.effective} tunnel={live.tunnel} at={live.tunnelAt} fallback={!!live.address} />
+          </Field>
+        ) : (
+          <Field label="Where it runs" error={existing && errs.node}>
+            <Segmented
+              size="sm"
+              value={hostNode === null ? "address" : "agent"}
+              onChange={(v) => setHostNode(v === "agent" ? (hosts.length === 1 ? hosts[0].id : "") : null)}
+              options={[
+                { value: "address", label: "Its own address" },
+                { value: "agent", label: "Hosted by CultAgent", disabled: !hosts.length },
+              ]}
+            />
+            {hostNode !== null ? (
+              <Select className="mt-2" value={hostNode} onChange={(e) => setHostNode(e.target.value)} aria-label="CultAgent node">
+                <option value="">Pick a node…</option>
+                {hosts.map((n) => (
+                  <option key={n.id} value={n.id}>
+                    {n.name}
+                    {n.status === "online" ? "" : ` (${n.status})`}
+                  </option>
+                ))}
+              </Select>
+            ) : (
+              !hosts.length && <p className="mt-1 text-[11.5px] text-fg-4">To host it on CultAgent, add a node to this guild first (Servers → Nodes).</p>
+            )}
+            {hostNode !== null && <p className="mt-1 text-[11.5px] text-fg-3">The node is bound as primary when you save, and reports the address players use.</p>}
+          </Field>
+        )}
         <div className="grid grid-cols-[1fr_110px] gap-3">
-          <Field label="Address" error={existing && errs.address}>
-            <TextInput value={d.address} onChange={(e) => setD({ ...d, address: e.target.value })} placeholder="play.example.net" className="font-mono" />
+          <Field label={agent ? "Fallback address" : "Address"} hint={agent ? "Optional. Players use it while the agent's tunnel is down." : undefined} error={existing && errs.address}>
+            <TextInput value={d.address} onChange={(e) => setD({ ...d, address: e.target.value })} placeholder={agent ? "None" : "play.example.net"} className="font-mono" />
           </Field>
           <Field label="Port">
             <TextInput type="number" min={1} max={65535} value={d.port} onChange={(e) => setD({ ...d, port: Number(e.target.value) || 25565 })} className="font-mono" />
           </Field>
         </div>
-        {existing?.effective && existing.source !== "configured" && <p className="text-[11.5px] text-info">Players are sent to {existing.effective} through the CultAgent tunnel while it is up.</p>}
         <Field label="Guild build">
           <Select value={d.buildId ?? ""} onChange={(e) => pickBuild(e.target.value)}>
             <option value="">None (any client)</option>
@@ -622,6 +675,9 @@ export function ServersAdmin({ guild, openId }: { guild: Guild; openId?: string 
   const [pendingOpen, setPendingOpen] = useState(openId ?? null);
   useEffect(() => {
     void loadServerRecs(guild.id);
+    // CultAgent changes addresses on its own (tunnel up/down): keep the table and drawer current.
+    const t = window.setInterval(skipWhileBusy(() => (document.hidden ? Promise.resolve() : loadServerRecs(guild.id))), 30_000);
+    return () => window.clearInterval(t);
   }, [guild.id]);
   if (pendingOpen && list) {
     setPendingOpen(null);
@@ -630,7 +686,7 @@ export function ServersAdmin({ guild, openId }: { guild: Guild; openId?: string 
   }
   const liveOf = (s: GuildServerRec) => live.find((x) => rawServerId(x.id) === s.id || x.id === s.id);
   const askRemove = (s: GuildServerRec) =>
-    confirmAction({ title: "Remove server", target: s.name, targetSub: `${s.address}${s.port !== 25565 ? `:${s.port}` : ""}`, effects: ["Members no longer see it or join it from the launcher.", "The Minecraft server itself keeps running."], confirmLabel: "Remove server", danger: true, run: () => deleteServer(guild.id, s) });
+    confirmAction({ title: "Remove server", target: s.name, targetSub: s.effective || "No address yet", effects: ["Members no longer see it or join it from the launcher.", "The Minecraft server itself keeps running."], confirmLabel: "Remove server", danger: true, run: () => deleteServer(guild.id, s) });
   return (
     <div>
       <PageHeader
@@ -672,7 +728,21 @@ export function ServersAdmin({ guild, openId }: { guild: Guild; openId?: string 
                 );
               },
             },
-            { id: "addr", header: "Address", sort: (s) => s.address, cell: (s) => <Mono className="block truncate">{`${s.address}${s.port !== 25565 ? `:${s.port}` : ""}`}</Mono> },
+            {
+              id: "addr",
+              header: "Address",
+              sort: (s) => s.effective,
+              cell: (s) => (
+                <span className="flex min-w-0 items-center gap-2">
+                  {s.effective ? <Mono className="truncate">{s.effective}</Mono> : <span className="truncate text-fg-4">{s.node ? "Waiting for the agent" : "None"}</span>}
+                  {s.tunnel && (
+                    <StatusPill tone="info" dot={false} className="shrink-0">
+                      CultAgent
+                    </StatusPill>
+                  )}
+                </span>
+              ),
+            },
             { id: "build", header: "Required build", sort: (s) => s.requiredBuild, cell: (s) => <span className="block truncate">{s.requiredBuild || "—"}</span> },
             {
               id: "live",
@@ -686,11 +756,10 @@ export function ServersAdmin({ guild, openId }: { guild: Guild; openId?: string 
               },
             },
             { id: "join", header: "Joining", width: 100, sort: (s) => Number(!s.active), cell: (s) => (s.active ? <StatusPill tone="ok" dot={false}>Open</StatusPill> : <StatusPill tone="warn" dot={false}>Closed</StatusPill>) },
-            { id: "route", header: "Route", width: 120, cell: (s) => (s.effective && s.source !== "configured" ? <span title={s.effective} className="text-info">Agent tunnel</span> : <span className="text-fg-3">Direct</span>) },
           ]}
           rowMenu={(s) => [
             { label: "Edit", icon: <SquarePen />, onSelect: () => setEdit(s) },
-            { label: "Copy address", icon: <Copy />, onSelect: () => copy(`${s.address}${s.port !== 25565 ? `:${s.port}` : ""}`, "Address copied") },
+            { label: "Copy address", icon: <Copy />, disabled: !s.effective, onSelect: () => copy(s.effective, "Address copied") },
             "sep",
             { label: "Remove…", icon: <Trash />, danger: true, onSelect: () => askRemove(s) },
           ]}
