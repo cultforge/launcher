@@ -165,6 +165,8 @@ export interface ProjectVersion {
   deps?: string[];
   /** Project ids this version is marked incompatible with. */
   conflicts?: string[];
+  /** A data pack build (Modrinth loader `datapack`): goes in a world's datapacks, never in mods/. */
+  datapack?: boolean;
 }
 
 export interface StoreProject {
@@ -372,9 +374,9 @@ export interface GuildRelease {
   content?: ReleaseRef[];
 }
 
-export type ReleaseRefKind = "mod" | "shader" | "resourcepack";
+export type ReleaseRefKind = "mod" | "shader" | "resourcepack" | "datapack";
 
-/** One project in a guild build release (server: required_mods / shaders / resource_packs entries). */
+/** One project in a guild build release (server: required_mods / shaders / resource_packs entries; data packs are required_mods entries with kind "datapack"). */
 export interface ReleaseRef {
   kind: ReleaseRefKind;
   name: string;

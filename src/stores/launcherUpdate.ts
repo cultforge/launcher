@@ -12,7 +12,8 @@ import pkgRaw from "../../package.json?raw";
 import * as sc from "@/backend/sidecar";
 import { call, native } from "@/backend/tauri";
 import { isLinux, isMac } from "@/lib/platform";
-import { compareVersions } from "@/lib/semver";
+import { compareVersions, updateToastDue } from "@/lib/semver";
+import { skipWhileBusy } from "@/lib/timeout";
 import { notify } from "@/lib/notify";
 import { useUi } from "./ui";
 
@@ -198,25 +199,56 @@ export function openReleasePage() {
   else window.open(url, "_blank", "noopener");
 }
 
+/** The last version that got its toast ("Later" keeps it here too): one toast per version. */
+const TOASTED_KEY = "cf-gen3-update-toasted";
+const toasted = () => {
+  try {
+    return localStorage.getItem(TOASTED_KEY);
+  } catch {
+    return null;
+  }
+};
+
+/** Toast a newer version once, with Update now / Later. Uses the notify gate (switch, quiet hours, chime). */
+export function announceUpdate() {
+  const { status, latest: l, canInstall, appVersion: have } = useLauncherUpdate.getState();
+  if (status !== "available" || !updateToastDue(l?.version, have, toasted())) return;
+  const version = l!.version!;
+  const snooze = () => {
+    try {
+      localStorage.setItem(TOASTED_KEY, version);
+    } catch {
+      /* private storage: it may toast again next start */
+    }
+  };
+  const shown = notify(
+    "updates",
+    {
+      title: `CultForge ${version} is available`,
+      body: `You have ${have}.${canInstall ? " Update now installs it and restarts CultForge." : " Update now opens the download."}`,
+      tone: "ok",
+      ttl: 20_000,
+      action: { label: "Update now", run: canInstall ? () => void installUpdate() : openDownload },
+      secondary: { label: "Later", run: snooze },
+    },
+    "launcher-update",
+  );
+  if (shown) snooze();
+}
+
+const CHECK_EVERY = 4 * 60 * 60_000;
 let started = false;
-/** One quiet check a little after start when "Check for updates on start" is on. Desktop only. */
+/** A quiet check a little after start, then every few hours while running, when "Check for updates" is on. Desktop only. */
 export function startLauncherUpdates() {
   if (started || !native) return;
   started = true;
   void appVersion();
-  window.setTimeout(async () => {
+  const tick = skipWhileBusy(async () => {
     if (!useUi.getState().prefs.autoUpdate) return;
-    if ((await checkForUpdates()) !== "available") return;
-    const { latest: l, canInstall, appVersion: have } = useLauncherUpdate.getState();
-    notify(
-      "updates",
-      {
-        title: `CultForge ${l?.version} is available`,
-        body: `You have ${have}.`,
-        tone: "ok",
-        action: canInstall ? { label: "Install and restart", run: () => void installUpdate() } : { label: "Download", run: openDownload },
-      },
-      "launcher-update",
-    );
+    if ((await checkForUpdates()) === "available") announceUpdate();
+  });
+  window.setTimeout(() => {
+    void tick();
+    window.setInterval(() => void tick(), CHECK_EVERY);
   }, 45_000);
 }

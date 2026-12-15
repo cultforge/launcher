@@ -198,8 +198,14 @@ pub fn plan_manifest(files: &[GuildManifestSyncFile], excludes: &[String], sync_
         if !is_client_file(&f.environment) {
             continue;
         }
-        let rel = normalize_rel(&f.path);
+        let mut rel = normalize_rel(&f.path);
         let name = display_name(f, &rel);
+        // A data pack the server filed under mods/ (Terralith's .zip.jar): install it as a data pack.
+        // The old mods/ copy is no longer expected, so pruning removes it.
+        if let Some(routed) = install::datapack_route(&rel) {
+            log::warn!("{rel} is a data pack, not a mod: installing it as {routed}");
+            rel = routed;
+        }
         if rel.is_empty() {
             out.rejected.push(issue(&f.path, &name, "The manifest entry has no path"));
             continue;
@@ -793,6 +799,21 @@ mod tests {
         assert_eq!(plan.files.len(), 2);
         assert_eq!(plan.rejected.len(), 1);
         assert_eq!(plan.rejected[0].path, "mods/C.JAR");
+    }
+
+    #[test]
+    fn data_packs_listed_as_mods_go_to_datapacks() {
+        // The crash: mods/Terralith_1.20_v2.5.4.zip.jar next to the real Terralith mod.
+        let files = vec![f("mods/Terralith_1.20_v2.5.4.zip.jar", SHA_A, "both"), f("mods/Terralith-2.5.4.jar", SHA_B, "both"), f("datapacks/extra.zip", SHA_B, "both")];
+        let plan = plan_manifest(&files, &[], "play");
+        let planned: Vec<_> = plan.files.iter().map(|p| p.rel.as_str()).collect();
+        assert_eq!(planned, vec!["datapacks/Terralith_1.20_v2.5.4.zip", "mods/Terralith-2.5.4.jar", "datapacks/extra.zip"]);
+        assert!(plan.rejected.is_empty());
+        // The old misplaced copy isn't owned any more, so a repair prunes it.
+        assert!(!plan.expected.contains("mods/terralith_1.20_v2.5.4.zip.jar"));
+        assert!(plan.expected.contains("datapacks/terralith_1.20_v2.5.4.zip"));
+        let on_disk = vec!["mods/Terralith_1.20_v2.5.4.zip.jar".to_string()];
+        assert_eq!(extras_of(&on_disk, &plan.expected, &[]), on_disk);
     }
 
     #[test]

@@ -47,3 +47,10 @@ export const RELAY_MIN_AGENT = "0.2.4";
 
 /** True only for a known version below RELAY_MIN_AGENT; unknown versions still get a try. */
 export const agentTooOldForRelay = (version: string | null | undefined) => compareVersions(version, RELAY_MIN_AGENT) === -1;
+
+/**
+ * Should the launcher pop a toast for `latest`? Only for a version newer than the running
+ * one that hasn't had its toast yet (shown once, or "Later" pressed: both snooze that version).
+ */
+export const updateToastDue = (latest: string | null | undefined, running: string | null | undefined, toasted: string | null | undefined) =>
+  !!latest && latest !== toasted && compareVersions(running, latest) === -1;

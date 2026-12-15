@@ -13,3 +13,13 @@ test("compareVersions", () => {
   assert.equal(compareVersions("1.2", "1.2.0"), 0);
   assert.equal(compareVersions("x", "1.0.0"), null);
 });
+
+test("update toast: once per newer version; Later snoozes that version only", async () => {
+  const { updateToastDue } = await import("../src/lib/semver.ts");
+  assert.equal(updateToastDue("3.1.3", "3.1.2", null), true);
+  assert.equal(updateToastDue("3.1.3", "3.1.2", "3.1.3"), false, "already toasted or snoozed");
+  assert.equal(updateToastDue("3.1.4", "3.1.2", "3.1.3"), true, "a newer release toasts again");
+  assert.equal(updateToastDue("3.1.2", "3.1.2", null), false, "not newer");
+  assert.equal(updateToastDue("weird", "3.1.2", null), false, "can't prove it is newer");
+  assert.equal(updateToastDue(null, "3.1.2", null), false);
+});

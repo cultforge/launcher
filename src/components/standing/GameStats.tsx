@@ -1,9 +1,10 @@
-import { useEffect } from "react";
 import { Medal, Pickaxe } from "lucide-react";
 import { Switch } from "@/components/ui/kit";
 import { cn } from "@/lib/cn";
 import { ago } from "@/lib/format";
-import { formatStat, loadGameStats, loadGuildGameStats, setStatsPublic, STAT_LABELS, useGameStats, type StatKey } from "@/stores/gameStats";
+import { useNow } from "@/lib/hooks";
+import { formatStat, loadGameStats, loadGuildGameStats, setStatsPublic, STAT_LABELS, useGameStats, useLiveStats, type StatKey } from "@/stores/gameStats";
+import { useSocial } from "@/stores/social";
 
 const SHOWN: StatKey[] = ["playtime_seconds", "blocks_mined", "mob_kills", "deaths", "items_crafted", "distance_m"];
 
@@ -17,9 +18,10 @@ const Head = ({ children }: { children: React.ReactNode }) => (
 export function GameStatsCard({ userId, name, className }: { userId: string; name?: string; className?: string }) {
   const s = useGameStats((st) => st.profiles[userId]);
   const mine = userId === "me";
-  useEffect(() => {
-    void loadGameStats(userId);
-  }, [userId]);
+  const meId = useSocial((st) => st.me.id);
+  // Refreshes on its own: every minute, and when you (or they) join or leave a guild server.
+  useLiveStats(userId, () => loadGameStats(userId), mine ? meId || undefined : userId);
+  const now = useNow(30_000);
   if (s === undefined || s === null) return null; // loading, or a server without synced stats
   if (!s.visible) {
     return (
@@ -34,7 +36,7 @@ export function GameStatsCard({ userId, name, className }: { userId: string; nam
     <div className={cn("rounded-2xl border border-line bg-ink-1 p-4", className)}>
       <div className="flex items-center justify-between gap-2">
         <Head>Guild server stats</Head>
-        {s.updatedAt ? <span className="text-[11px] text-fg-4">updated {ago(s.updatedAt)}</span> : null}
+        {s.updatedAt ? <span className="text-[11px] text-fg-4">updated {ago(s.updatedAt, now)}</span> : null}
       </div>
       {empty ? (
         <p className="mt-2 text-[12.5px] text-fg-3">
@@ -64,7 +66,7 @@ export function GameStatsCard({ userId, name, className }: { userId: string; nam
               {s.unlocks.slice(0, 4).map((u) => (
                 <li key={`${u.kind}:${u.key}`} className="flex items-baseline gap-2 text-[12px]">
                   <span className="min-w-0 flex-1 truncate text-fg-2">{u.title || u.key.replace(/^minecraft:/, "").replace(/[/_]/g, " ")}</span>
-                  <span className="shrink-0 text-[11px] text-fg-4">{u.unlockedAt ? ago(u.unlockedAt) : ""}</span>
+                  <span className="shrink-0 text-[11px] text-fg-4">{u.unlockedAt ? ago(u.unlockedAt, now) : ""}</span>
                 </li>
               ))}
             </ul>
@@ -82,25 +84,29 @@ export function GameStatsCard({ userId, name, className }: { userId: string; nam
   );
 }
 
-/** Players on this guild's servers, from the guild's CultAgent hosts. Members only. */
-export function GuildGameStatsCard({ guildId, className }: { guildId: string; className?: string }) {
+/** Players on this guild's servers, from the guild's CultAgent hosts (needs guild.stats.view or guild.edit). A row opens the player. */
+export function GuildGameStatsCard({ guildId, className, onPick }: { guildId: string; className?: string; onPick?: (p: { name: string; uuid?: string; userId?: string }) => void }) {
   const g = useGameStats((st) => st.guilds[guildId]);
-  useEffect(() => {
-    void loadGuildGameStats(guildId);
-  }, [guildId]);
+  useLiveStats(guildId, () => loadGuildGameStats(guildId));
   if (!g || !g.players.length) return null;
   return (
     <div className={cn("rounded-2xl border border-line bg-ink-1 p-4", className)}>
       <Head>Player stats on guild servers</Head>
-      <div className="mt-3 grid grid-cols-[1fr_repeat(4,minmax(72px,auto))] gap-x-4 gap-y-1.5 text-[12.5px]">
+      <div className="mt-3 grid max-h-[420px] grid-cols-[1fr_repeat(4,minmax(72px,auto))] gap-x-4 gap-y-1.5 overflow-y-auto text-[12.5px]">
         <span className="text-[11px] text-fg-4">Player</span>
         <span className="text-right text-[11px] text-fg-4">Playtime</span>
         <span className="text-right text-[11px] text-fg-4">Mined</span>
         <span className="text-right text-[11px] text-fg-4">Mobs</span>
         <span className="text-right text-[11px] text-fg-4">Advancements</span>
-        {g.players.slice(0, 12).map((p) => (
+        {g.players.map((p) => (
           <div key={p.uuid} className="contents">
-            <span className="truncate text-fg-2">{p.name}</span>
+            {onPick ? (
+              <button type="button" onClick={() => onPick({ name: p.mcName ?? p.name, uuid: p.uuid, userId: p.userId })} className="truncate text-left text-fg-2 hover:text-accent" title={`Everything about ${p.name}`}>
+                {p.name}
+              </button>
+            ) : (
+              <span className="truncate text-fg-2">{p.name}</span>
+            )}
             <span className="text-right tabular">{formatStat("playtime_seconds", p.totals.playtime_seconds)}</span>
             <span className="text-right tabular">{formatStat("blocks_mined", p.totals.blocks_mined)}</span>
             <span className="text-right tabular">{formatStat("mob_kills", p.totals.mob_kills)}</span>

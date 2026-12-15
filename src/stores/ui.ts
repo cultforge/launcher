@@ -24,6 +24,8 @@ export interface Toast {
   body?: string;
   tone?: "default" | "ok" | "warn" | "bad";
   action?: { label: string; run: () => void };
+  /** A quieter second button (e.g. "Later"); it closes the toast too. */
+  secondary?: { label: string; run: () => void };
   ttl?: number;
   /** Small picture instead of the tone icon (e.g. a guild build icon); falls back if it fails. */
   image?: string;

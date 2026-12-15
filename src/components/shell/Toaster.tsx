@@ -25,6 +25,22 @@ function ToastIcon({ toast }: { toast: Toast }) {
   return <span className="mt-px">{ICON[toast.tone ?? "default"]}</span>;
 }
 
+function ToastButton({ toast, act, primary, onDone }: { toast: Toast; act?: Toast["action"]; primary?: boolean; onDone: (id: string) => void }) {
+  if (!act) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        act.run();
+        onDone(toast.id);
+      }}
+      className={cn("shrink-0 rounded-lg px-2 py-1 text-[12px]", primary ? "font-semibold text-accent hover:bg-accent/10" : "font-medium text-fg-3 hover:bg-white/[0.06] hover:text-fg-2")}
+    >
+      {act.label}
+    </button>
+  );
+}
+
 export function Toaster() {
   const toasts = useUi((s) => s.toasts);
   const dismiss = useUi((s) => s.dismiss);
@@ -54,19 +70,15 @@ export function Toaster() {
             <div className="min-w-0 flex-1">
               <div className="text-[13px] font-medium text-fg">{t.title}</div>
               {t.body && <div className="mt-0.5 text-[12px] leading-relaxed text-fg-3">{t.body}</div>}
+              {/* Two choices sit under the text; a single action stays on the right. */}
+              {t.secondary && (
+                <div className="-ml-2 mt-1.5 flex items-center gap-1">
+                  <ToastButton toast={t} act={t.action} primary onDone={dismiss} />
+                  <ToastButton toast={t} act={t.secondary} onDone={dismiss} />
+                </div>
+              )}
             </div>
-            {t.action && (
-              <button
-                type="button"
-                onClick={() => {
-                  t.action?.run();
-                  dismiss(t.id);
-                }}
-                className="shrink-0 rounded-lg px-2 py-1 text-[12px] font-semibold text-accent hover:bg-accent/10"
-              >
-                {t.action.label}
-              </button>
-            )}
+            {!t.secondary && <ToastButton toast={t} act={t.action} primary onDone={dismiss} />}
             <button type="button" aria-label="Dismiss" onClick={() => dismiss(t.id)} className="grid size-6 shrink-0 place-items-center rounded-md text-fg-4 hover:bg-white/[0.06] hover:text-fg-2">
               <X className="size-3.5" />
             </button>

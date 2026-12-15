@@ -7,6 +7,8 @@ assert.deepEqual(autoSides(mod({ clientSide: "unsupported", serverSide: "unsuppo
 assert.deepEqual(autoSides({ kind: "shader", name: "s" }), { client: "required", server: "unsupported", from: "kind" });
 assert.deepEqual(effectiveSides(mod({ clientSide: "required", serverSide: "required", server: "unsupported" })), { client: "required", server: "unsupported" });
 assert.deepEqual(effectiveSides({ kind: "shader", name: "s", server: "required", client: "optional" }), { client: "optional", server: "unsupported" });
+assert.deepEqual(effectiveSides({ kind: "datapack", name: "Terralith" }), { client: "optional", server: "required" }, "servers run data packs; PCs keep them for single-player");
+assert.deepEqual(effectiveSides({ kind: "datapack", name: "d", server: "unsupported" }), { client: "optional", server: "unsupported" });
 assert.equal(sideSetting(" Optional "), "optional");
 assert.equal(sideSetting("auto"), undefined);
 const prev = [mod({ projectId: "P1", slug: "jei", client: "optional" }), mod({ slug: "jade", server: "unsupported" }), mod({ projectId: "P3" })];

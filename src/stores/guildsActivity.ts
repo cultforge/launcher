@@ -58,8 +58,11 @@ export interface LivePlayer {
   dimension?: string;
   health?: number;
   food?: number;
-  /** Staff view only. */
-  pos?: { x: number; y: number; z: number };
+  /** This session so far (`session_stats`: blocks_mined, kills_mobs, xp_gained…), as the agent reports it. */
+  session?: Record<string, number>;
+  seenAt?: number;
+  /** Staff view only (the server leaves it out of the public view). */
+  pos?: { x: number; y: number; z: number; yaw?: number; pitch?: number };
 }
 
 export interface LiveShare {
@@ -163,16 +166,20 @@ function toPlayer(o: Row): LivePlayer | null {
   const x = num(pos.x ?? o.pos_x);
   const y = num(pos.y ?? o.pos_y);
   const z = num(pos.z ?? o.pos_z);
+  const raw = sc.objOf(o.session_stats ?? {}, []);
+  const session = Object.fromEntries(Object.entries(raw).flatMap(([k, v]) => (num(v) !== undefined ? [[k, num(v)!]] : [])));
   return {
     name,
     uuid: sc.str(o, "minecraft_uuid") || undefined,
     userId: sc.str(o, "cultforge_user_id") || undefined,
+    session: Object.keys(session).length ? session : undefined,
+    seenAt: Date.parse(sc.str(o, "seen_at")) || undefined,
     ping: num(o.ping_ms),
     gamemode: sc.str(o, "gamemode") || undefined,
     dimension: sc.str(o, "dimension").replace(/^minecraft:/, "") || undefined,
     health: num(o.health),
     food: num(o.food),
-    pos: x !== undefined && y !== undefined && z !== undefined ? { x, y, z } : undefined,
+    pos: x !== undefined && y !== undefined && z !== undefined ? { x, y, z, yaw: num(pos.yaw ?? o.yaw), pitch: num(pos.pitch ?? o.pitch) } : undefined,
   };
 }
 
