@@ -47,9 +47,36 @@ pub fn validate_dest_kind(kind: &str) -> Result<&str, String> {
         .ok_or_else(|| format!("Unsupported dest kind: {kind}"))
 }
 
+/// A data pack listed as a mod: a `.zip` (or a `.zip` the server named `.zip.jar`, which crashed
+/// games next to the real Terralith mod) under `mods/`. Returns where it belongs, `datapacks/<x>.zip`;
+/// None leaves the path alone.
+pub fn datapack_route(rel: &str) -> Option<String> {
+    let norm = rel.trim().replace('\\', "/");
+    let (top, name) = norm.trim_start_matches('/').split_once('/')?;
+    if !top.eq_ignore_ascii_case("mods") || name.contains('/') {
+        return None;
+    }
+    let lower = name.to_ascii_lowercase();
+    let file = if lower.ends_with(".zip.jar") {
+        &name[..name.len() - 4]
+    } else if lower.ends_with(".zip") {
+        name
+    } else {
+        return None;
+    };
+    Some(format!("datapacks/{file}"))
+}
+
 pub fn install_path(build_location: &str, dest_kind: &str, filename: &str) -> Result<PathBuf, String> {
-    let kind = validate_dest_kind(dest_kind)?;
-    let safe_name = sanitize_filename(filename)?;
+    let mut kind = validate_dest_kind(dest_kind)?;
+    let mut safe_name = sanitize_filename(filename)?;
+    if kind == "mods" {
+        if let Some(routed) = datapack_route(&format!("mods/{safe_name}")) {
+            log::warn!("{safe_name} is a data pack, not a mod: installing it as {routed}");
+            kind = "datapacks";
+            safe_name = routed["datapacks/".len()..].to_string();
+        }
+    }
     let root = PathBuf::from(build_location);
     if root.as_os_str().is_empty() {
         return Err("Build location is empty".into());
@@ -164,4 +191,22 @@ async fn place_file(cached: &Path, dest: &Path) -> Result<PathBuf, String> {
         .await
         .map_err(|e| format!("Failed to copy into build: {e}"))?;
     Ok(dest.to_path_buf())
+}
+
+#[cfg(test)]
+mod datapack_tests {
+    use super::*;
+
+    #[test]
+    fn data_packs_never_land_in_mods() {
+        assert_eq!(datapack_route("mods/Terralith_1.20_v2.5.4.zip.jar").as_deref(), Some("datapacks/Terralith_1.20_v2.5.4.zip"));
+        assert_eq!(datapack_route("mods\\pack.ZIP").as_deref(), Some("datapacks/pack.ZIP"));
+        assert_eq!(datapack_route("mods/Terralith-1.20.1-2.5.4.jar"), None, "the real mod jar stays");
+        assert_eq!(datapack_route("datapacks/pack.zip"), None);
+        assert_eq!(datapack_route("resourcepacks/pack.zip"), None);
+        assert_eq!(datapack_route("mods/sub/pack.zip"), None);
+        let p = install_path("C:/b", "mods", "Terralith_1.20_v2.5.4.zip.jar").unwrap();
+        assert!(p.ends_with("datapacks/Terralith_1.20_v2.5.4.zip"), "{p:?}");
+        assert!(install_path("C:/b", "mods", "sodium.jar").unwrap().ends_with("mods/sodium.jar"));
+    }
 }

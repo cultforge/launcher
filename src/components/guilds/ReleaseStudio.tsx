@@ -1,7 +1,7 @@
 /**
  * Release studio: publish a guild build release. Pick where it goes and what
  * the list starts from (the last release, one of your builds, or nothing),
- * then add, remove and re-version mods, shaders and resource packs right
+ * then add, remove and re-version mods, shaders, resource packs and data packs right
  * here from Modrinth (required dependencies come along, marked), see exactly
  * what changes for members, write the version and notes, review, publish.
  */
@@ -63,8 +63,8 @@ const STEPS: { id: Step; label: string; hint: string }[] = [
   { id: "details", label: "Details", hint: "Version and notes" },
   { id: "review", label: "Review", hint: "What members see" },
 ];
-const KIND_LABEL: Record<ReleaseRefKind, string> = { mod: "Mods", shader: "Shaders", resourcepack: "Resource packs" };
-const KINDS: ReleaseRefKind[] = ["mod", "shader", "resourcepack"];
+const KIND_LABEL: Record<ReleaseRefKind, string> = { mod: "Mods", shader: "Shaders", resourcepack: "Resource packs", datapack: "Data packs" };
+const KINDS: ReleaseRefKind[] = ["mod", "shader", "resourcepack", "datapack"];
 const LOADERS: Loader[] = ["fabric", "quilt", "forge", "neoforge", "vanilla"];
 const NEW = "__new";
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -569,7 +569,7 @@ function SourceStep(p: {
         (p.locals.length ? (
           <div className="space-y-1.5">
             {p.locals.map((b) => {
-              const items = content.filter((c) => c.buildId === b.id && c.kind !== "datapack");
+              const items = content.filter((c) => c.buildId === b.id);
               const mismatch = p.target && (p.target.mc !== b.mc || p.target.loader !== b.loader);
               return (
                 <Pick key={b.id} on={p.sourceId === b.id} onClick={() => p.setSource(b.id)} row>
@@ -791,7 +791,7 @@ function ContentStep({
       })}
 
       {!scan.refs.length && !diff.removed.length && (
-        <div className="rounded-xl border border-dashed border-line-2 p-5 text-center text-[12.5px] text-fg-3">Nothing in the release yet. Search above to add mods, shaders or resource packs.</div>
+        <div className="rounded-xl border border-dashed border-line-2 p-5 text-center text-[12.5px] text-fg-3">Nothing in the release yet. Search above to add mods, shaders, resource packs or data packs.</div>
       )}
 
       {scan.refs.length > 0 && <SidesTable refs={scan.refs} setSides={setSides} />}
@@ -813,7 +813,8 @@ function ContentStep({
         </div>
       )}
       <p className="text-[11.5px] text-fg-4">
-        {scan.skipped > 0 ? `${scan.skipped} turned-off mods and datapacks aren't included. ` : ""}Config files aren't part of guild releases yet: members keep their own.
+        {scan.skipped > 0 ? `${scan.skipped} turned-off ${scan.skipped === 1 ? "file isn't" : "files aren't"} included. ` : ""}Config files aren't part of guild releases yet: members keep their own.
+        {scan.refs.some((r) => r.kind === "datapack") ? " Data packs run on the guild's servers; members get them in the build's datapacks folder for single-player worlds." : ""}
       </p>
     </div>
   );
@@ -830,7 +831,8 @@ function ListRow({ r, mark, from, neededBy, runtime, onRemove, onVersion }: { r:
       .catch(() => {})
       .finally(() => setLoading(false));
   };
-  const fits = p?.detailed ? p.versions.filter((v) => versionFits(v, p, runtime)) : [];
+  // The entry's kind decides, not the project's: a data pack project is often listed as a mod.
+  const fits = p?.detailed ? p.versions.filter((v) => versionFits(v, r, runtime)) : [];
   const options = !r.versionId || fits.some((v) => v.id === r.versionId) ? fits : [{ id: r.versionId, name: r.version ?? r.versionId }, ...fits];
   return (
     <div className="flex items-center gap-3 bg-ink-1 px-3 py-2">
@@ -859,7 +861,7 @@ function ListRow({ r, mark, from, neededBy, runtime, onRemove, onVersion }: { r:
           onPointerDown={loadVersions}
           onChange={(e) => {
             const v = p?.versions.find((x) => x.id === e.target.value);
-            const changed = p && v && refFor(p, v, { clientSide: r.clientSide, serverSide: r.serverSide }, { client: r.client, server: r.server, requiredBy: r.requiredBy, name: r.name });
+            const changed = p && v && refFor(p, v, { clientSide: r.clientSide, serverSide: r.serverSide }, { client: r.client, server: r.server, requiredBy: r.requiredBy, name: r.name, kind: r.kind });
             if (changed) onVersion(changed);
           }}
           className="h-7 w-[170px] font-mono text-[11.5px]"
@@ -936,7 +938,7 @@ function AddContent({ runtime, refs, onAdd }: { runtime: Runtime; refs: ReleaseR
           </div>
         ) : !res.ids.length ? (
           <div className="px-3 py-4 text-center text-[12px] text-fg-3">
-            Nothing on Modrinth fits {LOADER_LABEL[runtime.loader]} {runtime.mc}
+            Nothing on Modrinth fits {kind === "mod" ? `${LOADER_LABEL[runtime.loader]} ` : ""}{runtime.mc}
             {q.trim() ? ` for “${q.trim()}”` : ""}.
           </div>
         ) : (
@@ -1010,13 +1012,15 @@ function SidesTable({ refs, setSides }: { refs: ReleaseRef[]; setSides: (i: numb
 
 function SidesRow({ r, onChange }: { r: ReleaseRef; onChange: (patch: SidesPatch) => void }) {
   const auto = autoSides(r);
-  const mod = r.kind === "mod";
+  const mod = r.kind === "mod" || r.kind === "datapack"; // kinds with a server side
   const custom = !!(r.client || (mod && r.server));
   const from =
     auto.from === "modrinth"
       ? `Modrinth: client ${lower(auto.client)}, server ${lower(auto.server)}`
       : auto.from === "kind"
-        ? "Shaders and resource packs are client only"
+        ? r.kind === "datapack"
+          ? "Data packs run on the server; single-player only on a PC"
+          : "Shaders and resource packs are client only"
         : `Modrinth doesn't say; ${r.env === "client" || r.env === "server" ? `${r.env} only` : "both sides"}`;
   return (
     <div className="flex items-center gap-3 bg-ink-1 px-3 py-2">
@@ -1422,6 +1426,11 @@ function DoneStep({ art, version, published, result, isUpdate, guildName }: { ar
         )}
         {result.newsError && (
           <Fact warn>The release is out, but the changelog wasn't posted to guild news: {result.newsError}. Posting news needs someone with guild.edit.</Fact>
+        )}
+        {result.datapacksDropped && (
+          <Fact warn>
+            This guild server doesn't know data packs yet, so it saved the {result.datapacksDropped === 1 ? "data pack" : `${result.datapacksDropped} data packs`} as {result.datapacksDropped === 1 ? "a mod" : "mods"}. Launchers still never put a data pack in mods/; publish again once the server is updated.
+          </Fact>
         )}
       </ul>
     </div>

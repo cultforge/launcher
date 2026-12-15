@@ -330,6 +330,7 @@ function fromVersion(v: Version): ProjectVersion {
     // Some versions name a dependency by version only; "embedded" ones ship inside the jar.
     deps: [...new Set(v.dependencies.filter((d) => d.dependency_type === "required" && (d.project_id || d.version_id)).map((d) => d.project_id || `v:${d.version_id}`))],
     conflicts: v.dependencies.filter((d) => d.dependency_type === "incompatible" && d.project_id).map((d) => d.project_id!),
+    ...(v.loaders.includes("datapack") ? { datapack: true } : {}),
   };
 }
 
@@ -363,6 +364,8 @@ export interface HashMatch {
   filename: string;
   sizeBytes: number;
   sha512: string;
+  /** Modrinth loaders of the matched version ("datapack" included). */
+  loaders: string[];
 }
 
 /** Which Modrinth version each file is (by SHA-512). Unknown files are simply absent. */
@@ -370,7 +373,7 @@ export async function versionsByHash(hashes: string[], signal?: AbortSignal): Pr
   const out = new Map<string, HashMatch>();
   for (let i = 0; i < hashes.length; i += 200) {
     const chunk = hashes.slice(i, i + 200);
-    const body = await request<Record<string, { id: string; project_id: string; version_number: string; files: { url: string; filename: string; size: number; hashes: { sha512?: string }; primary?: boolean }[] }>>(
+    const body = await request<Record<string, { id: string; project_id: string; version_number: string; loaders?: string[]; files: { url: string; filename: string; size: number; hashes: { sha512?: string }; primary?: boolean }[] }>>(
       "/version_files",
       { method: "POST", body: JSON.stringify({ hashes: chunk, algorithm: "sha512" }) },
       signal,
@@ -378,7 +381,7 @@ export async function versionsByHash(hashes: string[], signal?: AbortSignal): Pr
     for (const [hash, v] of Object.entries(body)) {
       const file = v.files.find((f) => f.hashes.sha512?.toLowerCase() === hash.toLowerCase()) ?? v.files.find((f) => f.primary) ?? v.files[0];
       if (!file) continue;
-      out.set(hash.toLowerCase(), { projectId: v.project_id, versionId: v.id, versionNumber: v.version_number, url: file.url, filename: file.filename, sizeBytes: file.size, sha512: hash.toLowerCase() });
+      out.set(hash.toLowerCase(), { projectId: v.project_id, versionId: v.id, versionNumber: v.version_number, url: file.url, filename: file.filename, sizeBytes: file.size, sha512: hash.toLowerCase(), loaders: v.loaders ?? [] });
     }
   }
   return out;

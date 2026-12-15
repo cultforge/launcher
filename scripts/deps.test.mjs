@@ -82,3 +82,23 @@ test("retryDelay retries rate limits and server errors, not client errors", () =
   assert.equal(retryDelay(2, undefined), null);
   assert.equal(retryDelay(0, 404), null);
 });
+
+test("data packs: only the datapack build fits, and a datapack-only build never fits a mod list (Terralith)", () => {
+  const jar = ver("t-mod", { loaders: ["fabric"] });
+  const zip = ver("t-pack", { loaders: [], datapack: true });
+  for (const loader of ["fabric", "forge", "vanilla"]) {
+    assert.ok(versionFits(zip, { kind: "datapack" }, { mc: "1.20.1", loader }), `datapack fits ${loader}`);
+    assert.ok(!versionFits(jar, { kind: "datapack" }, { mc: "1.20.1", loader }), `the mod jar isn't a data pack (${loader})`);
+  }
+  assert.ok(!versionFits(zip, { kind: "mod" }, target), "a datapack-only version never goes in mods/");
+  assert.ok(!versionFits(ver("t-old", { loaders: [], datapack: true, mc: ["1.19.2"] }), { kind: "datapack" }, target), "and it must be for the release's Minecraft");
+});
+
+test("local build scan: data-pack-only versions and zips in mods/ are data packs, never mods", async () => {
+  const { localKind } = await import("../src/lib/deps.ts");
+  assert.equal(localKind("mod", "Terralith_1.20_v2.5.4.zip", ["datapack"]), "datapack");
+  assert.equal(localKind("mod", "Terralith_1.20_v2.5.4.zip.jar", []), "datapack");
+  assert.equal(localKind("mod", "Terralith-2.5.4.jar", ["fabric", "datapack"]), "mod", "the mod jar stays a mod");
+  assert.equal(localKind("resourcepack", "pack.zip", ["minecraft"]), "resourcepack");
+  assert.equal(localKind("datapack", "x.zip", []), "datapack");
+});

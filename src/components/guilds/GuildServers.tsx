@@ -17,6 +17,7 @@ import { GuildGameStatsCard } from "@/components/standing/GameStats";
 import { GameLog, LiveSummary, Roster } from "./GameLog";
 import { GuildStart } from "./GuildStart";
 import { JoinLobbyButton } from "./GuildLobby";
+import { PlayerSheet, type PlayerPick } from "./PlayerSheet";
 
 /** What the guild server says it takes to join, and whether this PC has it. */
 function JoinNeeds({ server }: { server: Server }) {
@@ -55,7 +56,7 @@ function JoinNeeds({ server }: { server: Server }) {
   );
 }
 
-function GuildServerCard({ server, guild, onManage }: { server: Server; guild: Guild; onManage?: () => void }) {
+function GuildServerCard({ server, guild, onManage, onPick }: { server: Server; guild: Guild; onManage?: () => void; onPick: (p: PlayerPick) => void }) {
   const [open, setOpen] = useState(false);
   const rec = useManage((s) => s.servers[guild.id]?.find((x) => x.id === rawServerId(server.id) || x.id === server.id));
   const build = useApp((s) => s.builds.find((b) => b.id === server.buildId));
@@ -117,7 +118,7 @@ function GuildServerCard({ server, guild, onManage }: { server: Server; guild: G
           <LiveSummary server={server} className="mt-3" />
           {hasLive && live && live.players.length > 0 && (
             <div className="mt-2.5">
-              <Roster server={server} />
+              <Roster server={server} onPick={onPick} />
             </div>
           )}
           <div className="mt-3 flex items-end justify-between gap-4">
@@ -148,6 +149,7 @@ function GuildServerCard({ server, guild, onManage }: { server: Server; guild: G
 export function GuildServersTab({ guild, onManage }: { guild: Guild; onManage?: () => void }) {
   const all = useServers((s) => s.servers);
   const servers = all.filter((s) => s.guildId === guild.id);
+  const [picked, setPicked] = useState<PlayerPick | null>(null);
   useEffect(() => {
     void loadServerRecs(guild.id);
     void loadGuildLive(guild.id);
@@ -162,7 +164,7 @@ export function GuildServersTab({ guild, onManage }: { guild: Guild; onManage?: 
       </header>
       <div className="space-y-3">
         {servers.map((s) => (
-          <GuildServerCard key={s.id} server={s} guild={guild} onManage={onManage} />
+          <GuildServerCard key={s.id} server={s} guild={guild} onManage={onManage} onPick={setPicked} />
         ))}
         {!servers.length && (
           <Card>
@@ -170,8 +172,9 @@ export function GuildServersTab({ guild, onManage }: { guild: Guild; onManage?: 
           </Card>
         )}
       </div>
-      <GuildGameStatsCard guildId={guild.id} />
+      <GuildGameStatsCard guildId={guild.id} onPick={setPicked} />
       {servers.length > 0 && <GameLog guild={guild} />}
+      <PlayerSheet guild={guild} player={picked} onClose={() => setPicked(null)} />
     </div>
   );
 }

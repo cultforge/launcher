@@ -8,9 +8,10 @@
  */
 import { projectsByIds, versionsByHash } from "@/backend/modrinth";
 import type { GuildRelease, Loader, PlanItem, ProjectVersion, ReleaseRef, ReleaseRefKind, StoreProject } from "@/data/types";
-import { missingDeps, VERSION_DEP } from "@/lib/deps";
+import { localKind, missingDeps, VERSION_DEP } from "@/lib/deps";
 import { changelogLines } from "@/lib/releaseDiff";
 import { useApp } from "./app";
+import { useGuilds } from "./guilds";
 import { needsOfVersions, resolveMissing } from "./catalog";
 import { announceRelease, hashLocalFile, publishBuild, reloadReleases } from "./guildsLive";
 import { retryHandlers, useJobs } from "./jobs";
@@ -21,11 +22,11 @@ export interface SourceScan {
   refs: ReleaseRef[];
   /** Files members couldn't download (not on Modrinth), with the reason. */
   left: { name: string; reason: string }[];
-  /** Turned-off mods and datapacks: not part of a release. */
+  /** Turned-off mods and packs: not part of a release. */
   skipped: number;
 }
 
-const KIND: Partial<Record<string, ReleaseRefKind>> = { mod: "mod", shader: "shader", resourcepack: "resourcepack" };
+const KIND: Partial<Record<string, ReleaseRefKind>> = { mod: "mod", shader: "shader", resourcepack: "resourcepack", datapack: "datapack" };
 
 /** What a local build would ship. `onStep` gets a label and 0–1 progress. */
 export async function scanSource(buildId: string, onStep: (label: string, frac: number) => void): Promise<SourceScan> {
@@ -61,7 +62,7 @@ export async function scanSource(buildId: string, onStep: (label: string, frac: 
     }
     const p = projects.get(m.projectId);
     refs.push({
-      kind: KIND[item.kind]!,
+      kind: localKind(KIND[item.kind]!, item.fileName ?? item.name, m.loaders),
       name: p?.title ?? item.name,
       slug: p?.slug ?? m.projectId,
       projectId: m.projectId,
@@ -173,6 +174,8 @@ export interface PublishResult {
   releaseId?: string;
   /** Mods the server couldn't turn into downloads. */
   unresolved: string[];
+  /** Data packs were sent but the saved release has none: the guild server doesn't know data packs yet and kept them as mods. */
+  datapacksDropped?: number;
   /** The changelog couldn't be posted to guild news (news needs guild.edit). */
   newsError?: string;
 }
@@ -227,8 +230,11 @@ export function publishRelease(d: PublishDraft): { jobId: string; done: Promise<
       }
       step("Refreshing the guild's builds", 0.96);
       await reloadReleases(d.guildId);
+      const sent = d.refs.filter((r) => r.kind === "datapack").length;
+      const kept = useGuilds.getState().releases.find((r) => r.id === releaseId)?.content?.some((r) => r.kind === "datapack");
+      const datapacksDropped = sent && !kept ? sent : undefined;
       useJobs.getState().settle(id, { ok: true, msg: `${d.name} ${d.version} is ${d.published ? "live for the guild" : "saved as a draft"}` });
-      return { ok: true, releaseId, unresolved, newsError };
+      return { ok: true, releaseId, unresolved, newsError, datapacksDropped };
     } catch (e) {
       retryHandlers.set(id, () => void publishRelease(d));
       useJobs.getState().settle(id, { ok: false, error: errMsg(e) });

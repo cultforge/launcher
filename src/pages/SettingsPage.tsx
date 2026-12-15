@@ -275,7 +275,7 @@ function About() {
         <UpdateCard />
       </section>
       <Section title="Updates and privacy">
-        <Row title="Check for updates on start" hint="A minute after CultForge opens, it checks for a new release and lets you know. Installing is up to you.">
+        <Row title="Check for updates" hint="A minute after CultForge opens and every few hours after, it checks for a new release. Each new version shows one toast; Later keeps it quiet until the next one. Installing is up to you.">
           <Switch checked={prefs.autoUpdate} onChange={(v) => set("autoUpdate", v)} />
         </Row>
         <Row title="Licenses and legal" hint="End user license, terms, privacy policy and open-source notices for this build.">

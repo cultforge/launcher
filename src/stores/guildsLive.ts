@@ -161,13 +161,14 @@ function toPost(o: Row, guildId: string, kind: GuildPost["kind"], names: Map<str
   return { id, guildId, kind, title, body: plain(sc.str(o, "body", "tagline")), author, at: sc.when(o, "published_at", "created_at"), pinned: Boolean(o.is_pinned ?? o.pinned) };
 }
 
-function refsOf(list: unknown, kind: ReleaseRefKind): ReleaseRef[] {
+function refsOf(list: unknown, listKind: ReleaseRefKind): ReleaseRef[] {
   return (Array.isArray(list) ? list : []).map((x): ReleaseRef => {
-    if (typeof x === "string") return { kind, name: x, slug: x };
+    if (typeof x === "string") return { kind: listKind, name: x, slug: x };
     const o = (x ?? {}) as Row;
     const env = sc.str(o, "env", "environment").toLowerCase();
     return {
-      kind,
+      // An entry can say it is a data pack whatever list it sits in.
+      kind: sc.str(o, "kind") === "datapack" ? "datapack" : listKind,
       name: sc.str(o, "name", "title", "slug") || "Unnamed",
       slug: sc.str(o, "slug") || undefined,
       projectId: sc.str(o, "project_id") || undefined,
@@ -197,7 +198,7 @@ function toRelease(o: Row, guildId: string, installed: Set<string>, editor: bool
   const draft = o.is_published === false;
   if (draft && !editor) return null;
   const inst = guildInstanceId(guildId, id);
-  const mods = Array.isArray(o.required_mods) ? o.required_mods.length : 0;
+  const mods = Array.isArray(o.required_mods) ? o.required_mods.filter((m) => sc.str((m ?? {}) as Row, "kind") !== "datapack").length : 0;
   const bytes = Number(o.download_bytes ?? o.total_download_bytes ?? o.size_bytes) || 0;
   return {
     id,
@@ -952,9 +953,10 @@ export async function checkGuildBuilds(only?: string) {
 
 /* --------------------------------------------------------- release publishing */
 
-/** Server mod-list entry (guild build `required_mods` / `shaders` / `resource_packs`). */
+/** Server mod-list entry (guild build `required_mods` / `shaders` / `resource_packs`; a data pack is a `required_mods` entry with `kind: "datapack"`). */
 export function toServerRef(r: ReleaseRef): Row {
   const o: Row = { name: r.name, slug: r.slug || r.projectId || r.name, version: r.version || "latest", env: r.env ?? "both", required: true };
+  if (r.kind === "datapack") o.kind = "datapack";
   if (r.versionId) o.version_id = r.versionId;
   if (r.url) o.download_url = r.url;
   if (r.sha512) o.sha512 = r.sha512;
@@ -986,7 +988,8 @@ export interface PublishInput {
 /** Create or update the guild build, then rebuild its install manifest. Returns the build id and what the server couldn't resolve. */
 export async function publishBuild(p: PublishInput, step: (label: string, frac: number) => void): Promise<{ buildId: string; unresolved: string[] }> {
   const lists = {
-    required_mods: p.refs.filter((r) => r.kind === "mod").map(toServerRef),
+    // Data packs are ordinary required_mods entries with kind "datapack" (API bundle 2026-12-15-datapacks).
+    required_mods: p.refs.filter((r) => r.kind === "mod" || r.kind === "datapack").map(toServerRef),
     shaders: p.refs.filter((r) => r.kind === "shader").map(toServerRef),
     resource_packs: p.refs.filter((r) => r.kind === "resourcepack").map(toServerRef),
   };

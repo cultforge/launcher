@@ -275,7 +275,9 @@ export function installPlan(buildId: string, plan: PlanItem[], label: string) {
       toast({ title: `Can't install ${p.title}`, body: `Modrinth didn't provide a file hash${requiredBy ? ` (${requiredBy} needs it)` : ""}, so it can't be checked.`, tone: "warn" });
       return;
     }
-    items.push({ projectId: p.id, versionId: v.id, name: p.title, filename: v.file.filename, url: v.file.url, sizeBytes: v.file.sizeBytes, sha512: v.file.sha512, destKind: DEST[p.kind], requiredBy });
+    // A datapack-only build of a "mod" project (Terralith) is a .zip: never into mods/.
+    const destKind = v.datapack && !v.loaders.length ? "datapacks" : DEST[p.kind];
+    items.push({ projectId: p.id, versionId: v.id, name: p.title, filename: v.file.filename, url: v.file.url, sizeBytes: v.file.sizeBytes, sha512: v.file.sha512, destKind, requiredBy });
   }
   if (!items.length) return;
   const nativeId = crypto.randomUUID();

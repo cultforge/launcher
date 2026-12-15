@@ -6,7 +6,7 @@ import type { Guild, Server } from "@/data/types";
 import { cn } from "@/lib/cn";
 import { ago, timeOfDay } from "@/lib/format";
 import { useNow } from "@/lib/hooks";
-import { EVENT_FILTERS, feedKey, isFresh, loadFeed, rawServerId, useActivity, type GameEvent, type LiveShare } from "@/stores/guildsActivity";
+import { EVENT_FILTERS, feedKey, isFresh, loadFeed, rawServerId, useActivity, type GameEvent, type LivePlayer, type LiveShare } from "@/stores/guildsActivity";
 import { useServers } from "@/stores/servers";
 
 const KIND_ICON = {
@@ -196,23 +196,26 @@ export function LiveSummary({ server, className }: { server: Server; className?:
   );
 }
 
-/** Who's on the server right now (from the live share). Staff also see where. */
-export function Roster({ server }: { server: Server }) {
+/** Who's on the server right now (from the live share). Staff also see where. Click a player for everything the server reports. */
+export function Roster({ server, onPick }: { server: Server; onPick?: (p: LivePlayer) => void }) {
   const live = useActivity((s) => s.live[rawServerId(server.id)]);
   if (!isFresh(live) || !live.players.length) return null;
   const full = live.visibility === "full";
   return (
     <div className="flex flex-wrap gap-1.5">
       {live.players.map((p) => (
-        <span
+        <button
+          type="button"
           key={p.uuid ?? p.name}
-          className="inline-flex h-7 items-center gap-1.5 rounded-full border border-line bg-white/[0.03] pl-1 pr-2.5 text-[12px] text-fg-2"
+          onClick={() => onPick?.(p)}
+          disabled={!onPick}
+          className="inline-flex h-7 items-center gap-1.5 rounded-full border border-line bg-white/[0.03] pl-1 pr-2.5 text-[12px] text-fg-2 enabled:hover:border-white/25 enabled:hover:text-fg"
           title={[p.gamemode, p.dimension, p.ping !== undefined ? `${p.ping} ms` : "", full && p.pos ? `${Math.round(p.pos.x)}, ${Math.round(p.pos.y)}, ${Math.round(p.pos.z)}` : ""].filter(Boolean).join(" · ")}
         >
           <img src={`https://mc-heads.net/avatar/${encodeURIComponent(p.uuid || p.name)}/20`} alt="" draggable={false} onError={(e) => (e.currentTarget.style.visibility = "hidden")} className="size-5 rounded-full bg-ink-3 [image-rendering:pixelated]" />
           {p.name}
           {p.dimension && p.dimension !== "overworld" && <span className="text-[10.5px] text-fg-4">{p.dimension.replace(/^the_/, "").replace(/_/g, " ")}</span>}
-        </span>
+        </button>
       ))}
     </div>
   );

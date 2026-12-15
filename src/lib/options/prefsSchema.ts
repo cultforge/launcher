@@ -217,7 +217,7 @@ export const PREF_DEFS: PrefDef[] = [
   { key: "afterLaunch", group: "behaviour", label: "When the game starts", hint: "Default for new builds; each build can change it.", keywords: "launch hide minimize", control: choice(["hide", "Hide to tray"], ["minimize", "Minimize"], ["keep", "Stay open"]) },
   { key: "restoreAfterExit", group: "behaviour", label: "Come back when the game closes", hint: "Show the launcher again after you quit Minecraft.", keywords: "restore exit", control: toggle, desktop: true },
   { key: "confirmQuit", group: "behaviour", label: "Ask before quitting while playing", hint: "Quitting CultForge also closes Minecraft.", keywords: "confirm dialog exit", control: toggle, desktop: true },
-  { key: "autoUpdate", group: "behaviour", label: "Check for updates on start", hint: "Installing is up to you.", keywords: "update release", control: toggle, desktop: true },
+  { key: "autoUpdate", group: "behaviour", label: "Check for updates", hint: "On start and every few hours. A new version shows one toast; installing is up to you.", keywords: "update release", control: toggle, desktop: true },
 
   /* downloads */
   { key: "concurrentDownloads", group: "downloads", label: "Parallel downloads", hint: "Files fetched at once for guild builds and game assets.", keywords: "concurrent speed threads", control: range(1, 16, 1), desktop: true },
@@ -243,7 +243,7 @@ export const PREF_DEFS: PrefDef[] = [
   { key: "soundVolume", group: "notifications", label: "Volume", keywords: "sound audio", control: range(0, 100, 5, pct) },
 
   /* privacy */
-  { key: "shareActivity", group: "privacy", label: "Share what you're playing", hint: "Shows your build on the LAN lobby to launchers on your network.", keywords: "activity status presence", control: toggle },
+  { key: "shareActivity", group: "privacy", label: "Share what you're playing", hint: "Shows your build on the LAN lobby to launchers on your network. Sharing goes both ways: with it off, your Space hides what guildmates are doing too.", keywords: "activity status presence", control: toggle },
   { key: "dmFrom", group: "privacy", label: "Show messages from", hint: "Messages from others are hidden on this PC (they can still send them).", keywords: "dm direct who", control: choice(["everyone", "Everyone"], ["friends", "Friends only"]) },
   { key: "messagePreviews", group: "privacy", label: "Message previews", hint: "Show the text of messages in notifications.", keywords: "dm notification", control: toggle },
 

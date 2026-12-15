@@ -27,6 +27,8 @@ export function runsOn(b: Target): Loader[] {
 /** Does this exact version run on the target? */
 export function versionFits(v: ProjectVersion, p: Pick<StoreProject, "kind">, b: Target): boolean {
   if (!v.mc.includes(b.mc)) return false;
+  // A data pack project often ships its mod jar as well (Terralith): only the data pack build fits.
+  if (p.kind === "datapack") return !!v.datapack;
   if (p.kind !== "mod") return true;
   return runsOn(b).some((l) => v.loaders.includes(l));
 }
@@ -119,4 +121,14 @@ export function missingDeps(list: { projectId?: string; name: string; needs?: st
   const out = new Map<string, string>();
   for (const r of list) for (const d of r.needs ?? []) if (!have.has(d) && !out.has(d)) out.set(d, r.name);
   return [...out].map(([id, requiredBy]) => ({ id, requiredBy }));
+}
+
+/**
+ * What a local build file is in a release. A file whose Modrinth version is data-pack only, or a
+ * `.zip` sitting in mods/, is a data pack: publishing it as a mod put Terralith in a release twice.
+ */
+export function localKind<K extends string>(kind: K, fileName: string, loaders: string[]): K | "datapack" {
+  if (loaders.length && loaders.every((l) => l === "datapack")) return "datapack";
+  if (kind === "mod" && /\.zip(\.jar)?$/i.test(fileName)) return "datapack";
+  return kind;
 }

@@ -9,6 +9,7 @@ import { Cover } from "@/components/ui/Art";
 import { Button } from "@/components/ui/Button";
 import { Avatar, Chip } from "@/components/ui/kit";
 import { GameStatsCard } from "@/components/standing/GameStats";
+import { GuildmatesNow, MateStatus } from "@/components/guilds/GuildmatesNow";
 import { FeaturedStrip, ServerAchievements, ServerTitles, StandingCard, TierChip } from "@/components/standing/Standing";
 import { Modal, ModalHeader } from "@/components/ui/Overlay";
 import { RankEmblem, RankLadder, tierBackdrop } from "@/components/ui/Rank";
@@ -383,6 +384,7 @@ export function SpacePage({ route }: { route: SpaceRoute }) {
             )}
           </motion.div>
           {person.handle && <div className="text-[12.5px] text-fg-3">{lanPeer ? person.handle : `@${person.handle}`}</div>}
+          {remoteId && <MateStatus userId={remoteId} />}
           {!visiting && bio && <p className="max-w-[44ch] text-[13.5px] leading-relaxed text-fg-2">{bio}</p>}
           <div className="flex flex-wrap items-center gap-2">
             {guild && !visiting && (
@@ -440,6 +442,7 @@ export function SpacePage({ route }: { route: SpaceRoute }) {
                   <TierCard rank={myRank} onLadder={() => setLadder(true)} />
                   {myCard && <StandingCard card={myCard} mine />}
                   <GameStatsCard userId="me" />
+                  <GuildmatesNow />
                   <PlaytimeDonut />
                 </div>
                 <div className="col-span-12 lg:col-span-8">

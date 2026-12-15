@@ -13,6 +13,7 @@ import {
   Gauge,
   Globe,
   HardDrive,
+  Info,
   Lock,
   Pencil,
   Play,
@@ -459,7 +460,7 @@ function ContentRow({ item, locked }: { item: ContentItem; locked: boolean }) {
           />
         )}
         {item.kind === "datapack" ? (
-          <span className="mr-1 text-[11px] text-fg-4" title="Data packs are turned on per world, with /datapack in the game.">
+          <span className="mr-1 text-[11px] text-fg-4" title="Data packs load per world. Servers load their own; for a single-player world, add it from Create World → More → Data Packs, or put it in the world's datapacks folder.">
             Per world
           </span>
         ) : locked && item.kind === "mod" ? (
@@ -539,6 +540,12 @@ function ContentTab({ build, initialKind, initialFilter, initialQuery }: { build
         )}
       </div>
       {(kind === "all" || kind === "resourcepack") && <PackOrder buildId={build.id} />}
+      {(kind === "all" || kind === "datapack") && items.some((c) => c.kind === "datapack") && (
+        <p className="mb-3 flex items-start gap-2 text-[12px] leading-relaxed text-fg-3">
+          <Info className="mt-0.5 size-3.5 shrink-0" />
+          {locked ? "The guild's data packs run on its servers. " : ""}Minecraft doesn't load the datapacks folder on its own: for a single-player world, add them in Create World → More → Data Packs (drag the files in), or copy them into that world's datapacks folder.
+        </p>
+      )}
       <Card className="p-1.5">
         {shown.length ? (
           shown.map((c) => <ContentRow key={c.id} item={c} locked={locked} />)
