@@ -26,3 +26,9 @@ export function joinAddressOf(o: Row): { address: string; tunnel: boolean } {
 
 /** The typed address as the editor shows it: the placeholder reads as "none". */
 export const fallbackOf = (address: string) => (isPlaceholder(address) ? "" : address);
+
+/**
+ * Players to show for a server with a fresh live share. CultAgent up to 0.2.5
+ * reports 0 for most bound servers, so a ping that sees more players wins.
+ */
+export const shownPlayers = (liveCount: number, pingPlayers?: number) => Math.max(liveCount, pingPlayers ?? 0);

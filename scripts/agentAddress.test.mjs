@@ -1,7 +1,7 @@
 // node --test scripts/*.test.mjs: which address players join for agent-hosted servers.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { AGENT_PLACEHOLDER, fallbackOf, isPlaceholder, joinAddressOf } from "../src/lib/agentAddress.ts";
+import { AGENT_PLACEHOLDER, fallbackOf, isPlaceholder, joinAddressOf, shownPlayers } from "../src/lib/agentAddress.ts";
 
 test("the agent's tunnel wins while the API says it is up", () => {
   const row = { server_address: "play.example.net", port: 25565, effective_address: "ab12.joinmc.link", effective_port: 41234, address_source: "tunnel" };
@@ -21,4 +21,10 @@ test("the create placeholder is never a join address", () => {
   assert.ok(isPlaceholder("CultAgent.invalid:25565"));
   assert.equal(fallbackOf(AGENT_PLACEHOLDER), "");
   assert.equal(fallbackOf("play.example.net"), "play.example.net");
+});
+
+test("a live share's 0 players (CultAgent <= 0.2.5) doesn't hide what the ping sees", () => {
+  assert.equal(shownPlayers(0, 4), 4);
+  assert.equal(shownPlayers(6, 4), 6);
+  assert.equal(shownPlayers(3), 3);
 });
