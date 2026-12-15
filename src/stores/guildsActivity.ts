@@ -21,6 +21,7 @@ import { create } from "zustand";
 import * as sc from "@/backend/sidecar";
 import { native } from "@/backend/tauri";
 import type { Server } from "@/data/types";
+import { shownPlayers } from "@/lib/agentAddress";
 import { useGuilds } from "./guilds";
 import { useServers } from "./servers";
 import { useSocial } from "./social";
@@ -335,9 +336,9 @@ function patchServer(live: LiveShare) {
         ? {
             ...s,
             status: live.status,
-            players: live.status === "offline" ? 0 : live.count,
+            players: live.status === "offline" ? 0 : shownPlayers(live.count, s.pingPlayers),
             max: live.max || s.max,
-            history: [...s.history.slice(1), live.status === "offline" ? 0 : live.count],
+            history: [...s.history.slice(1), live.status === "offline" ? 0 : shownPlayers(live.count, s.pingPlayers)],
           }
         : s,
     ),

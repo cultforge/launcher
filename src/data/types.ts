@@ -423,6 +423,8 @@ export interface Server {
   favorite: boolean;
   history: number[];
   hue: number;
+  /** Players the last ping saw (kept beside a live share, which may undercount). */
+  pingPlayers?: number;
 }
 
 export interface JavaRuntime {

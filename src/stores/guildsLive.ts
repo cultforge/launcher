@@ -9,7 +9,7 @@ import { call } from "@/backend/tauri";
 import { nb } from "@/backend/native";
 import type { ChatMsg, Guild, GuildMember, GuildPost, GuildRelease, Loader, ReleaseRef, ReleaseRefKind, Server } from "@/data/types";
 import { changelogLines, sideSetting } from "@/lib/releaseDiff";
-import { joinAddressOf } from "@/lib/agentAddress";
+import { joinAddressOf, shownPlayers } from "@/lib/agentAddress";
 import { skipWhileBusy, withTimeout } from "@/lib/timeout";
 import { onSession } from "./account";
 import { useApp } from "./app";
@@ -491,11 +491,14 @@ async function startPings(addresses: string[]) {
         if (!q) return s;
         const online = [q.online, q.status, q.reachable].find((v) => typeof v === "boolean") as boolean | undefined;
         if (online === undefined) return s;
-        // A fresh CultAgent live share decides status and players; the ping only adds latency.
-        if (freshLive(s)) return { ...s, ping: online ? Math.round(Number(q.latency ?? q.ping ?? q.ping_ms) || 0) : s.ping };
         const players = Array.isArray(q.players) ? q.players.length : Number(q.players_online ?? q.playersOnline ?? q.players) || 0;
+        const pingPlayers = online ? players : 0;
+        // A fresh CultAgent live share decides status and players; the ping adds latency, and its count when the share undercounts.
+        const live = freshLive(s);
+        if (live) return { ...s, pingPlayers, ping: online ? Math.round(Number(q.latency ?? q.ping ?? q.ping_ms) || 0) : s.ping, players: live.status === "offline" ? s.players : shownPlayers(live.count, pingPlayers) };
         return {
           ...s,
+          pingPlayers,
           status: online ? (s.status === "offline" ? "online" : s.status) : "offline",
           players: online ? players : 0,
           max: Number(q.max_players ?? q.maxPlayers) || s.max,
