@@ -88,7 +88,7 @@ Never move or reuse a pushed tag; ship `v3.0.1` instead.
 
 1. `check`: tag must equal `v` + the version in all three files; `npm ci`, `tsc -b`, oxlint,
    `npm test`, `sidecar/test_client.py`. Every build waits for it.
-2. `build` on `windows-latest`, `macos-14` (Apple silicon), `ubuntu-22.04`: helper test + Nuitka
+2. `build` on `windows-latest`, `macos-15` (Apple silicon), `ubuntu-22.04`: helper test + Nuitka
    freeze, companions, `tauri build --config src-tauri/tauri.updater.conf.json` (signed updater
    artifacts). A tag build without `TAURI_SIGNING_PRIVATE_KEY` fails.
 3. Each build creates the GitHub release `vX.Y.Z` if missing (**marked Latest**) and uploads the
@@ -97,7 +97,7 @@ Never move or reuse a pushed tag; ship `v3.0.1` instead.
    a signed Windows MSI. `windows-x86_64` = MSI (what v2's MSI installs update from),
    `windows-x86_64-nsis` = NSIS.
 
-`workflow_dispatch` builds without publishing.
+`workflow_dispatch` builds without publishing, unless given a `tag` (macOS-only, see "macOS" below).
 
 **Secrets (repository, by name):** `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
 (the same key as v2: the pubkey in `tauri.conf.json` must not change, or v2 can't update).
@@ -107,6 +107,50 @@ from the site README.
 After the run, on GitHub: **v3.0.0 must be the Latest release**. If a `broker-v*` or `client-v*`
 release becomes Latest, the updater feed (`releases/latest/download/latest.json`) and
 `/v1/launcher/latest` break.
+
+## macOS
+
+**Release without macOS.** GitHub sometimes never assigns a macOS runner and cancels the job
+(3.1.1 and 3.1.3 shipped without it). Windows, Linux and `latest.json` still publish; the feed
+just has no `darwin-aarch64`, so Macs stay on their version. Add macOS to that release later:
+
+```powershell
+gh workflow run desktop.yml -R cultforge/launcher -f tag=v3.1.5                    # macos-15
+gh workflow run desktop.yml -R cultforge/launcher -f tag=v3.1.5 -f macos_runner=macos-14
+```
+
+It builds only macOS from the tag (with this branch's workflow), uploads `CultForge.app.tar.gz`
+(+ `.sig`) and the `.dmg`, then rebuilds `latest.json` from all of the release's signed assets
+(Windows/Linux stay) and uploads `install-macos.sh`. It never creates a release. Only Apple
+silicon is built; Intel Macs are not supported.
+
+**Signing today: ad-hoc.** `tauri.macos.conf.json` has `signingIdentity: "-"` and CI signs the
+helper and scanner in `resources/` first, then checks the app with
+`codesign --verify --deep --strict` (fails the job) and prints `spctl -a -vv` (rejected, expected).
+What users see:
+
+- Installed with the script: opens normally (curl downloads aren't quarantined).
+  `curl -fsSL https://github.com/cultforge/launcher/releases/latest/download/install-macos.sh | bash`
+- From the `.dmg` in a browser: macOS says Apple could not verify CultForge (not "damaged" any
+  more). Fix once: System Settings > Privacy & Security > Open Anyway, or
+  `xattr -cr /Applications/CultForge.app`.
+- Updates through the app's updater are not quarantined.
+
+**Proper Developer ID signing + notarization** (no prompt at all):
+
+1. Join the Apple Developer Program (99 USD/year, Organization needs a D-U-N-S number).
+2. Create a "Developer ID Application" certificate, export it with its key from Keychain
+   Access as `.p12` with a password.
+3. Create an app-specific password at account.apple.com for the Apple ID.
+4. Repository secrets (all six; with only some set the mac build fails or isn't notarized):
+   `APPLE_CERTIFICATE` (`base64 -i cert.p12`), `APPLE_CERTIFICATE_PASSWORD`,
+   `APPLE_SIGNING_IDENTITY` (e.g. `Developer ID Application: CultForge Ltd (TEAMID)`),
+   `APPLE_ID`, `APPLE_PASSWORD` (the app-specific password), `APPLE_TEAM_ID`.
+
+The workflow then signs `resources/` binaries with that identity (hardened runtime + timestamp)
+and Tauri signs, notarizes and staples the app. Not tried yet: check the first notarized build
+on a Mac (`spctl -a -vv` should say `accepted, source=Notarized Developer ID`), and that the
+helper still starts (it is a Nuitka onefile that unpacks itself).
 
 ## Rollout order
 
