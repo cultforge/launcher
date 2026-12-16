@@ -14,6 +14,7 @@ import { useMemo } from "react";
 import { create } from "zustand";
 import * as sc from "@/backend/sidecar";
 import { native } from "@/backend/tauri";
+import { type AgentUpdate, toAgentUpdate } from "@/lib/agentUpdate";
 import { asRow, dataOf, errText, listOf, recordOf, statusOf, strings, text, time, type Row } from "@/lib/apiRows";
 import { confirmAction } from "@/components/adminkit/confirm";
 import { onSession } from "./account";
@@ -35,6 +36,8 @@ export interface AgentNode {
   status: string;
   lastSeen?: number;
   created?: number;
+  /** Self-update state from the heartbeat (cf-agent 0.2.8+; only for viewers who see capabilities). */
+  update?: AgentUpdate;
 }
 
 export interface AgentWorkload {
@@ -133,6 +136,7 @@ function toNode(o: Row): AgentNode | null {
     status: text(o, "status").toLowerCase() || "offline",
     lastSeen: time(o.last_seen_at),
     created: time(o.created_at),
+    update: toAgentUpdate(o.update),
   };
 }
 
