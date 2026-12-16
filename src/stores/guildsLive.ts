@@ -14,6 +14,7 @@ import { skipWhileBusy, withTimeout } from "@/lib/timeout";
 import { onSession } from "./account";
 import { useApp } from "./app";
 import { getProject, resolveMissing } from "./catalog";
+import { linkMinecraftIdentity } from "./guildMissions";
 import { useGuilds, type ChannelInfo } from "./guilds";
 import { freshLive, handleActivityFrame, leaveAllRooms, loadGuildLive } from "./guildsActivity";
 import { rememberInvite, setPerms, type GuildPerms } from "./guildsManage";
@@ -383,6 +384,7 @@ export async function hydrateGuilds() {
       activeId: ok.some((x) => x.guild.id === prev) ? prev : (ok[0]?.guild.id ?? ""),
     });
     for (const x of ok) setPerms(x.guild.id, x.perms);
+    if (ok.length) void linkMinecraftIdentity(useSocial.getState().me.id);
     for (const x of ok) void loadRankings(x.guild.id);
     void loadReleaseSummaries(ok.flatMap((x) => x.releases));
     void checkGuildBuilds();

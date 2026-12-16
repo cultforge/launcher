@@ -215,6 +215,10 @@ class Client:
         self._ensure_api_command(
             "set_my_synced_stats_visibility", "/v1/profile/me/game-stats", "patch"
         )
+        # Link guild memberships to the offline-mode identity the launcher plays as (2026-12-16).
+        self._ensure_api_command(
+            "link_my_minecraft_identity", "/v1/profile/me/minecraft", "post"
+        )
         self._ensure_api_command(
             "guild_player_stats_from_agent_servers",
             "/v1/guilds/{guild_id}/game-stats",

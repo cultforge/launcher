@@ -82,3 +82,22 @@ export async function setMissionPublished(guildId: string, id: string, publish: 
     return false;
   }
 }
+
+let linkedFor = "";
+
+/**
+ * Link every guild membership to the Minecraft identity this launcher plays as (offline mode,
+ * the account's username), so synced stats and mission progress attach. The API derives the
+ * UUID itself; staff-set links stay. Once per signed-in account per run unless `force`.
+ */
+export async function linkMinecraftIdentity(userId: string, force = false): Promise<boolean> {
+  if (!native || !userId || (linkedFor === userId && !force)) return false;
+  linkedFor = userId;
+  try {
+    await sc.mutate("api", "link_my_minecraft_identity");
+    return true;
+  } catch (e) {
+    console.warn("minecraft identity link", errMsg(e));
+    return false;
+  }
+}

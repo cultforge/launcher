@@ -27,7 +27,9 @@ import {
   type StaffMission,
 } from "@/lib/guildMissions";
 import { useLiveStats } from "@/stores/gameStats";
-import { loadGuildMissions, loadMissionProgress, loadMyMissions, saveMission, setMissionPublished, useMissions } from "@/stores/guildMissions";
+import { linkMinecraftIdentity, loadGuildMissions, loadMissionProgress, loadMyMissions, saveMission, setMissionPublished, useMissions } from "@/stores/guildMissions";
+import { useSocial } from "@/stores/social";
+import { toast } from "@/stores/ui";
 import { permsOf, rightsOf, useManage } from "@/stores/guildsManage";
 import { rawServerId } from "@/stores/guildsActivity";
 import { useServers } from "@/stores/servers";
@@ -53,6 +55,14 @@ export function GuildMissionsTab({ guild }: { guild: Guild }) {
   const error = useMissions((s) => s.errors[guild.id]);
   const [open, setOpen] = useState<string | null>(null);
   const [editing, setEditing] = useState<StaffMission | "new" | null>(null);
+  const [linking, setLinking] = useState(false);
+  const linkNow = async () => {
+    setLinking(true);
+    const ok = await linkMinecraftIdentity(useSocial.getState().me.id, true);
+    await loadMyMissions(guild.id).catch(() => undefined);
+    setLinking(false);
+    if (!ok) toast({ title: "Couldn't link your Minecraft identity", body: "Try again later, or ask guild staff to link it.", tone: "bad" });
+  };
   useLiveStats(`missions:${guild.id}:${staff}`, async () => {
     await Promise.all([loadMyMissions(guild.id), staff ? loadGuildMissions(guild.id) : null]);
   });
@@ -83,8 +93,17 @@ export function GuildMissionsTab({ guild }: { guild: Guild }) {
       ) : (
         <>
           {!mine.linked && (
-            <Callout tone="info" title="Your progress isn't linked yet" className="mb-4">
-              Progress is matched by the Minecraft account linked to your membership in {guild.name}. Ask guild staff to link it; your missions still show below.
+            <Callout
+              tone="info"
+              title="Your progress isn't linked yet"
+              className="mb-4"
+              action={
+                <Button size="sm" variant="secondary" loading={linking} onClick={() => void linkNow()}>
+                  Link now
+                </Button>
+              }
+            >
+              Progress is matched by the Minecraft identity you play as in {guild.name}. CultForge links it automatically each time you sign in to the launcher; Link now does it right away.
             </Callout>
           )}
           {mine.missions.length ? (
