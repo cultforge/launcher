@@ -542,6 +542,17 @@ class Client:
             "/v1/guilds/{guild_id}/members/{target_user_id}/roles/{role_id}",
             "delete",
         )
+        # Guild missions: member view (2026-12-16) + staff authoring/progress (RX02).
+        for command_id, path, method in (
+            ("list_my_guild_missions", "/v1/guilds/{guild_id}/missions/mine", "get"),
+            ("list_guild_missions", "/v1/guilds/{guild_id}/missions", "get"),
+            ("create_guild_mission", "/v1/guilds/{guild_id}/missions", "post"),
+            ("update_guild_mission", "/v1/guilds/{guild_id}/missions/{mission_id}", "put"),
+            ("publish_guild_mission", "/v1/guilds/{guild_id}/missions/{mission_id}/publish", "post"),
+            ("withdraw_guild_mission", "/v1/guilds/{guild_id}/missions/{mission_id}/withdraw", "post"),
+            ("list_guild_mission_progress", "/v1/guilds/{guild_id}/missions/{mission_id}/progress", "get"),
+        ):
+            self._ensure_module_command("guilds", command_id, path, method)
         # Party lobbies (api host).
         self._ensure_api_command("create_party_lobby", "/v1/lobbies", "post")
         self._ensure_api_command("get_my_party_lobby", "/v1/lobbies/me", "get")
