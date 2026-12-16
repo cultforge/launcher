@@ -15,6 +15,7 @@ import { Button, IconButton, Spinner } from "@/components/ui/Button";
 import { Card, Chip, Dot, Empty } from "@/components/ui/kit";
 import { Menu, type MenuItem } from "@/components/ui/Overlay";
 import type { Server } from "@/data/types";
+import { updateLine } from "@/lib/agentUpdate";
 import { num, type Row } from "@/lib/apiRows";
 import { cn } from "@/lib/cn";
 import { ago } from "@/lib/format";
@@ -427,6 +428,7 @@ function NodeDetail({ node, ctx }: { node: AgentNode; ctx: AgentCtx }) {
   const guild = useGuilds((s) => s.guilds.find((g) => g.id === node.guildId));
   const [confirmNode, ask] = useConfirm();
   const now = useNow(15_000);
+  const update = updateLine(node.update);
 
   useEffect(() => {
     const current = useAgents.getState().nodes.find((n) => n.id === node.id);
@@ -500,6 +502,7 @@ function NodeDetail({ node, ctx }: { node: AgentNode; ctx: AgentCtx }) {
           <div className="mt-1 text-[12px] text-fg-3">
             {[node.platform && cap(node.platform), node.arch, node.version && `cf-agent ${node.version}`, node.lastSeen && `seen ${ago(node.lastSeen, now)}`].filter(Boolean).join(" · ")}
           </div>
+          {update && <div className={cn("mt-1 text-[12px]", update.tone === "bad" ? "text-bad" : update.tone === "warn" ? "text-warn" : "text-fg-3")}>{update.text}</div>}
         </div>
         {node.status !== "revoked" && (
           <Button variant="primary" icon={<Monitor className="size-4" />} onClick={() => openController(node)}>
