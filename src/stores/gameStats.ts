@@ -165,7 +165,8 @@ const REFRESH_MS = 60_000;
 
 /**
  * Keep stats current while they're on screen: load now, again every minute while the window is
- * visible (agents send stats batches every few minutes; there's no realtime frame for them), and
+ * visible and when it regains focus (agents send stats batches every few minutes; there's no
+ * realtime frame for them), and
  * right away when a live share shows `playerId` joining or leaving a guild server.
  */
 export function useLiveStats(key: string | null, load: () => Promise<void>, playerId?: string) {
@@ -180,6 +181,8 @@ export function useLiveStats(key: string | null, load: () => Promise<void>, play
     const timer = window.setInterval(() => {
       if (!document.hidden) void tick();
     }, REFRESH_MS);
+    const onFocus = () => void tick();
+    window.addEventListener("focus", onFocus);
     let where = playerId ? onServers(playerId) : "";
     const stop = playerId
       ? useActivity.subscribe((s) => {
@@ -191,6 +194,7 @@ export function useLiveStats(key: string | null, load: () => Promise<void>, play
       : undefined;
     return () => {
       window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
       stop?.();
     };
   }, [key, playerId]);

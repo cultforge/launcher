@@ -28,6 +28,7 @@ import {
   Server as ServerIcon,
   Settings2,
   Shield,
+  Target,
   TriangleExclamationPoint,
   Trophy,
   UserPlus,
@@ -43,6 +44,7 @@ import { ReleaseStudio } from "@/components/guilds/ReleaseStudio";
 import { DiscoverHost, openDiscover, PendingInvites } from "@/components/guilds/Discover";
 import { FormsCard, HotfixStrip } from "@/components/guilds/FormsHotfixes";
 import { GameLog } from "@/components/guilds/GameLog";
+import { GuildMissionsTab } from "@/components/guilds/GuildMissions";
 import { GuildServersTab } from "@/components/guilds/GuildServers";
 import { ManageConsole } from "@/components/guilds/ManageConsole";
 import { MemberSheet } from "@/components/guilds/MemberSheet";
@@ -280,6 +282,7 @@ function HallTabs({ guild, tab, go }: { guild: Guild; tab: GuildTab; go: (tab: G
     { id: "events", label: "Events", icon: <CalendarDays />, badge: upcoming || undefined },
     { id: "builds", label: "Builds", icon: <Boxes />, badge: updates ? `${updates} update${updates > 1 ? "s" : ""}` : undefined, tone: "info" },
     { id: "servers", label: "Servers", icon: <ServerIcon />, badge: online || undefined },
+    { id: "missions", label: "Missions", icon: <Target /> },
     { id: "members", label: "Members", icon: <Users /> },
     { id: "rankings", label: "Rankings", icon: <Trophy /> },
     ...(guild.discordSource ? [{ id: "discord" as const, label: "Discord", icon: <DiscordMark /> }] : []),
@@ -1221,6 +1224,7 @@ function Guilds({ route }: { route: GuildRoute }) {
               {tab === "events" && <EventsPage guild={guild} />}
               {tab === "builds" && <BuildsPage guild={guild} />}
               {tab === "servers" && <GuildServersTab guild={guild} onManage={rightsOf(perms).editor ? () => go("manage") : undefined} />}
+              {tab === "missions" && <GuildMissionsTab guild={guild} />}
               {tab === "members" && <MembersPage guild={guild} />}
               {tab === "rankings" && <RankingsPage guild={guild} />}
               {tab === "discord" && guild.discordSource && (

@@ -262,6 +262,10 @@ export function rightsOf(p: GuildPerms) {
     invites: has(p, "invites.create") || editor,
     /** Full game-log view: console lines, coordinates. */
     staffView: editor || has(p, "agent.view") || has(p, "agent.manage"),
+    /** Author guild missions (owner / guild.edit / guild.missions.publish). */
+    missions: editor || has(p, "guild.missions.publish"),
+    /** See every player's mission progress (authors + agent.view). */
+    missionProgress: editor || has(p, "guild.missions.publish") || has(p, "agent.view"),
   };
 }
 export type Rights = ReturnType<typeof rightsOf>;
