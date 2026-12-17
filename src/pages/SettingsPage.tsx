@@ -27,6 +27,7 @@ import { Kbd } from "@/components/ui/Tooltip";
 import { native } from "@/backend/tauri";
 import { copy } from "@/lib/actions";
 import { cn } from "@/lib/cn";
+import { gameName } from "@/lib/gameName";
 import { useNav, type Route, type SettingsSection } from "@/stores/nav";
 import { useSocial } from "@/stores/social";
 import { useUi } from "@/stores/ui";
@@ -168,7 +169,7 @@ function Account() {
             <Avatar name={me.name} hue={me.hue} src={me.avatar} size={72} className="-mt-9 ring-4 ring-ink-1" />
             <div className="min-w-0 flex-1 pb-1">
               <div className="text-[18px] font-semibold">{me.name}</div>
-              <div className="text-[12.5px] text-fg-3">@{me.handle} · in-game name {me.name}{me.email ? ` · ${me.email}` : ""}</div>
+              <div className="text-[12.5px] text-fg-3">@{me.handle} · in-game name {gameName(me.handle, me.name) || "not set"}{me.email ? ` · ${me.email}` : ""}</div>
             </div>
             {link && (
               <Button size="sm" variant="secondary" onClick={() => copy(link, "Profile link copied")}>

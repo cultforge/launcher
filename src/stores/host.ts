@@ -10,6 +10,7 @@ import { native } from "@/backend/tauri";
 import type { Build, World } from "@/data/types";
 import { useSocial } from "./social";
 import { toast } from "./ui";
+import { gameName } from "@/lib/gameName";
 
 export interface HostLine {
   id: number;
@@ -166,7 +167,7 @@ export const useHost = create<HostStore>()(
         const loader = fromLoader(build.loader).toLowerCase();
         try {
           await hb.prepare({ buildId: id, mc: build.mc, loader, loaderVersion: build.loaderVersion, javaHint });
-          const me = useSocial.getState().me.name;
+          const me = gameName(useSocial.getState().me.handle, useSocial.getState().me.name);
           const st = await hb.start({
             buildId: id,
             instanceDir: build.location,
