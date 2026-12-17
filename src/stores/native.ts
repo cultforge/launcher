@@ -35,6 +35,7 @@ import { LOADER_LABEL, plural } from "@/lib/format";
 import { reportLine } from "@/lib/guildBuild";
 import { uid } from "@/lib/rng";
 import { skipWhileBusy } from "@/lib/timeout";
+import { gameName } from "@/lib/gameName";
 import { useApp } from "./app";
 import { useGuilds } from "./guilds";
 import { checkGuildBuilds, serversForBuild } from "./guildsLive";
@@ -637,6 +638,9 @@ export async function launch(buildId: string, joinServer?: string) {
       else if (!useApp.getState().java.some((j) => j.major >= want)) return fail(`Java ${want} isn't installed`, "Turn on Settings → Game → Download Java, or set a custom Java path.");
     }
 
+    const playerName = gameName(useSocial.getState().me.handle, useSocial.getState().me.name);
+    if (!playerName) return fail("Your handle can't be a Minecraft name", "Set a handle of 3–16 letters, digits or _ in Settings, then play again.");
+
     set({ step: 2 });
     const root = await nb.minecraftRoot();
     const [w, h] = b.resolution.split("x").map(Number);
@@ -654,7 +658,7 @@ export async function launch(buildId: string, joinServer?: string) {
       versionId,
       gameDir,
       buildId: b.id,
-      playerName: useSocial.getState().me.name,
+      playerName,
       minecraftRoot: root,
       javaHint,
       javaPath: javaPath || null,

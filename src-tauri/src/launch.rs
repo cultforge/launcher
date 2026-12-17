@@ -441,6 +441,10 @@ pub fn resolve_java(preferred_major: Option<u32>) -> Result<JavaInfo, String> {
     })
 }
 
+fn valid_player_name(name: &str) -> bool {
+    (3..=16).contains(&name.len()) && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+}
+
 fn offline_uuid(name: &str) -> String {
     use md5::{Digest, Md5};
     let mut hasher = Md5::new();
@@ -1222,6 +1226,10 @@ pub fn launch_minecraft(app: AppHandle, args: LaunchMinecraftArgs) -> Result<Lau
     if player.is_empty() {
         return Err("Player name is required to launch.".into());
     }
+    // Minecraft crashes on names outside 3-16 of A-Z a-z 0-9 _ (Google names with spaces, long names).
+    if !valid_player_name(player) {
+        return Err(format!("\"{player}\" can't be a Minecraft name: use 3-16 letters, digits or _."));
+    }
     let game_dir = PathBuf::from(args.game_dir.trim());
     if args.game_dir.trim().is_empty() {
         return Err("Missing CultForge instance game directory.".into());
@@ -1608,6 +1616,12 @@ pub fn launch_minecraft(app: AppHandle, args: LaunchMinecraftArgs) -> Result<Lau
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn player_names_follow_minecraft_rules() {
+        assert!(valid_player_name("GliTCH") && valid_player_name("a_b") && valid_player_name("abcdefghijklmnop"));
+        assert!(!valid_player_name("Arcade Tharun") && !valid_player_name("ab") && !valid_player_name("abcdefghijklmnopq") && !valid_player_name("na-me"));
+    }
 
     #[test]
     fn forge_tokens_expand() {
