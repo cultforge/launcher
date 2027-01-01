@@ -20,24 +20,34 @@ const on = (r: Rec) => pickAdminBool(r, ["enabled"]) === true;
 const num = (r: Rec, key: string) => pickAdminNumber(r, [key]) ?? 0;
 const serverId = (r: Rec) => pickAdminString(r, ["id"], "");
 const serverName = (r: Rec) => pickAdminString(r, ["name", "id"]);
+/** A new key resets the form, so it follows the saved limits only: a refresh must not wipe what is being typed. */
+const formKey = (r: Rec) => [serverId(r), r.enabled, r.budget, r.player_limit, r.floor].join();
 const count = (v: number) => v.toLocaleString();
 
 const columns: Column<Rec>[] = [
-  { id: "name", header: "Server", sort: serverName, cell: (r) => <span className="block truncate text-fg">{serverName(r)}</span> },
-  { id: "guild", header: "Guild", width: "22%", sort: (r) => pickAdminString(r, ["guild_name"], ""), cell: (r) => <span className="block truncate">{pickAdminString(r, ["guild_name"])}</span> },
+  {
+    id: "name",
+    header: "Server",
+    sort: serverName,
+    cell: (r) => (
+      <span className="block truncate" title={`${serverName(r)}, ${pickAdminString(r, ["guild_name"])}`}>
+        <span className="text-fg">{serverName(r)}</span> <span className="text-fg-3">{pickAdminString(r, ["guild_name"], "")}</span>
+      </span>
+    ),
+  },
   {
     id: "state",
     header: "Redeeming",
-    width: 140,
+    width: 120,
     sort: (r) => (on(r) ? 0 : 1),
     cell: (r) =>
       pickAdminString(r, ["flag"], "") ? <StatusPill tone="bad">Flagged</StatusPill> : !on(r) ? <StatusPill>Off</StatusPill> : pickAdminBool(r, ["verified"]) ? <StatusPill tone="ok">On</StatusPill> : <StatusPill tone="warn">Not verified</StatusPill>,
   },
-  { id: "limits", header: "Limits", width: 110, sort: (r) => (r.custom === true ? 0 : 1), cell: (r) => (r.custom === true ? "Own" : <span className="text-fg-3">Default</span>) },
-  { id: "budget", header: "Per day", width: 100, align: "right", sort: (r) => num(r, "budget"), cell: (r) => <span className="tabular">{count(num(r, "budget"))}</span> },
+  { id: "limits", header: "Limits", width: 80, sort: (r) => (r.custom === true ? 0 : 1), cell: (r) => (r.custom === true ? "Own" : <span className="text-fg-3">Default</span>) },
+  { id: "budget", header: "Per day", width: 90, align: "right", sort: (r) => num(r, "budget"), cell: (r) => <span className="tabular">{count(num(r, "budget"))}</span> },
   { id: "player", header: "Per player", width: 100, align: "right", sort: (r) => num(r, "player_limit"), cell: (r) => <span className="tabular">{count(num(r, "player_limit"))}</span> },
   { id: "floor", header: "Lowest price", width: 120, align: "right", sort: (r) => num(r, "floor"), cell: (r) => <span className="tabular">{count(num(r, "floor"))} Mint</span> },
-  { id: "seen", header: "Last check", width: 110, sort: (r) => -(toTime(r.seen_at) ?? 0), cell: (r) => <RelTime at={toTime(r.seen_at)} empty="Never" className="text-fg-3" /> },
+  { id: "seen", header: "Last check", width: 100, sort: (r) => -(toTime(r.seen_at) ?? 0), cell: (r) => <RelTime at={toTime(r.seen_at)} empty="Never" className="text-fg-3" /> },
 ];
 
 export function CultStoreSection() {
@@ -63,7 +73,7 @@ export function CultStoreSection() {
         <CultStoreReview />
         {defaults && (
           <Panel title="Default limits" meta="for every server without limits of its own">
-            <LimitsForm key={JSON.stringify(defaults)} id="default" target="every server on the defaults" value={defaults} />
+            <LimitsForm key={formKey(defaults)} id="default" target="every server on the defaults" value={defaults} />
           </Panel>
         )}
         <DataTable
@@ -119,7 +129,7 @@ export function CultStoreSection() {
                 </Button>
               </div>
             )}
-            <LimitsForm key={JSON.stringify(picked)} id={serverId(picked)} target={serverName(picked)} value={picked} stacked />
+            <LimitsForm key={formKey(picked)} id={serverId(picked)} target={serverName(picked)} value={picked} stacked />
           </>
         )}
       </DetailDrawer>
@@ -162,7 +172,7 @@ function LimitsForm({ id, target, value, stacked }: { id: string; target: string
       effects: enabled
         ? [`At most ${count(Number(budget))} CultTokens a day per server, ${count(Number(player))} per player.`, `A CultToken never costs less than ${count(Number(floor))} Mint.`, "Tokens already redeemed today still count."]
         : ["Nobody can redeem Mint for CultTokens here.", "Mint and banks keep working."],
-      undo: "Undo: save the old numbers again. They are in the audit log.",
+      undo: `Before: ${on(value) ? "on" : "off"}, ${count(num(value, "budget"))} a day, ${count(num(value, "player_limit"))} per player, lowest price ${count(num(value, "floor"))} Mint. Save these again to undo.`,
       confirmLabel: "Save limits",
       run: () => adminApi.setCultStoreLimits(id, { enabled, budget: Number(budget), player_limit: Number(player), floor: Number(floor) }),
       success: "Limits saved",
