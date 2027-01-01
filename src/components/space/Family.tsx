@@ -31,7 +31,7 @@ export function Family() {
   useEffect(() => {
     if (usePets.getState().found === null) void look();
     usePets.setState({ home: true });
-    return () => usePets.setState({ home: false });
+    return () => void usePets.setState({ home: false });
   }, []);
 
   if (!family.length)
