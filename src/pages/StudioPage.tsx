@@ -80,7 +80,7 @@ function Publish({ onDone }: { onDone: () => void }) {
     if (!file) return;
     setBusy(true);
     setError(null);
-    const p = { name: name.trim(), description: description.trim(), price: Number(price) || 0 };
+    const p = { name: name.trim(), description: description.trim(), price: Math.min(10_000, Number(price) || 0) };
     try {
       if (kind === "blueprint") await publishBlueprint(file, { ...p, category });
       else if (kind === "skin") await publishSkin(file, { ...p, slim });
@@ -117,7 +117,7 @@ function Publish({ onDone }: { onDone: () => void }) {
           options={KINDS.map(({ value, label }) => ({ value, label }))}
         />
         <Field label="Name">
-          <input className={field} value={name} maxLength={60} required onChange={(e) => setName(e.target.value)} />
+          <input className={field} value={name} minLength={3} maxLength={80} required onChange={(e) => setName(e.target.value)} />
         </Field>
         <Field label="Description">
           <textarea className={cn(field, "resize-none")} rows={4} maxLength={1000} value={description} onChange={(e) => setDescription(e.target.value)} />
@@ -186,7 +186,7 @@ function Publish({ onDone }: { onDone: () => void }) {
         <label className="flex cursor-pointer items-start gap-2.5 text-[12.5px] text-fg-2">
           <input type="checkbox" checked={rights} onChange={(e) => setRights(e.target.checked)} className="mt-0.5 accent-[var(--a)]" />I made this or may share it, and it follows the CultForge content rules.
         </label>
-        <Button type="submit" variant="primary" size="lg" className="w-full" loading={busy} disabled={!file || !name.trim() || !rights}>
+        <Button type="submit" variant="primary" size="lg" className="w-full" loading={busy} disabled={!file || name.trim().length < 3 || !rights}>
           Send for review
         </Button>
       </div>
@@ -256,7 +256,7 @@ function Creations() {
                         <span style={{ color: RARITY[i.blueprint.rarity].color }}>{RARITY[i.blueprint.rarity].label}</span> · {i.blueprint.blocks.toLocaleString()} blocks · reward {i.blueprint.reward}
                       </>
                     )}
-                    {i.reason}
+                    {i.reason || i.hostingError}
                   </div>
                 </div>
                 <Chip tone={st.tone}>{st.label}</Chip>

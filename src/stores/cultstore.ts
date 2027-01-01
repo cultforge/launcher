@@ -46,6 +46,8 @@ export interface StoreItem {
   blueprint?: Blueprint;
   skin?: { src: string; slim: boolean };
   modFile?: { fileName: string; url: string };
+  /** Staff and creator only: why an approved mod isn't hosted yet. */
+  hostingError: string;
 }
 
 export interface Wallet {
@@ -124,7 +126,8 @@ export function toItem(o: Row): StoreItem | null {
     tags: words(o.tags),
     owned: o.owned === true,
     status: sc.str(o, "status"),
-    reason: sc.str(o, "reason", "review_note"),
+    reason: sc.str(o, "reason"),
+    hostingError: sc.str(o, "hosting_error"),
     blueprint: o.blueprint
       ? {
           size: [size[0] ?? 0, size[1] ?? 0, size[2] ?? 0],
@@ -241,7 +244,31 @@ export async function deliver(order: StoreOrder, buildId: string): Promise<boole
   }
 }
 
-export async function reportItem(id: string, reason: string, details: string): Promise<boolean> {
+/** The server's report codes. Child safety goes to the top of the staff queue. */
+export const REPORT_REASONS = {
+  sexual: "Sexual or adult content",
+  child_safety: "Harms or exploits children",
+  hate: "Hate or harassment",
+  stolen: "Stolen work",
+  malware: "Malware or cheating",
+  spam: "Spam",
+  other: "Something else",
+} as const;
+export type ReportReason = keyof typeof REPORT_REASONS;
+
+/** Why a Mint voucher was held, in words. */
+export const HELD_REASONS: Record<string, string> = {
+  overlap: "It overlaps another voucher from that server",
+  server_flagged: "That server is being checked",
+  store_off: "Redeeming is off on that server",
+  wrong_day: "It's from another day",
+  price_or_grant: "The price or the server's limits don't match",
+  rate: "The server's rate changed too fast",
+  server_budget: "The server's limit for that day is used up",
+  player_limit: "Your limit for that day is used up",
+};
+
+export async function reportItem(id: string, reason: ReportReason, details: string): Promise<boolean> {
   try {
     await sc.mutate("api", "report_store_item", { item_id: id, reason, details });
     toast({ title: "Report sent", body: "A moderator will look at it.", tone: "ok" });
@@ -339,19 +366,22 @@ export async function uploadMod(file: File, p: { name: string; description: stri
 }
 
 /** Save a blueprint you own to your Downloads folder. */
-export async function downloadBlueprint(item: StoreItem): Promise<void> {
+export const downloadBlueprint = (item: StoreItem) => saveFile(item.name, () => sc.send("api", "download_blueprint", { item_id: item.id }));
+
+/** Save a `{file_name, file_base64}` answer to the Downloads folder. */
+export async function saveFile(name: string, load: () => Promise<unknown>): Promise<void> {
   try {
-    const o = sc.objOf(await sc.send("api", "download_blueprint", { item_id: item.id }), ["data"]);
+    const o = sc.objOf(await load(), ["data"]);
     const bytes = Uint8Array.from(atob(sc.str(o, "file_base64")), (c) => c.charCodeAt(0));
     const url = URL.createObjectURL(new Blob([bytes]));
     const a = document.createElement("a");
     a.href = url;
-    a.download = sc.str(o, "file_name") || `${item.name}.nbt`;
+    a.download = sc.str(o, "file_name") || name;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
     toast({ title: `${a.download} saved`, body: "It's in your Downloads folder.", tone: "ok" });
   } catch (e) {
-    toast({ title: "Couldn't download the blueprint", body: errMsg(e), tone: "bad" });
+    toast({ title: `Couldn't download ${name}`, body: errMsg(e), tone: "bad" });
   }
 }
 
@@ -412,7 +442,7 @@ async function claimVouchers(): Promise<void> {
         await nb.cultstoreVoucherDone(v.buildId, v.id);
         const status = sc.str(r, "status");
         if (status === "credited") toast({ title: `+${num(r.tokens).toLocaleString()} CultTokens`, body: `Redeemed on ${sc.str(r, "server") || "your server"}`, tone: "ok" });
-        else if (status === "held") toast({ title: "A Mint voucher is being checked", body: sc.str(r, "reason") || "CultForge staff will review it. Nothing is lost.", tone: "warn" });
+        else if (status === "held") toast({ title: "A Mint voucher is being checked", body: `${HELD_REASONS[sc.str(r, "reason")] ?? "It needs a second look"}. CultForge staff decide; nothing is lost.`, tone: "warn" });
         void loadWallet();
       } catch (e) {
         const s = e instanceof sc.SidecarError ? e.status : 0;

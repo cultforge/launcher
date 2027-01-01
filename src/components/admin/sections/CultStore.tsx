@@ -31,7 +31,7 @@ const columns: Column<Rec>[] = [
     width: 140,
     sort: (r) => (on(r) ? 0 : 1),
     cell: (r) =>
-      !on(r) ? <StatusPill>Off</StatusPill> : pickAdminBool(r, ["verified"]) ? <StatusPill tone="ok">On</StatusPill> : <StatusPill tone="warn">Not verified</StatusPill>,
+      pickAdminString(r, ["flag"], "") ? <StatusPill tone="bad">Flagged</StatusPill> : !on(r) ? <StatusPill>Off</StatusPill> : pickAdminBool(r, ["verified"]) ? <StatusPill tone="ok">On</StatusPill> : <StatusPill tone="warn">Not verified</StatusPill>,
   },
   { id: "limits", header: "Limits", width: 110, sort: (r) => (r.custom === true ? 0 : 1), cell: (r) => (r.custom === true ? "Own" : <span className="text-fg-3">Default</span>) },
   { id: "budget", header: "Per day", width: 100, align: "right", sort: (r) => num(r, "budget"), cell: (r) => <span className="tabular">{count(num(r, "budget"))}</span> },
@@ -105,6 +105,20 @@ export function CultStoreSection() {
         {picked && (
           <>
             {pickAdminBool(picked, ["verified"]) !== true && <p className="mb-4 text-[12.5px] leading-relaxed text-warn">This guild is not verified, so nothing can be redeemed here whatever the limits say.</p>}
+            {pickAdminString(picked, ["flag"], "") && (
+              <div className="mb-4 flex items-center gap-3 rounded-lg border border-bad/30 bg-bad/[0.06] px-3 py-2.5 text-[12.5px]">
+                <span className="flex-1">Overlapping vouchers came from this server: a restored backup or a forgery. Everything it sends is held.</span>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() =>
+                    askConfirm({ title: "Clear the flag", target: serverName(picked), risk: "medium", effects: ["New vouchers from it are paid out again.", "Held ones still wait for a decision."], confirmLabel: "Clear flag", run: () => adminApi.clearServerFlag(serverId(picked)), success: "Flag cleared", invalidates: ["cultstore"] })
+                  }
+                >
+                  Clear flag…
+                </Button>
+              </div>
+            )}
             <LimitsForm key={JSON.stringify(picked)} id={serverId(picked)} target={serverName(picked)} value={picked} stacked />
           </>
         )}

@@ -1,12 +1,12 @@
 /** CultStore moderation: uploads waiting for review, player reports, and mods allowed besides Modrinth's. */
 import { useState } from "react";
-import { Ban, Check, Trash, X } from "lucide-react";
+import { Ban, Check, Download, Trash, X } from "lucide-react";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Chip, Empty, Segmented } from "@/components/ui/kit";
 import { adminApi } from "@/lib/adminApi";
-import { asRecord, extractAdminRows, pickAdminString, stringList, toTime, unwrapAdminData, type Rec } from "@/lib/adminParse";
+import { asRecord, extractAdminRows, pickAdminNumber, pickAdminString, stringList, toTime, unwrapAdminData, type Rec } from "@/lib/adminParse";
 import { ItemArt, RARITY } from "@/pages/CultStorePage";
-import { toItem, type StoreItem } from "@/stores/cultstore";
+import { HELD_REASONS, REPORT_REASONS, saveFile, toItem, type ReportReason, type StoreItem } from "@/stores/cultstore";
 import { RelTime } from "@/components/adminkit/bits";
 import { TextInput } from "@/components/adminkit/forms";
 import { Panel } from "@/components/adminkit/shell";
@@ -59,7 +59,27 @@ function sanction(item: StoreItem, kind: keyof typeof SANCTIONS) {
   });
 }
 
-function Entry({ item, flags, note, actions }: { item: StoreItem; flags?: string[]; note?: string; actions: ("approve" | "reject" | "remove")[] }) {
+/** Pay out or refuse Mint a player already gave up. */
+function decideVoucher(r: Rec, action: "approve" | "reject") {
+  const tokens = pickAdminNumber(r, ["tokens"]) ?? 0;
+  askConfirm({
+    title: action === "approve" ? "Pay out this voucher" : "Refuse this voucher",
+    target: `${tokens.toLocaleString()} CultTokens`,
+    targetSub: pickAdminString(r, ["server_name", "server_id"]),
+    risk: "medium",
+    effects: action === "approve" ? ["The player gets the tokens now, even over the daily limit."] : ["The player gets nothing. Their Mint is already gone."],
+    undo: "This can't be undone.",
+    confirmLabel: action === "approve" ? "Pay out" : "Refuse",
+    run: () => adminApi.decideVoucher(pickAdminString(r, ["id"], ""), action),
+    success: action === "approve" ? "Voucher paid out" : "Voucher refused",
+    invalidates: ["cultstore"],
+  });
+}
+
+const dismiss = (item: StoreItem) =>
+  askConfirm({ title: "Dismiss reports", target: item.name, risk: "low", effects: ["All open reports about it are closed.", "It stays in the CultStore."], confirmLabel: "Dismiss", run: () => adminApi.dismissStoreReports(item.id), success: "Reports dismissed", invalidates: ["cultstore:reports"] });
+
+function Entry({ item, flags, note, actions, onDismiss }: { item: StoreItem; flags?: string[]; note?: string; onDismiss?: () => void; actions: ("approve" | "reject" | "remove")[] }) {
   return (
     <li className="flex items-start gap-4 border-b border-line px-4 py-3 last:border-0">
       <span className="mc-slot grid h-28 w-20 shrink-0 place-items-center overflow-hidden">
@@ -100,9 +120,19 @@ function Entry({ item, flags, note, actions }: { item: StoreItem; flags?: string
         )}
       </div>
       <div className="flex shrink-0 flex-col gap-1.5">
+        {item.kind !== "game_item" && (
+          <Button size="sm" variant="ghost" icon={<Download className="size-3.5" />} onClick={() => void saveFile(item.name, () => adminApi.storeFile(item.id))}>
+            Get file
+          </Button>
+        )}
+        {onDismiss && (
+          <Button size="sm" variant="secondary" onClick={onDismiss}>
+            Dismiss…
+          </Button>
+        )}
         {actions.map((a) => (
           <Button key={a} size="sm" variant={a === "approve" ? "primary" : a === "remove" ? "danger" : "secondary"} icon={a === "approve" ? <Check className="size-3.5" /> : a === "reject" ? <X className="size-3.5" /> : <Trash className="size-3.5" />} onClick={() => decide(item, a)}>
-            {{ approve: "Approve…", reject: "Reject…", remove: "Remove…" }[a]}
+            {{ approve: item.status === "approved" ? "Host again…" : "Approve…", reject: "Reject…", remove: "Remove…" }[a]}
           </Button>
         ))}
       </div>
@@ -111,12 +141,13 @@ function Entry({ item, flags, note, actions }: { item: StoreItem; flags?: string
 }
 
 export function CultStoreReview() {
-  const [tab, setTab] = useState<"review" | "reports" | "mods">("review");
+  const [tab, setTab] = useState<"review" | "reports" | "vouchers" | "mods">("review");
   const review = useResource("cultstore:review", () => rows(adminApi.storeReview()));
   const reports = useResource("cultstore:reports", () => rows(adminApi.storeReports()));
+  const vouchers = useResource("cultstore:vouchers", () => rows(adminApi.heldVouchers()));
   const mods = useResource("cultstore:mods", () => rows(adminApi.allowedMods()));
   const [mod, setMod] = useState({ mod_id: "", name: "", note: "" });
-  const now = { review, reports, mods }[tab];
+  const now = { review, reports, vouchers, mods }[tab];
   const data = now.data ?? [];
 
   const allow = () =>
@@ -144,6 +175,7 @@ export function CultStoreReview() {
           options={[
             { value: "review", label: "To review", count: review.data?.length },
             { value: "reports", label: "Reports", count: reports.data?.length },
+            { value: "vouchers", label: "Held vouchers", count: vouchers.data?.length },
             { value: "mods", label: "Allowed mods", count: mods.data?.length },
           ]}
         />
@@ -168,7 +200,7 @@ export function CultStoreReview() {
       {now.error ? (
         <Empty title="Couldn't load this" body={now.error} action={<Button size="sm" onClick={() => void now.reload()}>Try again</Button>} />
       ) : !data.length ? (
-        <Empty title={now.loading ? "Loading…" : { review: "Nothing waiting", reports: "No open reports", mods: "Only Minecraft and Modrinth mods" }[tab]} />
+        <Empty title={now.loading ? "Loading…" : { review: "Nothing waiting", reports: "No open reports", vouchers: "No vouchers held", mods: "Only Minecraft and Modrinth mods" }[tab]} />
       ) : (
         <ul>
           {data.map((r, i) => {
@@ -190,13 +222,34 @@ export function CultStoreReview() {
                 </li>
               );
             }
+            if (tab === "vouchers") {
+              return (
+                <li key={pickAdminString(r, ["id"], String(i))} className="flex items-center gap-3 border-b border-line px-1 py-2.5 text-[12.5px] last:border-0">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium">
+                      {(pickAdminNumber(r, ["tokens"]) ?? 0).toLocaleString()} CultTokens for {(pickAdminNumber(r, ["mint"]) ?? 0).toLocaleString()} Mint
+                    </div>
+                    <div className="truncate text-fg-3">
+                      {pickAdminString(r, ["server_name", "server_id"])} · player {pickAdminString(r, ["user_id"])} · {HELD_REASONS[pickAdminString(r, ["reason"], "")] ?? pickAdminString(r, ["reason"])}
+                    </div>
+                  </div>
+                  <RelTime at={toTime(r.created_at)} className="text-fg-4" />
+                  <Button size="sm" variant="secondary" onClick={() => decideVoucher(r, "reject")}>
+                    Refuse…
+                  </Button>
+                  <Button size="sm" variant="primary" onClick={() => decideVoucher(r, "approve")}>
+                    Pay out…
+                  </Button>
+                </li>
+              );
+            }
             const item = toItem(tab === "reports" ? (asRecord(r.item) ?? {}) : r);
             if (!item) return null;
             return tab === "review" ? (
-              <Entry key={item.id} item={item} flags={stringList(r.flags)} actions={["approve", "reject"]} />
+              <Entry key={item.id} item={item} flags={stringList(r.flags)} note={item.hostingError ? `Not hosted: ${item.hostingError}` : undefined} actions={item.status === "approved" ? ["approve", "remove"] : ["approve", "reject"]} />
             ) : (
               <div key={pickAdminString(r, ["id"], String(i))}>
-                <Entry item={item} note={[pickAdminString(r, ["reason"], ""), pickAdminString(r, ["details"], "")].filter(Boolean).join(": ")} actions={["remove"]} />
+                <Entry item={item} note={[REPORT_REASONS[pickAdminString(r, ["reason"], "") as ReportReason] ?? "Reported", pickAdminString(r, ["details"], "")].filter(Boolean).join(": ")} onDismiss={() => dismiss(item)} actions={["remove"]} />
                 <RelTime at={toTime(r.at)} className="sr-only" />
               </div>
             );

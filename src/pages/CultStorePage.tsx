@@ -23,10 +23,12 @@ import {
   listOwned,
   listServers,
   loadWallet,
+  REPORT_REASONS,
   reportItem,
   setGuildShare,
   useCultStore,
   type Rarity,
+  type ReportReason,
   type StoreItem,
   type StoreOrder,
   type StoreServer,
@@ -87,10 +89,8 @@ export function ItemCard({ item, onOpen, footer }: { item: StoreItem; onOpen: ()
   );
 }
 
-const REPORTS = ["Sexual or adult content", "Harms or exploits children", "Hate or harassment", "Stolen work", "Malware or cheating", "Something else"];
-
 function ReportModal({ item, onClose }: { item: StoreItem | null; onClose: () => void }) {
-  const [reason, setReason] = useState(REPORTS[0]);
+  const [reason, setReason] = useState<ReportReason>("sexual");
   const [details, setDetails] = useState("");
   const [busy, setBusy] = useState(false);
   return (
@@ -107,9 +107,9 @@ function ReportModal({ item, onClose }: { item: StoreItem | null; onClose: () =>
         }}
       >
         <div role="radiogroup" aria-label="Reason" className="space-y-1">
-          {REPORTS.map((r) => (
+          {(Object.keys(REPORT_REASONS) as ReportReason[]).map((r) => (
             <label key={r} className={cn("flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 text-[13px]", r === reason ? "border-accent/50 bg-accent/[0.06]" : "border-line hover:border-line-2")}>
-              <input type="radio" name="reason" checked={r === reason} onChange={() => setReason(r)} className="accent-[var(--a)]" /> {r}
+              <input type="radio" name="reason" checked={r === reason} onChange={() => setReason(r)} className="accent-[var(--a)]" /> {REPORT_REASONS[r]}
             </label>
           ))}
         </div>
