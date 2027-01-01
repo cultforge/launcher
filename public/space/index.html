@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Your public page</title>
+    <style>
+      html, body, main { margin: 0; height: 100%; background: #000; overflow: hidden; }
+      canvas { display: block; width: 100%; height: 100%; outline: none; cursor: grab; touch-action: none; opacity: 0; transition: opacity 0.4s; }
+      .live canvas { opacity: 1; }
+      #tip, #say { display: none; }
+    </style>
+  </head>
+  <body>
+    <main><canvas id="world" aria-label="Your character, drag to turn"></canvas></main>
+    <div id="tip"></div><div id="say"></div>
+    <div class="hot" hidden><button data-go="player"></button></div>
+    <script type="application/json" id="data">{}</script>
+    <script src="boot.js"></script>
+  </body>
+</html>

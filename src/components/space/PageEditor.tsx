@@ -2,18 +2,17 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Check, ExternalLink, Plus, Trash2 } from "lucide-react";
 import { openExternal } from "@/backend/sidecar";
-import { SkinFigure } from "@/components/head/SkinFigure";
+import { ItemsTab, ScenePreview, ShaderTab, WorldTab } from "@/components/space/PageScene";
 import { Button, IconButton } from "@/components/ui/Button";
 import { Avatar, Input, Row, Segmented, Slider, Switch, Tabs } from "@/components/ui/kit";
 import { Modal, ModalHeader } from "@/components/ui/Overlay";
 import { cn } from "@/lib/cn";
 import { profileUrl } from "@/lib/profileUrl";
-import { skinUrl } from "@/lib/skin";
 import { MOTES, PAGE, PLATFORMS, POSES, SECTIONS, STATS, useProfile, type PublicPage, type Section } from "@/stores/profile";
 import { useSocial } from "@/stores/social";
 import { useStanding } from "@/stores/standing";
 
-const ROOMS = { forge: ["Forge", "#ff6b2c"], night: ["Night", "#5b8dff"], sakura: ["Sakura", "#ff5fb0"], deep: ["Deep dark", "#16e0bd"] } as const;
+export const ROOMS = { forge: ["Forge", "#ff6b2c"], night: ["Night", "#5b8dff"], sakura: ["Sakura", "#ff5fb0"], deep: ["Deep dark", "#16e0bd"] } as const;
 const BLOCK: Record<PublicPage["platform"], [string, string]> = {
   grass: ["Grass", "linear-gradient(#5aa846 38%, #6f4a30 38%)"], snow: ["Snow", "linear-gradient(#f2f6fa 38%, #6f4a30 38%)"], sand: ["Sand", "#dcd0a0"], stone: ["Stone", "#77777c"],
   netherrack: ["Netherrack", "#7c3434"], endstone: ["End stone", "#dfe0a5"], amethyst: ["Amethyst", "#8a63c9"], obsidian: ["Obsidian", "#1f1830"], none: ["None", "transparent"],
@@ -24,19 +23,19 @@ const STAT: Record<(typeof STATS)[number], string> = { playtime_seconds: "Time p
 const DETAILS: [string, string][] = [["title", "Title"], ["bio", "Bio"], ["since", "Join date"], ["pins", "Featured achievements"], ["score", "Score"], ["rank", "World rank"], ["tier", "Tier"], ["count", "Achievement count"], ["servers", "Servers you play on"], ["unlocks", "Latest unlocks"]];
 const SQUAD_NAMES = ["Squad", "The Crew", "SMP Gang", "Duo", "Raid Party", "Homies"];
 
-type Tab = "look" | "you" | "sections" | "achievements" | "squad" | "journal";
+type Tab = "look" | "world" | "shader" | "items" | "you" | "sections" | "achievements" | "squad" | "journal";
 const field = "w-full rounded-[10px] border border-line bg-ink-2 px-3 py-2 text-[13px] outline-none placeholder:text-fg-4 focus:border-accent/60";
 
-const usePage = () => {
+export const usePage = () => {
   const page = useProfile((s) => s.page);
   return [useMemo(() => ({ ...PAGE, ...page }), [page]), useProfile.getState().setPage] as const;
 };
 
-const Head = ({ children }: { children: ReactNode }) => <div className="mb-2 mt-6 text-[12px] font-semibold uppercase tracking-[0.08em] text-fg-3 first:mt-0">{children}</div>;
+export const Head = ({ children }: { children: ReactNode }) => <div className="mb-2 mt-6 text-[12px] font-semibold uppercase tracking-[0.08em] text-fg-3 first:mt-0">{children}</div>;
 
-function Pick({ on, onClick, label, children }: { on: boolean; onClick: () => void; label: string; children?: ReactNode }) {
+export function Pick({ on, onClick, label, wide, children }: { on: boolean; onClick: () => void; label: string; wide?: boolean; children?: ReactNode }) {
   return (
-    <button type="button" aria-pressed={on} onClick={onClick} className={cn("relative flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-[12.5px] font-medium", on ? "border-accent text-fg" : "border-line text-fg-2 hover:border-line-2")}>
+    <button type="button" aria-pressed={on} onClick={onClick} className={cn(wide && "w-full", "relative flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-[12.5px] font-medium", on ? "border-accent text-fg" : "border-line text-fg-2 hover:border-line-2")}>
       {children}
       {label}
       {on && <Check className="ml-auto size-3.5 text-accent" />}
@@ -46,7 +45,7 @@ function Pick({ on, onClick, label, children }: { on: boolean; onClick: () => vo
 
 const Swatch = ({ fill }: { fill: string }) => <span className="size-4 shrink-0 rounded-[4px] border border-line-2" style={{ background: fill }} />;
 
-function Colour({ title, hint, value, fallback, onChange }: { title: string; hint: string; value: string; fallback: string; onChange: (v: string) => void }) {
+export function Colour({ title, hint, value, fallback, onChange }: { title: string; hint: string; value: string; fallback: string; onChange: (v: string) => void }) {
   return (
     <Row title={title} hint={hint}>
       {value && (
@@ -59,7 +58,7 @@ function Colour({ title, hint, value, fallback, onChange }: { title: string; hin
   );
 }
 
-const Amount = ({ title, hint, value, min = 0, max = 100, onChange }: { title: string; hint?: string; value: number; min?: number; max?: number; onChange: (v: number) => void }) => (
+export const Amount = ({ title, hint, value, min = 0, max = 100, onChange }: { title: string; hint?: string; value: number; min?: number; max?: number; onChange: (v: number) => void }) => (
   <Row title={title} hint={hint}>
     <div className="w-52">
       <Slider value={value} min={min} max={max} step={1} onChange={(v) => onChange(Math.round(v))} />
@@ -296,29 +295,24 @@ export function JournalEditor() {
   );
 }
 
-const BODY: Record<Tab, () => ReactNode> = { look: Look, you: You, sections: Sections, achievements: Achievements, squad: Squad, journal: JournalEditor };
+const BODY: Record<Tab, () => ReactNode> = { look: Look, world: WorldTab, shader: ShaderTab, items: ItemsTab, you: You, sections: Sections, achievements: Achievements, squad: Squad, journal: JournalEditor };
 
 export function PageEditor({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [tab, setTab] = useState<Tab>("look");
   const [p] = usePage();
-  const skin = useProfile((s) => s.skin);
   const waiting = useProfile((s) => s.unsent.length > 0);
   const me = useSocial((s) => s.me);
   const Body = BODY[tab];
-  const light = p.light || ROOMS[p.room][1];
   return (
-    <Modal open={open} onClose={onClose} label="Your public page" className="w-[min(1000px,calc(100vw-48px))] max-w-none">
+    <Modal open={open} onClose={onClose} label="Your public page" className="w-[min(1240px,calc(100vw-48px))] max-w-none">
       <ModalHeader title="Your public page" sub={me.handle ? profileUrl(me.handle, me.id).replace("https://", "") : undefined} onClose={onClose} />
-      <div className="flex h-[min(660px,calc(100vh-190px))]">
-        <div className="relative flex w-[270px] shrink-0 flex-col items-center justify-center overflow-hidden bg-black" style={{ backgroundImage: `radial-gradient(75% 55% at 50% 42%, color-mix(in srgb, ${light} ${Math.round(p.glow * 0.5)}%, transparent), transparent)` }}>
-          <SkinFigure src={skinUrl(skin)} pose={p.pose} height={250} drag label="Your pose" />
-          {p.platform !== "none" && <span className="-mt-2 h-9 w-36 rounded-[3px]" style={{ background: BLOCK[p.platform][1] }} />}
-          <div className="mt-6 max-w-[230px] truncate text-[20px] font-semibold tracking-tight">{me.handle.replace(/^@/, "") || me.name}</div>
-          {p.bio && !p.hide.includes("bio") && <p className="mt-1 line-clamp-2 max-w-[220px] text-center text-[12px] text-fg-3">{p.bio}</p>}
+      <div className="flex h-[min(700px,calc(100vh-190px))]">
+        <div className="relative w-[min(460px,40%)] shrink-0 bg-black">
+          <ScenePreview page={p} name={me.handle.replace(/^@/, "") || me.name} />
         </div>
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="px-6">
-            <Tabs value={tab} onChange={setTab} tabs={[{ value: "look", label: "Look" }, { value: "you", label: "You" }, { value: "sections", label: "Sections" }, { value: "achievements", label: "Achievements" }, { value: "squad", label: "Squad" }, { value: "journal", label: "Journal" }]} />
+            <Tabs value={tab} onChange={setTab} className="-mx-1 flex-wrap" tabs={[{ value: "look", label: "Look" }, { value: "world", label: "World" }, { value: "shader", label: "Shader" }, { value: "items", label: "Items" }, { value: "you", label: "You" }, { value: "sections", label: "Sections" }, { value: "achievements", label: "Achievements" }, { value: "squad", label: "Squad" }, { value: "journal", label: "Journal" }]} />
           </div>
           <div key={tab} className="min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-5">
             <Body />

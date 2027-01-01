@@ -31,6 +31,7 @@ mod servers_dat;
 mod os_toast;
 mod cpu_pin;
 mod paths;
+mod world_piece;
 mod system_info;
 mod settings_backup;
 mod world_host;
@@ -450,6 +451,8 @@ pub fn run() {
             backups::create_build_backup,
             backups::restore_build_backup,
             backups::delete_build_backup,
+            world_piece::list_page_worlds,
+            world_piece::read_world_piece,
             display::list_display_resolutions,
             launch::resolve_java,
             launch::set_java_gpu_preference,

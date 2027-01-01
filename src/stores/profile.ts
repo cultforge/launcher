@@ -45,6 +45,41 @@ export const SECTIONS = ["medals", "stats", "chest", "squad", "journal"] as cons
 export const STATS = ["playtime_seconds", "distance_m", "blocks_mined", "items_crafted", "mob_kills", "deaths"] as const;
 export type Section = (typeof SECTIONS)[number];
 
+export const WORLDS = ["none", "cherry", "nether", "end", "snow", "beach"] as const;
+export const TIMES = ["sunset", "day", "night", "cycle"] as const;
+export const WEATHER = ["clear", "rain", "snow"] as const;
+
+/** What the finished picture goes through (`LAST` in public/space/world.js). -100 to 100 for the first four, 0 to 100 for the rest. */
+export interface Shader {
+  name?: string;
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  warmth: number;
+  bloom: number;
+  rays: number;
+  haze: number;
+  vignette: number;
+  grain: number;
+  split: number;
+  lines: number;
+  pixels: number;
+  tint: number;
+  /** "#rrggbb" or "" */
+  shadows: string;
+  lights: string;
+}
+export const PLAIN_SHADER: Shader = { brightness: 0, contrast: 0, saturation: 0, warmth: 0, bloom: 0, rays: 0, haze: 0, vignette: 0, grain: 0, split: 0, lines: 0, pixels: 0, tint: 0, shadows: "", lights: "" };
+
+/** A piece of one of the player's worlds, cut by `read_world_piece`. */
+export interface WorldPiece {
+  name?: string;
+  size: [number, number, number];
+  at: [number, number, number];
+  palette: string[];
+  blocks: string;
+}
+
 export interface JournalEntry {
   title: string;
   text: string;
@@ -80,12 +115,24 @@ export interface PublicPage {
   stats: string[] | null;
   squad: { id: string; role: string }[];
   journal: JournalEntry[];
+  /** Item ids ("minecraft:campfire"): instead of an achievement's own picture, in the hand, and on the corners of the block. */
+  medal_items: Record<string, string>;
+  held: string;
+  props: string[];
+  world: (typeof WORLDS)[number] | "build";
+  time: (typeof TIMES)[number];
+  weather: (typeof WEATHER)[number];
+  build: WorldPiece | null;
+  shader: Partial<Shader>;
+  /** The player's own shaders, to pick from. */
+  shaders: Partial<Shader>[];
   skin: CustomSkin | { kind: "username"; username: string } | null;
 }
 
 export const PAGE: PublicPage = {
   pose: "wave", room: "night", light: "", accent: "", platform: "grass", motes: "room", motes_amount: 50, glow: 50, zoom: 50, angle: 0, ring: true, name_size: "m", swap: false,
-  bio: "", greetings: [], hide: [], sections: [...SECTIONS], names: {}, medals: null, locked: true, stats: null, squad: [], journal: [], skin: null,
+  bio: "", greetings: [], hide: [], sections: [...SECTIONS], names: {}, medals: null, locked: true, stats: null, squad: [], journal: [],
+  medal_items: {}, held: "", props: [], world: "none", time: "sunset", weather: "clear", build: null, shader: {}, shaders: [], skin: null,
 };
 
 interface ProfileState {
