@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { X } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -141,14 +141,16 @@ export function Menu({
   align = "end",
   className,
   width = 220,
+  defaultOpen = false,
 }: {
   trigger: (p: { open: boolean; toggle: () => void }) => ReactNode;
   items: MenuItem[];
   align?: "start" | "end";
   className?: string;
   width?: number;
+  defaultOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const [focus, setFocus] = useState(-1);
   const anchor = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -245,6 +247,30 @@ export function Menu({
           )}
         </AnimatePresence>
       </Portal>
+    </div>
+  );
+}
+
+/** Right-click (or Menu key / Shift+F10) anywhere on the children opens the menu at the pointer. */
+export function ContextMenu({ items, width, className, children }: { items: MenuItem[]; width?: number; className?: string; children: ReactNode }) {
+  const [at, setAt] = useState<{ x: number; y: number; n: number } | null>(null);
+  const open = (e: ReactMouseEvent) => {
+    // Text fields keep the system menu (paste, spelling).
+    if (!items.length || (e.target as HTMLElement).closest("input, textarea, [role=menu]")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setAt((prev) => ({ x: e.clientX, y: e.clientY, n: (prev?.n ?? 0) + 1 }));
+  };
+  return (
+    <div className={className} onContextMenu={open}>
+      {children}
+      {at && (
+        <Portal>
+          <div className="fixed" style={{ left: at.x, top: at.y }}>
+            <Menu key={at.n} defaultOpen align="start" width={width} items={items} trigger={() => null} />
+          </div>
+        </Portal>
+      )}
     </div>
   );
 }

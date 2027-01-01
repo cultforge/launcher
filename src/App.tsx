@@ -22,6 +22,7 @@ import { Toaster } from "@/components/shell/Toaster";
 import { useGlobalHotkeys } from "@/lib/useGlobalHotkeys";
 import { isLinux, isMac } from "@/lib/platform";
 import { BuildPage } from "@/pages/BuildPage";
+import { CultStorePage } from "@/pages/CultStorePage";
 import { FriendsPage } from "@/pages/FriendsPage";
 import { GuildsPage } from "@/pages/GuildsPage";
 import { HomePage } from "@/pages/HomePage";
@@ -30,6 +31,8 @@ import { PlayPage } from "@/pages/PlayPage";
 import { ServersPage } from "@/pages/ServersPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { StorePage } from "@/pages/StorePage";
+import { StudioPage } from "@/pages/StudioPage";
+import { startCultStore } from "@/stores/cultstore";
 import { useApp } from "@/stores/app";
 import { startAccount } from "@/stores/account";
 import { startAdmin, useAdmin } from "@/stores/admin";
@@ -54,6 +57,10 @@ function Page({ route }: { route: Route }) {
       return <BuildPage route={route} />;
     case "store":
       return <StorePage route={route} />;
+    case "cultstore":
+      return <CultStorePage route={route} />;
+    case "studio":
+      return <StudioPage />;
     case "guilds":
       return <GuildsPage route={route} />;
     case "servers":
@@ -95,6 +102,7 @@ export default function App() {
     startAccount();
     startAdmin();
     startProfile();
+    startCultStore();
     startAchievements();
     startLobbyFace();
     window.setTimeout(() => void autoBackupOnStart(), 20_000);

@@ -24,6 +24,8 @@ const ALLOWED_HOSTS: &[&str] = &[
     "github.com",
     "objects.githubusercontent.com",
     "raw.githubusercontent.com",
+    // Mods hosted by CultForge itself (reviewed uploads); every file is still hash-checked.
+    "storage-cultforge.github.io",
 ];
 
 const ALLOWED_HOST_SUFFIXES: &[&str] = &[

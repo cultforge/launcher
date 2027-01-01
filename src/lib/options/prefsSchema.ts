@@ -10,7 +10,7 @@ import { cleanValues } from "./gameOptions.ts";
 import { DEFAULT_GAME, DEFAULT_SERVER, type GameModel, type InstanceOverrides, type KeyProfile, type PlayProfile, type ServerOverride } from "./profiles.ts";
 
 export type Accent = "ember" | "volt" | "ion" | "bloom" | "aurum" | "custom";
-export type StartPage = "home" | "play" | "store" | "guilds" | "servers" | "friends" | "last";
+export type StartPage = "home" | "play" | "store" | "cultstore" | "studio" | "guilds" | "servers" | "friends" | "last";
 
 export interface Prefs {
   /* appearance */
@@ -145,7 +145,7 @@ export const DEFAULT_PREFS: Prefs = {
   defaultMemoryMB: 6144,
   autoJava: true,
   javaPath: "",
-  defaultJvmArgs: "-XX:+UseG1GC -XX:+UnlockExperimentalVMOptions -XX:G1NewSizePercent=20",
+  defaultJvmArgs: "-XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -XX:G1NewSizePercent=20",
   wrapper: "",
   defaultResolution: "1920x1080",
   defaultFullscreen: false,
@@ -206,7 +206,7 @@ export const PREF_DEFS: PrefDef[] = [
   { key: "backgroundDim", group: "appearance", label: "Background dim", keywords: "wallpaper darken", control: range(0, 90, 5, pct) },
   { key: "railSide", group: "appearance", label: "Sidebar side", keywords: "rail navigation layout left right", control: choice(["left", "Left"], ["right", "Right"]) },
   { key: "railAlign", group: "appearance", label: "Sidebar icons", keywords: "rail navigation layout", control: choice(["center", "Centred"], ["top", "At the top"]) },
-  { key: "startPage", group: "appearance", label: "Start page", hint: "Where CultForge opens.", keywords: "home landing", control: choice(["home", "Home"], ["play", "Play"], ["store", "Store"], ["guilds", "Guilds"], ["servers", "Servers"], ["friends", "Friends"], ["last", "Last visited"]) },
+  { key: "startPage", group: "appearance", label: "Start page", hint: "Where CultForge opens.", keywords: "home landing", control: choice(["home", "Home"], ["play", "Play"], ["store", "Store"], ["cultstore", "CultStore"], ["studio", "Creator Studio"], ["guilds", "Guilds"], ["servers", "Servers"], ["friends", "Friends"], ["last", "Last visited"]) },
   { key: "splash", group: "appearance", label: "Splash screen", hint: "The CultForge intro while the launcher starts its services.", control: toggle },
   { key: "tray", group: "appearance", label: "Status tray", hint: "The small bar at the bottom right: connection, downloads, friends, Discord, memory.", control: toggle },
 

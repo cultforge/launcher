@@ -9,6 +9,7 @@ use tauri::{Manager, RunEvent, WindowEvent};
 
 mod content_cache;
 mod downloads;
+mod cultstore;
 mod instances;
 mod instance_files;
 mod launch;
@@ -429,6 +430,10 @@ pub fn run() {
             instances::import_world,
             instances::import_content_url,
             instances::duplicate_build_instance,
+            instances::delete_build,
+            cultstore::cultstore_vouchers,
+            cultstore::cultstore_voucher_done,
+            cultstore::cultstore_deliver,
             instances::export_build_pack,
             instance_files::list_instance_config_files,
             instance_files::read_instance_file,

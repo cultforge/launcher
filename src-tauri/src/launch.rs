@@ -139,6 +139,8 @@ pub(crate) fn check_jvm_args(args: &[String]) -> Result<Vec<String>, String> {
         }
         out.push(a.clone());
     }
+    // Java reads options in order and refuses an experimental one that comes before its unlock flag.
+    out.sort_by_key(|a| !(a.starts_with("-XX:+Unlock") && a.ends_with("VMOptions")));
     Ok(out)
 }
 
@@ -1664,6 +1666,10 @@ mod tests {
     #[test]
     fn jvm_args_refuse_commands_and_launcher_flags() {
         assert!(check_jvm_args(&v(&["-XX:+UseG1GC", "-Dfoo=a b"])).is_ok());
+        assert_eq!(
+            check_jvm_args(&v(&["-XX:G1NewSizePercent=20", "-Da=1", "-XX:+UnlockExperimentalVMOptions"])).unwrap(),
+            v(&["-XX:+UnlockExperimentalVMOptions", "-XX:G1NewSizePercent=20", "-Da=1"])
+        );
         for bad in [
             "-XX:OnOutOfMemoryError=calc.exe",
             "-XX:OnError=sh -c x",

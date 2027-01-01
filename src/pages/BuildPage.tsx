@@ -32,7 +32,8 @@ import { nb } from "@/backend/native";
 import { reportLine, updateReason, useGuildUpdate } from "@/lib/guildBuild";
 import { ReleaseIcon } from "@/components/guilds/ReleaseArt";
 import { useBuildJob } from "@/stores/jobs";
-import { openFolder } from "@/stores/native";
+import { deleteBuild, openFolder } from "@/stores/native";
+import { useConfirm } from "@/components/servers/Confirm";
 import { Cover } from "@/components/ui/Art";
 import { Button, HoldButton, IconButton, Spinner } from "@/components/ui/Button";
 import { Ring } from "@/components/ui/Charts";
@@ -125,9 +126,11 @@ function BannerLayer({ src }: { src: string }) {
 function Header({ build }: { build: Build }) {
   const app = useApp.getState();
   const release = useGuildUpdate(build).release;
+  const [confirmNode, ask] = useConfirm();
   return (
     <Cover hues={build.hues} seed={build.id} className="h-[236px] border-b border-line" markClassName="h-[88%] right-[26%] opacity-90" mark={!release?.banner}>
       {release?.banner && <BannerLayer src={release.banner} />}
+      {confirmNode}
       <div className="relative mx-auto flex h-full max-w-[1400px] flex-col justify-end px-8 pb-6">
         <div className="mb-2 flex items-center gap-2">
           <StatusChip build={build} />
@@ -172,6 +175,22 @@ function Header({ build }: { build: Build }) {
                 { label: "Add resource packs…", icon: <Plus />, onSelect: () => void addFiles(build, "resourcepacks") },
                 { label: "Add shader packs…", icon: <Plus />, onSelect: () => void addFiles(build, "shaderpacks") },
                 ...(build.kind === "guild" ? [{ label: "Sync with guild", icon: <RefreshCw />, onSelect: () => app.syncBuild(build.id) }] : []),
+                "sep",
+                {
+                  label: "Delete build…",
+                  icon: <Trash />,
+                  danger: true,
+                  onSelect: async () => {
+                    if (!native) return desktopOnly("Deleting builds");
+                    const ok = await ask({
+                      title: `Delete ${build.name}?`,
+                      body: `Its mods, packs, settings and ${build.kind === "guild" ? "guild files" : "installed version"} are removed from this PC (${size(build.sizeMB)}). Worlds aren't deleted: they move to CultForge's deleted-worlds folder. Backups stay.`,
+                      confirm: "Delete build",
+                      danger: true,
+                    });
+                    if (ok && (await deleteBuild(build))) go({ to: "play" });
+                  },
+                },
               ]}
             />
           </div>
@@ -572,7 +591,7 @@ function ContentTab({ build, initialKind, initialFilter, initialQuery }: { build
 
 function WorldCard({ w, build }: { w: World; build: Build }) {
   const backup = useApp((s) => s.createBackup);
-  const mismatch = w.version !== build.mc;
+  const mismatch = !!w.version && w.version !== build.mc;
   return (
     <Card className="group overflow-hidden">
       <div
@@ -608,8 +627,8 @@ function WorldCard({ w, build }: { w: World; build: Build }) {
             </span>
           )}
         </div>
-        <button type="button" onClick={() => copy(w.seed, "Seed copied")} className="mt-3 flex w-full items-center gap-2 rounded-lg border border-line bg-ink-2 px-2.5 py-1.5 font-mono text-[11.5px] text-fg-3 hover:text-fg-2">
-          <Globe className="size-3.5" /> {w.seed}
+        <button type="button" disabled={!w.seed} title={w.seed ? "Copy the seed" : undefined} onClick={() => copy(w.seed, "Seed copied")} className="mt-3 flex w-full items-center gap-2 rounded-lg border border-line bg-ink-2 px-2.5 py-1.5 font-mono text-[11.5px] text-fg-3 enabled:hover:text-fg-2">
+          <Globe className="size-3.5" /> {w.seed ? `Seed ${w.seed}` : "Seed not readable"}
           <Copy className="ml-auto size-3" />
         </button>
         <div className="mt-3 flex gap-1.5">

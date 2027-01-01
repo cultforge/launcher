@@ -158,6 +158,10 @@ pub struct HostStartArgs {
     pub view_distance: Option<u32>,
     pub simulation_distance: Option<u32>,
     pub white_list: Option<bool>,
+    pub command_blocks: Option<bool>,
+    /// Extra JVM options, checked like the game's own.
+    #[serde(default)]
+    pub jvm_args: Vec<String>,
     /// Players to `op` once the server is up.
     #[serde(default)]
     pub ops: Vec<String>,
@@ -1320,6 +1324,7 @@ pub async fn host_start(app: AppHandle, args: HostStartArgs) -> Result<HostStatu
         ("allow-flight", args.allow_flight.unwrap_or(modded).to_string()),
         ("view-distance", args.view_distance.unwrap_or(10).clamp(3, 32).to_string()),
         ("simulation-distance", args.simulation_distance.unwrap_or(10).clamp(3, 32).to_string()),
+        ("enable-command-block", args.command_blocks.unwrap_or(false).to_string()),
         ("white-list", white_list.to_string()),
         ("enforce-whitelist", white_list.to_string()),
         ("level-name", escape_property(&world_name)),
@@ -1339,6 +1344,7 @@ pub async fn host_start(app: AppHandle, args: HostStartArgs) -> Result<HostStatu
             .map_err(|e| format!("Write fabric-server-launcher.properties: {e}"))?;
     }
 
+    let jvm_args = crate::launch::check_jvm_args(&args.jvm_args)?;
     let java = java_for(&app, args.java_hint.as_deref(), &mc).await?;
     let memory = args.memory_mb.clamp(512, 65536);
     let mut cmd = Command::new(&java);
@@ -1347,6 +1353,7 @@ pub async fn host_start(app: AppHandle, args: HostStartArgs) -> Result<HostStatu
         .arg("-Dstdout.encoding=UTF-8")
         .arg("-Dstderr.encoding=UTF-8")
         .arg("-Dlog4j2.formatMsgNoLookups=true");
+    cmd.args(&jvm_args);
     if !args.gui {
         cmd.arg("-Djava.awt.headless=true");
     }

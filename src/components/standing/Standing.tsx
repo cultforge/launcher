@@ -7,6 +7,7 @@ import { native } from "@/backend/tauri";
 import { RARITY_LABEL } from "@/lib/achievements";
 import { copy } from "@/lib/actions";
 import { cn } from "@/lib/cn";
+import { profileUrl } from "@/lib/profileUrl";
 import { avatarUrl, hueFor } from "@/backend/sidecar";
 import { SERVER_TITLE, useAchievements } from "@/stores/achievements";
 import { go } from "@/stores/nav";
@@ -96,7 +97,7 @@ export function StandingCard({ card, className, mine }: { card: ProfileCard; cla
         <p className="mt-4 text-[12px] text-fg-4">{mine ? "Play on servers that report to CultForge (guild servers with CultAgent) to build a score." : "No verified play recorded yet."}</p>
       )}
       {card.shareUrl && (
-        <button type="button" onClick={() => copy(card.shareUrl!, "Profile link copied")} className="mt-4 flex items-center gap-1.5 text-[11.5px] text-fg-3 hover:text-fg">
+        <button type="button" onClick={() => copy(profileUrl(card.handle, card.userId), "Profile link copied")} className="mt-4 flex items-center gap-1.5 text-[11.5px] text-fg-3 hover:text-fg">
           <Copy className="size-3" /> Copy profile link
         </button>
       )}

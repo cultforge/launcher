@@ -7,6 +7,7 @@ import { Button, Spinner } from "@/components/ui/Button";
 import { Chip, Input, Row, Segmented, Slider, Switch } from "@/components/ui/kit";
 import type { Build, World } from "@/data/types";
 import { cn } from "@/lib/cn";
+import { checkJvmArgs, splitArgs } from "@/lib/options/args";
 import { LOADER_LABEL, plural } from "@/lib/format";
 import { useApp } from "@/stores/app";
 import { defaultSettings, findFreePort, hostMods, useHost, type HostSettings } from "@/stores/host";
@@ -59,7 +60,7 @@ export function HostSetup({
 }) {
   const saved = useHost((s) => s.saved[build.id]);
   const start = useHost((s) => s.start);
-  const [s, setS] = useState<HostSettings>(() => saved ?? defaultSettings(build, world));
+  const [s, setS] = useState<HostSettings>(() => ({ ...defaultSettings(build, world), ...saved }));
   const set = (p: Partial<HostSettings>) => setS((x) => ({ ...x, ...p }));
   const [eula, setEula] = useState(false);
   const [mods, setMods] = useState<HostMod[] | null>(build.loader === "vanilla" ? [] : null);
@@ -101,7 +102,8 @@ export function HostSetup({
 
   const portOk = Number.isInteger(s.port) && s.port >= 1024 && s.port <= 65535;
   const blocked = quilt ? "Quilt servers aren't supported yet." : busyWith ? `This build is already hosting ${busyWith}. Stop it first.` : null;
-  const canStart = eula && portOk && !blocked && (!modded || mods !== null);
+  const jvmBad = checkJvmArgs(splitArgs(s.jvmArgs)).refused[0];
+  const canStart = eula && portOk && !jvmBad && !blocked && (!modded || mods !== null);
 
   const go = () => {
     if (!canStart) return;
@@ -195,8 +197,29 @@ export function HostSetup({
           <Row className="py-3" title="Make me an operator" hint="So you can use commands in game.">
             <Switch checked={s.opMe} onChange={(v) => set({ opMe: v })} label="Make me an operator" />
           </Row>
-          <Row className="py-3" title="Show server window" hint={s.gui ? "Opens Minecraft's own server window too. You can still control it from here." : "Runs headless (nogui). Control it from the console here."}>
-            <Switch checked={s.gui} onChange={(v) => set({ gui: v })} label="Show server window" />
+          <Row className="py-3" title="Run without a window (nogui)" hint={s.gui ? "Minecraft's own server window opens too. You can still control it from here." : "Lighter. Control it from the console here."}>
+            <Switch checked={!s.gui} onChange={(v) => set({ gui: !v })} label="Run without a window (nogui)" />
+          </Row>
+          <Row className="py-3" title="Allow flight" hint="Stops the server kicking players who fly with mods, elytra or jetpacks.">
+            <Switch checked={s.allowFlight} onChange={(v) => set({ allowFlight: v })} label="Allow flight" />
+          </Row>
+          <Row className="py-3" title="Command blocks">
+            <Switch checked={s.commandBlocks} onChange={(v) => set({ commandBlocks: v })} label="Command blocks" />
+          </Row>
+          <Row className="py-3" title="View distance" hint="How far players see, in chunks. Lower it if the server lags.">
+            <div className="w-[260px]">
+              <div className="mb-1 text-right text-[13px] font-semibold tabular">{s.viewDistance} chunks</div>
+              <Slider value={s.viewDistance} min={3} max={32} step={1} onChange={(v) => set({ viewDistance: v })} />
+            </div>
+          </Row>
+          <Row className="py-3" title="Simulation distance" hint="How far mobs, crops and machines keep running (Minecraft 1.18+).">
+            <div className="w-[260px]">
+              <div className="mb-1 text-right text-[13px] font-semibold tabular">{s.simulationDistance} chunks</div>
+              <Slider value={s.simulationDistance} min={3} max={32} step={1} onChange={(v) => set({ simulationDistance: v })} />
+            </div>
+          </Row>
+          <Row className="py-3" title="Server launch arguments" hint={jvmBad ? `${jvmBad.arg} ${jvmBad.reason}` : "Extra JVM flags for this server. Leave empty if unsure."}>
+            <Input wrapClassName={cn("w-[260px]", jvmBad && "border-bad/60")} value={s.jvmArgs} onChange={(e) => set({ jvmArgs: e.target.value })} placeholder="-XX:+UseG1GC" spellCheck={false} className="font-mono text-[12px]" />
           </Row>
           <Row className="py-3" title="Memory" hint={modded ? "Modded servers usually want 4 to 8 GB." : "2 to 4 GB is plenty for a few friends."}>
             <div className="w-[260px]">

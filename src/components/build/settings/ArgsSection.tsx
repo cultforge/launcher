@@ -9,7 +9,7 @@ import { cn } from "@/lib/cn";
 import { useApp } from "@/stores/app";
 import { Heading, Hi } from "./controls";
 import { matches } from "./logic";
-import { analyse, DEFAULT_JVM_ARGS, JVM_PRESETS, KIND_LABEL, mergeArgs, tokenKind, tokenize, type ArgIssue } from "./jvm";
+import { analyse, DEFAULT_JVM_ARGS, JVM_PRESETS, KIND_LABEL, mergeArgs, tokenKind, tokenize, unlockFirst, type ArgIssue } from "./jvm";
 
 interface Tok {
   id: number;
@@ -37,7 +37,8 @@ export function ArgsSection({ build, q }: { build: Build; q: string }) {
     }
   }
 
-  const commit = (next: Tok[]) => {
+  const commit = (order: Tok[]) => {
+    const next = unlockFirst(order, (t) => t.text);
     setItems(next);
     const s = next.map((t) => t.text).join(" ");
     setSynced(s);

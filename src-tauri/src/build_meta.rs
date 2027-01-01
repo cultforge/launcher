@@ -36,7 +36,7 @@ impl Default for PersistedBuildConfig {
         Self {
             memory_min_gb: 4.0,
             memory_max_gb: 8.0,
-            jvm_args: "-XX:+UseG1GC -XX:+UnlockExperimentalVMOptions -XX:G1NewSizePercent=20"
+            jvm_args: "-XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -XX:G1NewSizePercent=20"
                 .into(),
             wrapper: String::new(),
             resolution: "1920x1080".into(),
@@ -110,7 +110,20 @@ pub fn read_build_config(build_id: String) -> Result<PersistedBuildConfig, Strin
         return Ok(PersistedBuildConfig::default());
     }
     let raw = fs::read_to_string(&path).map_err(|e| format!("Read config: {e}"))?;
-    serde_json::from_str(&raw).map_err(|e| format!("Parse config: {e}"))
+    let mut config: PersistedBuildConfig = serde_json::from_str(&raw).map_err(|e| format!("Parse config: {e}"))?;
+    config.playtime_minutes = repair_playtime(config.playtime_minutes, config.last_played_ms as f64 / 60_000.0);
+    Ok(config)
+}
+
+/// Launchers before 3.1.7 could count one session from 1970 (about 56 years). Take that session
+/// off again, using the time it was played; when that can't be told, start from zero.
+fn repair_playtime(minutes: f64, last_played_min: f64) -> f64 {
+    const IMPOSSIBLE: f64 = 20_000_000.0; // 38 years
+    if !(minutes >= IMPOSSIBLE) {
+        return minutes;
+    }
+    let rest = minutes - last_played_min;
+    if (0.0..IMPOSSIBLE).contains(&rest) && last_played_min >= IMPOSSIBLE { rest } else { 0.0 }
 }
 
 #[tauri::command(async)]
@@ -132,7 +145,7 @@ pub fn read_build_meta(build_id: String) -> Result<BuildMetaSnapshot, String> {
 #[tauri::command(async)]
 pub fn add_build_playtime_minutes(build_id: String, minutes: f64) -> Result<PersistedBuildConfig, String> {
     let mut config = read_build_config(build_id.clone())?;
-    if minutes.is_finite() && minutes > 0.0 {
+    if minutes.is_finite() && minutes > 0.0 && minutes < 60.0 * 24.0 * 31.0 {
         config.playtime_minutes = (config.playtime_minutes + minutes).max(0.0);
     }
     write_build_config(build_id, config.clone())?;
@@ -148,4 +161,18 @@ pub fn touch_build_last_played(build_id: String) -> Result<PersistedBuildConfig,
         .unwrap_or(0);
     write_build_config(build_id, config.clone())?;
     Ok(config)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn impossible_playtime_is_repaired() {
+        let now = 29_979_351.0;
+        assert_eq!(repair_playtime(now + 90.0, now), 90.0);
+        assert_eq!(repair_playtime(now, 0.0), 0.0);
+        assert_eq!(repair_playtime(now * 2.0, now), 0.0);
+        assert_eq!(repair_playtime(125.5, now), 125.5);
+    }
 }

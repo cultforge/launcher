@@ -9,18 +9,23 @@ export type FriendsTab = "online" | "all" | "requests" | "find" | "chat";
 export type ServersTab = "list" | "party" | "lobby" | "nodes" | "agent";
 export type SettingsSection = "appearance" | "behaviour" | "game" | "profiles" | "downloads" | "notifications" | "privacy" | "accessibility" | "advanced" | "java" | "storage" | "account" | "backup" | "shortcuts" | "about";
 
+const STORE_TABS = ["game_item", "skin", "blueprint", "mod", "owned", "history"] as const;
+export type StoreTab = (typeof STORE_TABS)[number];
+
 export type Route =
   | { to: "home" }
   | { to: "play" }
   | { to: "space"; userId?: string; tab?: SpaceTab }
   | { to: "build"; id: string; tab?: BuildTab; contentKind?: ContentKind | "all"; filter?: "updates"; /** Prefill the content search. */ q?: string }
   | { to: "store"; q?: string; kind?: ProjectKind; target?: string; /** Project id or slug to open. */ project?: string }
+  | { to: "cultstore"; tab?: StoreTab }
+  | { to: "studio" }
   | { to: "guilds"; tab?: GuildTab; guildId?: string; channel?: string }
   | { to: "servers"; tab?: ServersTab; /** With tab "agent": a remote node's controller (none = this PC). */ node?: string }
   | { to: "friends"; tab?: FriendsTab }
   | { to: "settings"; section?: SettingsSection };
 
-export type Area = "home" | "play" | "store" | "guilds" | "servers" | "friends" | "settings";
+export type Area = "home" | "play" | "store" | "cultstore" | "studio" | "guilds" | "servers" | "friends" | "settings";
 
 export const areaOf = (r: Route): Area => (r.to === "build" ? "play" : r.to === "space" ? "settings" : r.to);
 
@@ -38,6 +43,10 @@ export function routeFromHash(hash: string): Route {
     case "store":
       if (parts[1] === "p" && parts[2]) return { to: "store", project: decodeURIComponent(parts[2]) };
       return { to: "store", q: parts[1] ? decodeURIComponent(parts[1]) : undefined };
+    case "cultstore":
+      return { to: "cultstore", tab: STORE_TABS.find((t) => t === parts[1]) };
+    case "studio":
+      return { to: "studio" };
     case "guilds":
       return { to: "guilds", tab: parts[1] as GuildTab | undefined, channel: parts[2] ? decodeURIComponent(parts[2]) : undefined };
     case "play":
@@ -64,7 +73,7 @@ function startRoute(): Route {
   try {
     const start = JSON.parse(localStorage.getItem("cultforge.gen3.ui") ?? "null")?.state?.prefs?.startPage as string | undefined;
     if (start === "last") return routeFromHash(localStorage.getItem(LAST_PAGE) ?? "");
-    if (start && ["play", "store", "guilds", "servers", "friends"].includes(start)) return { to: start } as Route;
+    if (start && ["play", "store", "cultstore", "studio", "guilds", "servers", "friends"].includes(start)) return { to: start } as Route;
   } catch {
     /* unreadable settings: Home */
   }

@@ -211,6 +211,14 @@ jobs:
           find src-tauri/target -path '*/release/bundle/*' -type f \
             \( -name '*-setup.exe' -o -name '*.msi' -o -name '*.dmg' -o -name '*.app.tar.gz' -o -name '*.deb' -o -name '*.AppImage' -o -name '*.sig' \) ! -name 'linuxdeploy*' \
             -print0 | xargs -0 gh release upload "$TAG" --clobber
+      - name: Publish the Windows update now
+        # Windows first: players get it as soon as this job is done. The latest-json job adds macOS and Linux.
+        if: runner.os == 'Windows' && github.ref_type == 'tag'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CULTFORGE_GITHUB_REPO: ${{ github.repository }}
+        run: node scripts/publish-latest-json.mjs --tag "$TAG"
 
   latest-json:
     needs: build

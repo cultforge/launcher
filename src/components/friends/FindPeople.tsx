@@ -4,8 +4,8 @@ import { Button } from "@/components/ui/Button";
 import { Avatar, Card, Chip, Empty, Input } from "@/components/ui/kit";
 import { hueFor } from "@/backend/sidecar";
 import { copy } from "@/lib/actions";
+import { profileUrl } from "@/lib/profileUrl";
 import { go } from "@/stores/nav";
-import { useProfile } from "@/stores/profile";
 import { useSocial } from "@/stores/social";
 import { requestFriend, searchPeople, type PersonHit } from "@/stores/standing";
 
@@ -100,11 +100,10 @@ export function FindPeople() {
   );
 }
 
-/** Your public profile link (the card's share_url, e.g. https://api.cultforge.com/u/<id>). */
+/** Your public profile link. */
 export function useProfileLink(): string | null {
-  const share = useProfile((s) => s.card?.shareUrl);
-  const id = useSocial((s) => s.me.id);
-  return share ?? (id ? `https://api.cultforge.com/u/${id}` : null);
+  const me = useSocial((s) => s.me);
+  return me.id ? profileUrl(me.handle, me.id) : null;
 }
 
 export function ProfileLinkCard() {

@@ -1040,6 +1040,19 @@ export async function reloadReleases(guildId: string) {
   void loadReleaseSummaries(fresh);
 }
 
+/** Take a release off the guild for good. False when the server refused. */
+export async function deleteRelease(guildId: string, buildId: string, name: string): Promise<boolean> {
+  try {
+    await sc.mutate("guilds", "delete_guild_build", { guild_id: guildId, build_id: buildId }, "DELETE");
+  } catch (e) {
+    toast({ title: `Couldn't delete ${name}`, body: errMsg(e), tone: "bad" });
+    return false;
+  }
+  useGuilds.setState((s) => ({ releases: s.releases.filter((r) => r.id !== buildId) }));
+  toast({ title: `${name} deleted`, tone: "ok" });
+  return true;
+}
+
 /** Post the changelog as guild news so members see what changed. */
 export async function announceRelease(guildId: string, title: string, body: string) {
   await sc.mutate("guilds", "create_guild_news", { guild_id: guildId, title, body, body_format: "markdown", is_published: true });

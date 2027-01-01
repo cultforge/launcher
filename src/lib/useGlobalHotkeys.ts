@@ -15,6 +15,8 @@ export function useGlobalHotkeys() {
   useHotkey("mod+4", () => go({ to: "guilds" }), any);
   useHotkey("mod+5", () => go({ to: "servers" }), any);
   useHotkey("mod+6", () => go({ to: "friends" }), any);
+  useHotkey("mod+7", () => go({ to: "cultstore" }), any);
+  useHotkey("mod+8", () => go({ to: "studio" }), any);
   useHotkey("mod+,", () => go({ to: "settings" }), any);
   useHotkey("mod+j", () => ui().togglePanel("activity"), any);
   useHotkey("mod+m", () => ui().togglePanel("messages"), any);

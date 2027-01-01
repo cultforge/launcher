@@ -2201,6 +2201,69 @@ async def proxy_user_avatar(user_id: str, request: Request) -> Response:
     )
 
 
+_STORE_MEDIA_RE = re.compile(r"^(?:icons/[a-z0-9_.-]{1,64}/[a-z0-9_./-]{1,160}|skins/[A-Za-z0-9_-]{1,80})\.png$")
+
+
+@app.get("/media/store/{media_path:path}")
+async def proxy_store_media(media_path: str, request: Request) -> Response:
+    """Public CultStore pictures (item icons, skins) from the API."""
+    if ".." in media_path or not _STORE_MEDIA_RE.match(media_path):
+        return JSONResponse(status_code=400, content={"error": "invalid_store_media_path"})
+    http: httpx.AsyncClient | None = getattr(request.app.state, "http", None)
+    if http is None:
+        return JSONResponse(status_code=503, content={"error": "http_unavailable"})
+    try:
+        res, status = await _get_bytes_allowlisted(http, f"{API_BASE}/v1/store/{media_path}")
+    except Exception as e:
+        await emit_log("WARNING", f"Store media failed for {media_path}: {e}")
+        return JSONResponse(status_code=502, content={"error": "store_media_failed"})
+    if res is None or status >= 400 or not res.content:
+        return JSONResponse(status_code=status if status >= 400 else 404, content={"error": "store_media_not_found"})
+    return Response(
+        content=res.content,
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=86400", "Access-Control-Allow-Origin": "*"},
+    )
+
+
+_MAX_MOD_UPLOAD = 50 * 1024 * 1024
+
+
+@app.post("/creator/mods")
+async def upload_creator_mod(request: Request) -> JSONResponse:
+    """Send a mod jar (raw body) to the Creator Studio as multipart. Name etc. come in the query."""
+    def refuse(code: int, message: str) -> JSONResponse:
+        return JSONResponse(status_code=code, content={"status": False, "message": message, "code": code})
+
+    try:
+        headers = _api_auth_headers(require_session=True)
+    except PermissionError as exc:
+        return refuse(401, str(exc))
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw += chunk
+        if len(raw) > _MAX_MOD_UPLOAD:
+            return refuse(413, "Mods can be up to 50 MB.")
+    if not raw.startswith(b"PK"):
+        return refuse(400, "That isn't a mod jar.")
+    q = request.query_params
+    file_name = os.path.basename((q.get("file_name") or "mod.jar").replace("\\", "/"))[:120]
+    headers = {k: v for k, v in headers.items() if k.lower() != "content-type"}
+    try:
+        res = await request.app.state.http.post(
+            f"{API_BASE}/v1/creator/mods",
+            headers=headers,
+            data={"name": q.get("name") or "", "description": q.get("description") or "", "rights_confirmed": q.get("rights_confirmed") or "false"},
+            files={"file": (file_name, bytes(raw), "application/java-archive")},
+            timeout=300.0,
+        )
+        data = res.json()
+    except Exception as exc:
+        await emit_log("WARNING", f"Mod upload failed: {exc}")
+        return refuse(502, "CultForge couldn't take the upload. Try again.")
+    return JSONResponse(status_code=res.status_code, content=data if isinstance(data, dict) else {"status": True, "data": data})
+
+
 @app.get("/media/guilds/{media_path:path}")
 async def proxy_guilds_host_media(media_path: str, request: Request) -> Response:
     """Proxy allowlisted guild media through the sidecar (icon/banner/covers).

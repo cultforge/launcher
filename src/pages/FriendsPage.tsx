@@ -13,6 +13,7 @@ import { Menu } from "@/components/ui/Overlay";
 import type { Friend } from "@/data/types";
 import { copy, joinFriend } from "@/lib/actions";
 import { cn } from "@/lib/cn";
+import { profileUrl } from "@/lib/profileUrl";
 import { ago, hours } from "@/lib/format";
 import { useNow } from "@/lib/hooks";
 import { useApp } from "@/stores/app";
@@ -100,7 +101,7 @@ function FriendRow({ f }: { f: Friend }) {
           )}
           items={[
             { label: "View profile", icon: <User />, onSelect: () => go({ to: "space", userId: f.id }) },
-            { label: "Copy profile link", icon: <Copy />, onSelect: () => copy(`https://api.cultforge.com/u/${f.id}`, "Profile link copied") },
+            { label: "Copy profile link", icon: <Copy />, onSelect: () => copy(profileUrl(f.handle, f.id), "Profile link copied") },
             "sep",
             { label: "Remove friend", icon: <UserMinus />, danger: true, onSelect: () => remove(f.id) },
           ]}

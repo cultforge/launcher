@@ -5,12 +5,14 @@ import { BrandMark, Wordmark } from "@/components/ui/Art";
 import { IconButton } from "@/components/ui/Button";
 import { Ring } from "@/components/ui/Charts";
 import { Avatar } from "@/components/ui/kit";
+import { Tokens } from "@/components/ui/CultToken";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { cn } from "@/lib/cn";
 import { isMac } from "@/lib/platform";
 import { useAccount } from "@/stores/account";
 import { useAdmin } from "@/stores/admin";
 import { useApp } from "@/stores/app";
+import { useCultStore } from "@/stores/cultstore";
 import { useJobs } from "@/stores/jobs";
 import { go, useNav, type Route } from "@/stores/nav";
 import { useSocial } from "@/stores/social";
@@ -29,6 +31,10 @@ function crumbs(route: Route, buildName?: string): { label: string; to?: Route }
       return [{ label: "Play", to: { to: "play" } }, { label: buildName ?? "Build" }];
     case "store":
       return [{ label: "Store" }];
+    case "cultstore":
+      return [{ label: "CultStore" }];
+    case "studio":
+      return [{ label: "Creator Studio" }];
     case "guilds":
       return route.channel ? [{ label: "Guilds", to: { to: "guilds" } }, { label: `#${route.channel}` }] : [{ label: "Guilds" }];
     case "servers":
@@ -130,6 +136,7 @@ export function TitleBar() {
   const unread = useSocial((s) => s.notices.reduce((a, n) => a + (n.read ? 0 : 1), 0));
   const dmUnread = useSocial((s) => s.threads.reduce((a, t) => a + t.unread, 0));
   const me = useSocial((s) => s.me);
+  const tokens = useCultStore((s) => s.wallet?.balance);
   const parts = crumbs(route, buildName);
   const adminOpen = useAdmin((s) => s.isAdmin === true && s.open);
 
@@ -171,6 +178,13 @@ export function TitleBar() {
 
       <div className="flex items-center gap-1">
         {connection === "offline" && <span className="mr-2 rounded-full border border-warn/30 bg-warn/10 px-2 py-0.5 text-[11px] font-medium text-warn">Offline</span>}
+        {tokens !== undefined && (
+          <Tooltip label="CultTokens · open the CultStore">
+            <button type="button" aria-label={`${tokens} CultTokens, open the CultStore`} onClick={() => go({ to: "cultstore" })} className="mr-1 flex h-7 items-center rounded-[8px] border border-line px-2 text-[12px] hover:border-line-2 hover:bg-white/[0.04]">
+              <Tokens value={tokens} size={15} />
+            </button>
+          </Tooltip>
+        )}
         <AdminToggle />
         <IconButton label="Search" kbd="Ctrl K" onClick={() => setPalette(true)}>
           <Search className="size-[17px]" />

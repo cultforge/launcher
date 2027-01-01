@@ -8,12 +8,12 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { Activity, Check, ChevronRight, Cpu, Download, KeyRound, Link2, List, Monitor, MoreHorizontal, Play, Plus, RefreshCw, RotateCw, Send, ShieldCheck, SlidersHorizontal, Square, Star, Terminal, Unlink, UserX } from "lucide-react";
+import { Activity, Check, ChevronRight, Cpu, Download, Trash, Link2, List, Monitor, MoreHorizontal, Play, Plus, RefreshCw, RotateCw, Send, ShieldCheck, SlidersHorizontal, Square, Star, Terminal, Unlink, UserX } from "lucide-react";
 import { native } from "@/backend/tauri";
 import { useConfirm } from "@/components/servers/Confirm";
 import { Button, IconButton, Spinner } from "@/components/ui/Button";
 import { Card, Chip, Dot, Empty } from "@/components/ui/kit";
-import { Menu, type MenuItem } from "@/components/ui/Overlay";
+import { ContextMenu, Menu, type MenuItem } from "@/components/ui/Overlay";
 import type { Server } from "@/data/types";
 import { updateLine } from "@/lib/agentUpdate";
 import { num, type Row } from "@/lib/apiRows";
@@ -310,7 +310,7 @@ function WorkloadRow({ node, w, caps, ctx, binding, ask }: { node: AgentNode; w:
   if (menu.at(-1) === "sep") menu.pop();
 
   return (
-    <div className="rounded-xl border border-line bg-ink-2/40 px-3.5 py-3">
+    <ContextMenu items={menu} width={250} className="rounded-xl border border-line bg-ink-2/40 px-3.5 py-3">
       <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
@@ -362,7 +362,7 @@ function WorkloadRow({ node, w, caps, ctx, binding, ask }: { node: AgentNode; w:
       {consoleOpen && caps.console && <ConsoleView node={node} w={w} />}
       {tool === "props" && <PropertiesModal node={node} w={w} name={name} onClose={() => setTool(null)} />}
       {tool === "players" && <PlayersModal node={node} w={w} name={name} onClose={() => setTool(null)} />}
-    </div>
+    </ContextMenu>
   );
 }
 
@@ -420,6 +420,39 @@ function CommandList({ node, caps }: { node: AgentNode; caps: NodeCaps }) {
 
 /* ------------------------------------------------------------------ detail */
 
+/** What you can do to a node: its menu button and its right-click menu. */
+function useNodeMenu(node: AgentNode, caps: NodeCaps, ask: ReturnType<typeof useConfirm>[1]): MenuItem[] {
+  const guild = useGuilds((s) => s.guilds.find((g) => g.id === node.guildId));
+  const nodeMenu: MenuItem[] = [];
+  if (caps.control && node.status === "online")
+    nodeMenu.push(
+      { label: "Check node status", icon: <Activity className="size-4" />, onSelect: () => void runCommand(node, { action: "node.status" }) },
+      { label: "Read node metrics", icon: <Cpu className="size-4" />, onSelect: () => void runCommand(node, { action: "node.metrics" }) },
+      { label: "List every server on it", icon: <List className="size-4" />, onSelect: () => void runCommand(node, { action: "server.list" }) },
+      "sep",
+    );
+  if (caps.manage && node.guildId)
+    nodeMenu.push({
+      label: `Detach from ${guild?.name ?? "the guild"}`,
+      icon: <Unlink className="size-4" />,
+      onSelect: async () => {
+        if (await ask({ title: `Detach ${node.name} from ${guild?.name ?? "the guild"}?`, body: "Its guild servers stop running through it. The node itself keeps working for its owner.", confirm: "Detach", danger: true })) void detachNode(node);
+      },
+    });
+  if (caps.manage && node.status !== "revoked")
+    nodeMenu.push({
+      label: "Remove node…",
+      icon: <Trash className="size-4" />,
+      danger: true,
+      onSelect: async () => {
+        if (await ask({ title: `Remove ${node.name}?`, body: <>It leaves your list and is signed out at once. Its servers and files stay on that machine. To bring it back, pair it again with <code className="font-mono">cf-agent login</code>.</>, confirm: "Remove node", danger: true }))
+          void revokeNode(node);
+      },
+    });
+  if (nodeMenu.at(-1) === "sep") nodeMenu.pop();
+  return nodeMenu;
+}
+
 function NodeDetail({ node, ctx }: { node: AgentNode; ctx: AgentCtx }) {
   const caps = useMemo(() => nodeCaps(node, ctx), [node, ctx]);
   const workloads = useAgents((s) => s.workloads[node.id] ?? EMPTY_W);
@@ -455,33 +488,7 @@ function NodeDetail({ node, ctx }: { node: AgentNode; ctx: AgentCtx }) {
     return { label: s.name, hint: s.address, onSelect: () => void bindServer(node, { kind: s.scope === "guild" ? "guild" : "personal", serverId: raw, guildId: s.guildId }, true, s.name) };
   });
 
-  const nodeMenu: MenuItem[] = [];
-  if (caps.control && node.status === "online")
-    nodeMenu.push(
-      { label: "Check node status", icon: <Activity className="size-4" />, onSelect: () => void runCommand(node, { action: "node.status" }) },
-      { label: "Read node metrics", icon: <Cpu className="size-4" />, onSelect: () => void runCommand(node, { action: "node.metrics" }) },
-      { label: "List every server on it", icon: <List className="size-4" />, onSelect: () => void runCommand(node, { action: "server.list" }) },
-      "sep",
-    );
-  if (caps.manage && node.guildId)
-    nodeMenu.push({
-      label: `Detach from ${guild?.name ?? "the guild"}`,
-      icon: <Unlink className="size-4" />,
-      onSelect: async () => {
-        if (await ask({ title: `Detach ${node.name} from ${guild?.name ?? "the guild"}?`, body: "Its guild servers stop running through it. The node itself keeps working for its owner.", confirm: "Detach", danger: true })) void detachNode(node);
-      },
-    });
-  if (caps.manage && node.status !== "revoked")
-    nodeMenu.push({
-      label: "Revoke credentials",
-      icon: <KeyRound className="size-4" />,
-      danger: true,
-      onSelect: async () => {
-        if (await ask({ title: `Revoke ${node.name}?`, body: <>The node is signed out at once and can't run anything until it's paired again with <code className="font-mono">cf-agent login</code>.</>, confirm: `Revoke ${node.name}`, danger: true }))
-          void revokeNode(node);
-      },
-    });
-  if (nodeMenu.at(-1) === "sep") nodeMenu.pop();
+  const nodeMenu = useNodeMenu(node, caps, ask);
 
   return (
     <Card className="min-w-0 p-5">
@@ -573,8 +580,13 @@ function NodeCard({ node, active, onClick, ctx }: { node: AgentNode; active: boo
   const count = useAgents((s) => (s.workloads[node.id] ?? EMPTY_W).length);
   const now = useNow(30_000);
   const owner = node.ownerId === ctx.me;
+  const caps = useMemo(() => nodeCaps(node, ctx), [node, ctx]);
+  const [confirmNode, ask] = useConfirm();
+  const actions = useNodeMenu(node, caps, ask);
+  const menu: MenuItem[] = node.status === "revoked" ? actions : [{ label: "Open controller", icon: <Monitor className="size-4" />, onSelect: () => openController(node) }, ...(actions.length ? (["sep"] as const) : []), ...actions];
   return (
-    <div className="relative">
+    <ContextMenu items={menu} width={240} className="relative">
+      {confirmNode}
       <button
         type="button"
         onClick={onClick}
@@ -604,12 +616,14 @@ function NodeCard({ node, active, onClick, ctx }: { node: AgentNode; active: boo
           </IconButton>
         </div>
       )}
-    </div>
+    </ContextMenu>
   );
 }
 
 export function NodesPanel() {
-  const nodes = useAgents((s) => s.nodes);
+  const all = useAgents((s) => s.nodes);
+  // A removed node is signed out for good; pairing again makes a new one.
+  const nodes = useMemo(() => all.filter((n) => n.status !== "revoked"), [all]);
   const loaded = useAgents((s) => s.loaded);
   const loading = useAgents((s) => s.loading);
   const error = useAgents((s) => s.error);

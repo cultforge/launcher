@@ -248,6 +248,12 @@ export const useRecentAudit = (poll = false) => useResource("audit:recent", load
 export const useLimits = () => useResource("limits", async () => extractAdminRows(await adminApi.listRateLimits()));
 export const useReports = () => useResource("reports", async () => extractAdminRows(await adminApi.listReports()).filter((r) => rowId(r, "report_id")));
 export const useNotices = () => useResource("notices", async () => extractAdminRows(await adminApi.listNotificationsRecent()));
+export const useCultStore = () =>
+  useResource("cultstore", async () => {
+    const data = asRecord(unwrapAdminData(await adminApi.cultStore()));
+    const servers = (Array.isArray(data?.servers) ? data.servers : []).map(asRecord).filter((r): r is Rec => !!r);
+    return { defaults: asRecord(data?.defaults) ?? {}, servers };
+  });
 export const useUpdates = () => useResource("updates", async () => extractAdminRows(await adminApi.listUpdates()));
 
 export function useUser(id: string) {

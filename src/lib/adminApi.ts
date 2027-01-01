@@ -44,6 +44,19 @@ export const adminApi = {
   authOverview: () => adminGet("/v1/admin/auth/overview"),
   revokeUserAuthSessions: (userId: string) => adminMutate("POST", "/v1/admin/auth/sessions/revoke-user", { user_id: userId }),
 
+  cultStore: () => adminGet("/v1/admin/cultstore"),
+  /** `id` is "default" or a guild server id. */
+  setCultStoreLimits: (id: string, body: Rec) => adminMutate("PUT", fill("/v1/admin/cultstore/limits/{id}", { id }), body),
+  resetCultStoreLimits: (id: string) => adminMutate("DELETE", fill("/v1/admin/cultstore/limits/{id}", { id })),
+
+  storeReview: () => adminGet("/v1/admin/store/review"),
+  storeReports: () => adminGet("/v1/admin/store/reports"),
+  decideStoreItem: (id: string, action: "approve" | "reject" | "remove", reason: string) => adminMutate("POST", fill(`/v1/admin/store/items/{id}/${action}`, { id }), { reason }),
+  sanctionCreator: (userId: string, body: Rec) => adminMutate("POST", fill("/v1/admin/creators/{user_id}/sanction", { user_id: userId }), body),
+  allowedMods: () => adminGet("/v1/admin/store/allowed-mods"),
+  allowMod: (body: Rec) => adminMutate("POST", "/v1/admin/store/allowed-mods", body),
+  disallowMod: (id: string) => adminMutate("DELETE", fill("/v1/admin/store/allowed-mods/{mod_id}", { mod_id: id })),
+
   listInvites: (q?: QueryInput) => adminGet("/v1/admin/invites", q),
   revokeInvite: (code: string) => adminMutate("POST", fill("/v1/admin/invites/{code}/revoke", { code })),
 

@@ -13,6 +13,7 @@ import { size as fmtSize } from "@/lib/format";
 import { skipWhileBusy } from "@/lib/timeout";
 import { bindServer, nodeCaps, useAgentCtx, useAgents } from "@/stores/agentsLive";
 import { useGuilds } from "@/stores/guilds";
+import { deleteRelease } from "@/stores/guildsLive";
 import { rawServerId } from "@/stores/guildsActivity";
 import {
   deleteChannel,
@@ -820,6 +821,22 @@ export function ReleasesAdmin({ guild }: { guild: Guild }) {
           rowMenu={(r) => [
             { label: "Publish a new version…", icon: <Rocket />, onSelect: () => setStudio({ releaseId: r.id }) },
             { label: "Copy release id", icon: <Copy />, onSelect: () => copy(r.id, "Id copied") },
+            "sep",
+            {
+              label: "Delete release…",
+              icon: <Trash />,
+              danger: true,
+              onSelect: () =>
+                confirmAction({
+                  title: "Delete release",
+                  target: r.name,
+                  targetSub: `${r.version} · ${r.id}`,
+                  effects: ["Members can't install or update it any more.", "Copies already installed stay on members' PCs.", "This can't be undone."],
+                  confirmLabel: "Delete release",
+                  danger: true,
+                  run: () => deleteRelease(guild.id, r.id, r.name),
+                }),
+            },
           ]}
         />
       </PageBody>

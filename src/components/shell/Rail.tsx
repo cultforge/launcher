@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
 import { motion } from "motion/react";
-import { Gamepad2, House, Moon, Server, Settings, Shield, ShoppingBag, Sun, Users } from "lucide-react";
+import { Gamepad2, Hammer, House, Moon, Server, Settings, Shield, ShoppingBag, Sun, Users } from "lucide-react";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { cn } from "@/lib/cn";
 import { useAdmin } from "@/stores/admin";
 import { useSession } from "@/stores/session";
 import { areaOf, go, useNav, type Area } from "@/stores/nav";
+import { CultToken } from "@/components/ui/CultToken";
 import { useSocial } from "@/stores/social";
 import { useUi } from "@/stores/ui";
 
@@ -15,6 +16,8 @@ const ITEMS: { area: Area; label: string; Icon: Icon; kbd: string }[] = [
   { area: "home", label: "Home", Icon: House, kbd: "Ctrl 1" },
   { area: "play", label: "Play", Icon: Gamepad2, kbd: "Ctrl 2" },
   { area: "store", label: "Store", Icon: ShoppingBag, kbd: "Ctrl 3" },
+  { area: "cultstore", label: "CultStore", Icon: () => <CultToken size={20} />, kbd: "Ctrl 7" },
+  { area: "studio", label: "Creator Studio", Icon: Hammer, kbd: "Ctrl 8" },
   { area: "guilds", label: "Guilds", Icon: Shield, kbd: "Ctrl 4" },
   { area: "servers", label: "Servers", Icon: Server, kbd: "Ctrl 5" },
   { area: "friends", label: "Friends", Icon: Users, kbd: "Ctrl 6" },

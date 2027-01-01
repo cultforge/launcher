@@ -10,6 +10,7 @@ import { projectsByIds, versionsByHash } from "@/backend/modrinth";
 import type { GuildRelease, Loader, PlanItem, ProjectVersion, ReleaseRef, ReleaseRefKind, StoreProject } from "@/data/types";
 import { localKind, missingDeps, VERSION_DEP } from "@/lib/deps";
 import { changelogLines } from "@/lib/releaseDiff";
+import * as sc from "@/backend/sidecar";
 import { useApp } from "./app";
 import { useGuilds } from "./guilds";
 import { needsOfVersions, resolveMissing } from "./catalog";
@@ -17,6 +18,20 @@ import { announceRelease, hashLocalFile, publishBuild, reloadReleases } from "./
 import { retryHandlers, useJobs } from "./jobs";
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** Mods CultForge hosts itself, by SHA-512. None when the server doesn't know the route yet. */
+async function hostedMods(hashes: string[]): Promise<Map<string, { name: string; slug: string; sha256: string; size: number; url: string }>> {
+  const out = new Map<string, { name: string; slug: string; sha256: string; size: number; url: string }>();
+  // shortcut: 40 hashes per request keeps the URL short; POST them if packs carry hundreds of unknown files.
+  for (let i = 0; i < hashes.length; i += 40) {
+    const raw = await sc.send("api", "lookup_hosted_mods", { sha512: hashes.slice(i, i + 40).join(",") }).catch(() => null);
+    for (const o of sc.listOf(raw)) {
+      const url = sc.str(o, "url");
+      if (url.startsWith("https://storage-cultforge.github.io/")) out.set(sc.str(o, "sha512").toLowerCase(), { name: sc.str(o, "name"), slug: sc.str(o, "item_id"), sha256: sc.str(o, "sha256"), size: Number(o.size) || 0, url });
+    }
+  }
+  return out;
+}
 
 export interface SourceScan {
   refs: ReleaseRef[];
@@ -52,12 +67,15 @@ export async function scanSource(buildId: string, onStep: (label: string, frac: 
   onStep("Matching them on Modrinth", 0.75);
   const matches = await versionsByHash(hashed.map((h) => h.sha512));
   const projects = await projectsByIds([...new Set([...matches.values()].map((m) => m.projectId))]);
+  const hosted = await hostedMods(hashed.filter((h) => !matches.has(h.sha512)).map((h) => h.sha512));
   onStep("Comparing with the last release", 0.95);
   const refs: ReleaseRef[] = [];
   for (const { item, sha512, sha256 } of hashed) {
     const m = matches.get(sha512);
     if (!m) {
-      left.push({ name: item.fileName ?? item.name, reason: "Not on Modrinth, so members couldn't download it" });
+      const own = hosted.get(sha512);
+      if (own && item.kind === "mod") refs.push({ kind: "mod", name: own.name, slug: own.slug, version: "latest", sha512, sha256: own.sha256 || sha256 || undefined, sizeBytes: own.size, url: own.url, env: "both" });
+      else left.push({ name: item.fileName ?? item.name, reason: "Not on Modrinth or CultForge, so members couldn't download it. Its maker can upload it in the Creator Studio" });
       continue;
     }
     const p = projects.get(m.projectId);

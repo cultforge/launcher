@@ -161,6 +161,32 @@ export async function loadRankings(force = false) {
   }
 }
 
+export interface GuildRankRow {
+  rank: number;
+  guildId: string;
+  name: string;
+  score: number;
+  tier: string;
+  verified: boolean;
+}
+export type Board = { kind: "guild"; guildId: string } | { kind: "players" } | { kind: "guilds" };
+
+/** One ranking board, ranked by the server. Throws when it can't be loaded. */
+export async function fetchBoard(b: Board): Promise<RankingRow[] | GuildRankRow[]> {
+  if (b.kind === "guilds") {
+    return sc.listOf(await sc.send("api", "global_guild_rankings", { limit: 100 })).map((o) => ({
+      rank: Number(o.rank) || 0,
+      guildId: sc.str(o, "guild_id"),
+      name: sc.str(o, "guild_name") || "Guild",
+      score: Number(o.total_score) || 0,
+      tier: sc.str(o, "tier") || "E",
+      verified: sc.str(o, "verification_status") === "verified",
+    }));
+  }
+  const raw = b.kind === "players" ? await sc.send("api", "global_player_rankings", { limit: 100 }) : await sc.send("guilds", "guild_leaderboard_rankings", { guild_id: b.guildId, board: "score", limit: 100 });
+  return sc.listOf(raw).map(toRanking).filter((x): x is RankingRow => !!x);
+}
+
 /** Someone's card (friend profile pages). Cached for the session; `force` reloads. */
 export async function loadCard(userId: string, force = false) {
   if (!userId) return;

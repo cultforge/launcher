@@ -584,7 +584,8 @@ export async function launch(buildId: string, joinServer?: string) {
       if (gs && (gs.missing || gs.changed)) return fail(`${b.name} needs a repair first`, `${gs.missing} missing and ${gs.changed} changed files. Use Update on the build.`);
     }
 
-    set({ step: 0 });
+    // A game that closes before it's marked running still counts from here, not from 1970.
+    set({ step: 0, startedAt: Date.now() });
     const inst = await nb.ensureInstance(b.id, fromLoader(b.loader));
     gameDir = inst.path;
     const cfg = await nb.readConfig(b.id);
@@ -678,7 +679,9 @@ export async function launch(buildId: string, joinServer?: string) {
     });
 
     stopping = false;
-    launchStarted = started.startedMs ?? Date.now();
+    launchStarted = started.startedMs || Date.now();
+    // It already closed: ended() has recorded and reported it.
+    if (useSession.getState().phase !== "launching") return;
     set({ phase: "running", step: 3, startedAt: launchStarted });
     void nb.touchLastPlayed(b.id).catch(() => {});
     useApp.getState().patchBuild(b.id, { lastPlayed: Date.now() });
@@ -752,6 +755,19 @@ export async function stop() {
     toast({ title: "Couldn't stop Minecraft", body: errMsg(e), tone: "bad" });
   }
   await ended(null);
+}
+
+/** Delete a build from this PC (asked first by the caller). Its worlds move to a kept folder. */
+export async function deleteBuild(b: Build): Promise<boolean> {
+  try {
+    const { worldsKept } = await nb.deleteBuild(b.id);
+    await hydrate();
+    toast({ title: `${b.name} deleted`, body: worldsKept ? `Its worlds were kept in ${worldsKept}` : undefined, tone: "ok", ttl: worldsKept ? 12_000 : undefined });
+    return true;
+  } catch (e) {
+    toast({ title: `Couldn't delete ${b.name}`, body: errMsg(e), tone: "bad" });
+    return false;
+  }
 }
 
 /* -------------------------------------------------------------------- start */

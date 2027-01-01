@@ -215,6 +215,29 @@ class Client:
         self._ensure_api_command(
             "set_my_synced_stats_visibility", "/v1/profile/me/game-stats", "patch"
         )
+        # CultStore, skins and Creator Studio (2027-01-02).
+        for command_id, path, method in (
+            ("store_wallet", "/v1/store/wallet", "get"),
+            ("update_guild_share", "/v1/store/wallet/guild-share", "patch"),
+            ("claim_worldmint_voucher", "/v1/store/vouchers/claim", "post"),
+            ("list_store_items", "/v1/store/items", "get"),
+            ("get_store_item", "/v1/store/items/{item_id}", "get"),
+            ("buy_store_item", "/v1/store/items/{item_id}/buy", "post"),
+            ("list_store_orders", "/v1/store/orders", "get"),
+            ("list_owned_store_items", "/v1/store/owned", "get"),
+            ("list_store_servers", "/v1/store/servers", "get"),
+            ("equip_skin", "/v1/me/skin", "put"),
+            ("get_user_skin", "/v1/users/{user_id}/skin", "get"),
+            ("publish_blueprint", "/v1/creator/blueprints", "post"),
+            ("publish_skin", "/v1/creator/skins", "post"),
+            ("my_creations", "/v1/creator/items", "get"),
+            ("delete_creation", "/v1/creator/items/{item_id}", "delete"),
+            ("creator_status", "/v1/creator/me", "get"),
+            ("download_blueprint", "/v1/store/blueprints/{item_id}/file", "get"),
+            ("report_store_item", "/v1/store/items/{item_id}/report", "post"),
+            ("lookup_hosted_mods", "/v1/store/mods/lookup", "get"),
+        ):
+            self._ensure_api_command(command_id, path, method)
         # Link guild memberships to the offline-mode identity the launcher plays as (2026-12-16).
         self._ensure_api_command(
             "link_my_minecraft_identity", "/v1/profile/me/minecraft", "post"

@@ -663,7 +663,67 @@ fn dir_size_bytes(path: &Path, depth: u32) -> u64 {
     total
 }
 
-fn list_world_dirs(dir: &Path) -> Vec<LocalFile> {
+/// A world folder with what its level.dat says. Fields stay empty when it can't be read.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalWorld {
+    #[serde(flatten)]
+    pub file: LocalFile,
+    #[serde(flatten)]
+    pub level: LevelInfo,
+}
+
+#[derive(Serialize, Default, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LevelInfo {
+    /// Text: an i64 doesn't fit a JavaScript number.
+    pub seed: Option<String>,
+    pub game_type: Option<i64>,
+    pub hardcore: bool,
+    pub difficulty: Option<i64>,
+    pub version: Option<String>,
+    pub level_name: Option<String>,
+}
+
+fn read_level(path: &Path) -> LevelInfo {
+    use std::io::Read;
+    const MAX: u64 = 64 * 1024 * 1024;
+    let mut raw = Vec::new();
+    let Ok(file) = std::fs::File::open(path) else { return LevelInfo::default() };
+    if flate2::read::GzDecoder::new(file).take(MAX).read_to_end(&mut raw).is_err() {
+        return LevelInfo::default();
+    }
+    parse_level(&raw)
+}
+
+fn parse_level(raw: &[u8]) -> LevelInfo {
+    use fastnbt::Value as Nbt;
+    let Ok(Nbt::Compound(root)) = fastnbt::from_bytes::<Nbt>(raw) else { return LevelInfo::default() };
+    let Some(Nbt::Compound(data)) = root.get("Data") else { return LevelInfo::default() };
+    let num = |v: Option<&Nbt>| v.and_then(Nbt::as_i64);
+    let text = |v: Option<&Nbt>| match v {
+        Some(Nbt::String(s)) => Some(s.clone()),
+        _ => None,
+    };
+    // 1.16+ keeps the seed in WorldGenSettings; older worlds have RandomSeed.
+    let seed = match data.get("WorldGenSettings") {
+        Some(Nbt::Compound(gen)) => num(gen.get("seed")),
+        _ => None,
+    };
+    LevelInfo {
+        seed: seed.or_else(|| num(data.get("RandomSeed"))).map(|n| n.to_string()),
+        game_type: num(data.get("GameType")),
+        hardcore: num(data.get("hardcore")).unwrap_or(0) != 0,
+        difficulty: num(data.get("Difficulty")),
+        version: match data.get("Version") {
+            Some(Nbt::Compound(v)) => text(v.get("Name")),
+            _ => None,
+        },
+        level_name: text(data.get("LevelName")),
+    }
+}
+
+fn list_world_dirs(dir: &Path) -> Vec<LocalWorld> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return vec![];
     };
@@ -676,16 +736,19 @@ fn list_world_dirs(dir: &Path) -> Vec<LocalFile> {
         let name = entry.file_name().to_string_lossy().to_string();
         let meta = entry.metadata().ok();
         let size_mb = dir_size_bytes(&path, 0) as f64 / 1_048_576.0;
-        worlds.push(LocalFile {
-            file_name: name.clone(),
-            name,
-            path: path.to_string_lossy().to_string(),
-            size_mb: (size_mb * 100.0).round() / 100.0,
-            modified_ms: meta.as_ref().and_then(|m| system_time_ms(m.modified())),
-            enabled: true,
+        worlds.push(LocalWorld {
+            level: read_level(&path.join("level.dat")),
+            file: LocalFile {
+                file_name: name.clone(),
+                name,
+                path: path.to_string_lossy().to_string(),
+                size_mb: (size_mb * 100.0).round() / 100.0,
+                modified_ms: meta.as_ref().and_then(|m| system_time_ms(m.modified())),
+                enabled: true,
+            },
         });
     }
-    worlds.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms));
+    worlds.sort_by(|a, b| b.file.modified_ms.cmp(&a.file.modified_ms));
     worlds
 }
 
@@ -697,7 +760,7 @@ pub struct LocalContent {
     pub resourcepacks: Vec<LocalFile>,
     pub shaderpacks: Vec<LocalFile>,
     pub datapacks: Vec<LocalFile>,
-    pub worlds: Vec<LocalFile>,
+    pub worlds: Vec<LocalWorld>,
 }
 
 #[tauri::command]
@@ -725,6 +788,19 @@ fn list_local_content_blocking(root: String) -> Result<LocalContent, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn level_dat_gives_the_exact_seed() {
+        let nbt = |v: Value| fastnbt::to_bytes(&v).unwrap();
+        let new = parse_level(&nbt(json!({"Data": {
+            "WorldGenSettings": {"seed": -6354528715374607000i64}, "GameType": 1, "Difficulty": 3,
+            "Version": {"Name": "1.20.1"}, "LevelName": "Home"
+        }})));
+        assert_eq!(new.seed.as_deref(), Some("-6354528715374607000"));
+        assert_eq!((new.game_type, new.difficulty, new.version.as_deref()), (Some(1), Some(3), Some("1.20.1")));
+        assert_eq!(parse_level(&nbt(json!({"Data": {"RandomSeed": 42i64}}))).seed.as_deref(), Some("42"));
+        assert_eq!(parse_level(b"junk"), LevelInfo::default());
+    }
 
     #[test]
     fn world_seeds_are_stringified_for_js() {

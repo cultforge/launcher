@@ -53,12 +53,13 @@ import { Cover } from "@/components/ui/Art";
 import { Button, IconButton, Spinner } from "@/components/ui/Button";
 import { Ring } from "@/components/ui/Charts";
 import { SpotlightCard } from "@/components/ui/fx";
-import { Avatar, AvatarStack, Card, Chip, Empty, Input, Progress, SectionTitle, Segmented } from "@/components/ui/kit";
+import { Avatar, AvatarStack, Card, Chip, Empty, Input, SectionTitle, Segmented } from "@/components/ui/kit";
 import { Menu } from "@/components/ui/Overlay";
 import { RankEmblem, tierBackdrop, XpBar } from "@/components/ui/Rank";
 import { Nameplate } from "@/components/achievements/Achievements";
 import { MyHeadFace } from "@/components/head/MyHead";
 import { native } from "@/backend/tauri";
+import { Rankings } from "@/components/guilds/Rankings";
 import type { Build, Guild, GuildMember, GuildPost, GuildRelease } from "@/data/types";
 import { copy } from "@/lib/actions";
 import { cn } from "@/lib/cn";
@@ -1051,72 +1052,10 @@ function MembersPage({ guild }: { guild: Guild }) {
 }
 
 function RankingsPage({ guild }: { guild: Guild }) {
-  const members = useGuilds((s) => s.members);
-  const ranked = members
-    .filter((m) => m.guildId === guild.id)
-    .map((m) => ({ ...m, score: m.xp }))
-    .sort((a, b) => b.score - a.score);
-  const podium = [ranked[1], ranked[0], ranked[2]].filter(Boolean);
   return (
     <div className="mx-auto max-w-[1100px] px-6 py-6">
-      <PageHead
-        icon={<Trophy />}
-        title="Rankings"
-        sub="XP from playtime, events and contributions · 100 levels across ten tiers, Wood to Mythforged"
-      />
-      {podium.length > 0 && (
-        <div className="mb-5 grid grid-cols-3 items-end gap-4">
-          {podium.map((m) => {
-            const place = ranked.indexOf(m) + 1;
-            const r = rankFor(m.score);
-            const medal = ["#ffd65c", "#dfe6ef", "#e7a56d"][place - 1];
-            return (
-              <div
-                key={m.id}
-                className={cn("relative flex flex-col items-center overflow-hidden rounded-2xl border p-5 text-center", place === 1 && "pb-8")}
-                style={{ background: `${tierBackdrop(r.rank.tier)}, var(--color-ink-1)`, borderColor: `color-mix(in oklab, ${medal} 35%, transparent)` }}
-              >
-                <div className="relative">
-                  <Avatar name={m.name} hue={m.hue} src={m.avatar} size={place === 1 ? 64 : 52} square />
-                  <span className="absolute -bottom-1.5 -right-1.5 grid size-6 place-items-center rounded-full text-[11px] font-bold text-black ring-4 ring-ink-1" style={{ background: medal }}>
-                    {place}
-                  </span>
-                </div>
-                <div className="mt-3 text-[14px] font-semibold">{m.name}</div>
-                <div className="mt-2">
-                  <RankEmblem rank={r.rank} size={place === 1 ? 52 : 40} glow={place === 1} />
-                </div>
-                <div className="mt-1 text-[12px]" style={{ color: r.rank.tier.accent }}>
-                  {r.rank.title}
-                </div>
-                <div className="text-[12px] text-fg-3 tabular">{compact(m.score)} XP</div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-      <Card className="divide-y divide-line">
-        {ranked.slice(3).map((m, i) => {
-          const r = rankFor(m.score);
-          return (
-            <div key={m.id} className={cn("flex items-center gap-4 px-4 py-2.5", m.me && "bg-accent/[0.06]")}>
-              <span className="w-6 text-right text-[12.5px] text-fg-3 tabular">{i + 4}</span>
-              <Avatar name={m.name} hue={m.hue} src={m.avatar} size={28} />
-              <span className="flex-1 text-[13px]">
-                {m.name}
-                {m.me && <span className="text-fg-3"> (you)</span>}
-              </span>
-              <span className="flex w-36 items-center gap-1.5 text-[12px]" style={{ color: r.rank.tier.accent }}>
-                <RankEmblem rank={r.rank} size={20} animated={false} /> <span className="truncate">{r.rank.title}</span>
-              </span>
-              <div className="w-32">
-                <Progress value={m.score / (ranked[0]?.score || 1)} tone={m.me ? "accent" : "neutral"} className="h-1" />
-              </div>
-              <span className="w-16 text-right text-[12.5px] tabular">{compact(m.score)}</span>
-            </div>
-          );
-        })}
-      </Card>
+      <PageHead icon={<Trophy />} title="Rankings" sub="Scores from playing on verified guild servers that run CultAgent." />
+      <Rankings guild={guild} />
     </div>
   );
 }

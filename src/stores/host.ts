@@ -11,6 +11,7 @@ import type { Build, World } from "@/data/types";
 import { useSocial } from "./social";
 import { toast } from "./ui";
 import { gameName } from "@/lib/gameName";
+import { splitArgs } from "@/lib/options/args";
 
 export interface HostLine {
   id: number;
@@ -44,6 +45,11 @@ export interface HostSettings {
   gui: boolean;
   whiteList: boolean;
   opMe: boolean;
+  viewDistance: number;
+  simulationDistance: number;
+  allowFlight: boolean;
+  commandBlocks: boolean;
+  jvmArgs: string;
   /** Mod file names kept off the server. */
   exclude: string[];
 }
@@ -60,6 +66,11 @@ export const defaultSettings = (build: Build, world: World): HostSettings => ({
   gui: false,
   whiteList: false,
   opMe: true,
+  viewDistance: 10,
+  simulationDistance: 10,
+  allowFlight: build.loader !== "vanilla",
+  commandBlocks: false,
+  jvmArgs: "",
   exclude: [],
 });
 
@@ -188,6 +199,11 @@ export const useHost = create<HostStore>()(
             loader,
             loaderVersion: build.loaderVersion,
             whiteList: settings.whiteList,
+            viewDistance: settings.viewDistance,
+            simulationDistance: settings.simulationDistance,
+            allowFlight: settings.allowFlight,
+            commandBlocks: settings.commandBlocks,
+            jvmArgs: splitArgs(settings.jvmArgs),
             ops: settings.opMe && me && me !== "You" ? [me] : [],
           });
           set((s) => ({ hosts: { ...s.hosts, [id]: fromStatus(st, s.hosts[id]) } }));

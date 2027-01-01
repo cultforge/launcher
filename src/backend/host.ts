@@ -78,6 +78,8 @@ export interface HostStartArgs {
   viewDistance?: number;
   simulationDistance?: number;
   whiteList?: boolean;
+  commandBlocks?: boolean;
+  jvmArgs?: string[];
   /** Players to op once the server is up. */
   ops?: string[];
 }

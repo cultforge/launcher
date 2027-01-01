@@ -57,13 +57,23 @@ export interface LocalFile {
   enabled: boolean;
 }
 
+/** A world folder with what its level.dat says (null when it can't be read). */
+export interface LocalWorld extends LocalFile {
+  seed: string | null;
+  gameType: number | null;
+  hardcore: boolean;
+  difficulty: number | null;
+  version: string | null;
+  levelName: string | null;
+}
+
 export interface LocalContent {
   root: string;
   mods: LocalFile[];
   resourcepacks: LocalFile[];
   shaderpacks: LocalFile[];
   datapacks: LocalFile[];
-  worlds: LocalFile[];
+  worlds: LocalWorld[];
 }
 
 export interface BackupInfo {
@@ -175,6 +185,11 @@ export const nb = {
   installLoader: (minecraftVersion: string, loader: Loader, loaderVersion: string) =>
     call<InstallResult>("install_loader_build", { minecraftVersion, loader, loaderVersion }),
 
+  deleteBuild: (buildId: string) => call<{ worldsKept: string | null }>("delete_build", { buildId }),
+  /** Mint vouchers the WorldMint mod left in the builds' folders. */
+  cultstoreVouchers: () => call<{ buildId: string; id: string; voucher: string }[]>("cultstore_vouchers"),
+  cultstoreVoucherDone: (buildId: string, id: string) => call<void>("cultstore_voucher_done", { buildId, id }),
+  cultstoreDeliver: (buildId: string, id: string, purchase: string) => call<void>("cultstore_deliver", { buildId, id, purchase }),
   minecraftRoot: () => call<string>("get_minecraft_root"),
   launchStatus: () => call<LaunchStatus>("get_launch_status"),
   launch: (args: Record<string, unknown>) => call<LaunchStatus>("launch_minecraft", { args }),
@@ -283,6 +298,9 @@ function splitName(stem: string): { name: string; version: string } {
   return { name: name.charAt(0).toUpperCase() + name.slice(1), version: m ? m[2] : "" };
 }
 
+const WORLD_MODES = ["Survival", "Creative", "Adventure"] as const;
+const WORLD_DIFFICULTIES = ["Peaceful", "Easy", "Normal", "Hard"] as const;
+
 export function toContent(buildId: string, lc: LocalContent): { content: ContentItem[]; worlds: World[] } {
   const content: ContentItem[] = [];
   for (const [dir, kind] of KIND_DIRS) {
@@ -306,13 +324,13 @@ export function toContent(buildId: string, lc: LocalContent): { content: Content
   const worlds: World[] = lc.worlds.map((w) => ({
     id: `${buildId}:${w.path}`,
     buildId,
-    name: w.name,
-    mode: "Survival",
-    difficulty: "Normal",
-    seed: "",
+    name: w.levelName || w.name,
+    mode: w.hardcore ? "Hardcore" : (WORLD_MODES[w.gameType ?? 0] ?? "Survival"),
+    difficulty: WORLD_DIFFICULTIES[w.difficulty ?? 2] ?? "Normal",
+    seed: w.seed ?? "",
     sizeMB: w.sizeMb,
     lastPlayed: w.modifiedMs ?? 0,
-    version: "",
+    version: w.version ?? "",
     hue: hueOf(w.name),
   }));
   return { content, worlds };

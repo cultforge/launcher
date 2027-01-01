@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { ArrowLeft, Award, Check, Clock, Eye, Gamepad2, Globe, Layers, MessageSquare, Palette, RefreshCw, Shield, Smile, Sparkles, Trophy, UserCheck, UserPlus } from "lucide-react";
 import { AchievementsPanel, MedalTally, Nameplate, PinnedMedals, TitleTag } from "@/components/achievements/Achievements";
 import { HeadEditor } from "@/components/head/HeadEditor";
+import { SkinFigure } from "@/components/head/SkinFigure";
 import { McHead } from "@/components/head/McHead";
 import { WatchingEyes } from "@/components/head/Eyes";
 import { Cover } from "@/components/ui/Art";
@@ -22,6 +23,7 @@ import { avatarUrl, hueFor } from "@/backend/sidecar";
 import { native } from "@/backend/tauri";
 import { useAchievementSummary, useEquippedTitle, useMyRank } from "@/stores/achievements";
 import { useApp } from "@/stores/app";
+import { takeOffSkin, userSkin, type EquippedSkin } from "@/stores/cultstore";
 import { useGuilds } from "@/stores/guilds";
 import { go, useNav, type Route, type SpaceTab } from "@/stores/nav";
 import { useProfile, type ProfileCard } from "@/stores/profile";
@@ -46,14 +48,16 @@ const ROOMS: Record<Room, { label: string; light: string; rim: string }> = {
 /* ---------------------------------------------------------------- stage */
 
 /** The head on a lit plinth; the one moving thing on the page, and it moves calmly. */
-function Stage({ skin, portrait, room, rank, onEdit }: { skin?: string; portrait?: { name: string; hue: number; src?: string }; room: (typeof ROOMS)[Room]; rank?: RankProgress; onEdit?: () => void }) {
+function Stage({ skin, figure, portrait, room, rank, onEdit }: { skin?: string; figure?: EquippedSkin | null; portrait?: { name: string; hue: number; src?: string }; room: (typeof ROOMS)[Room]; rank?: RankProgress; onEdit?: () => void }) {
   const [phase, setPhase] = useState<"intro" | "loop">("intro");
   return (
     <div className="relative flex h-[380px] flex-col items-center justify-end">
       {/* key light */}
       <div className="pointer-events-none absolute inset-x-0 top-0 h-full" style={{ background: `radial-gradient(38% 70% at 50% 30%, rgb(${room.light} / 0.16), transparent 70%)` }} />
       <div className="relative mb-[54px]">
-        {skin ? (
+        {figure ? (
+          <SkinFigure src={figure.src} slim={figure.slim} height={290} drag label={`${portrait?.name ?? "Your"} skin`} />
+        ) : skin ? (
           <McHead skin={skin} size={180} phase={phase} follow onIntroEnd={() => setPhase("loop")} />
         ) : portrait ? (
           // We don't know other players' Minecraft skins: show their CultForge picture instead of inventing a head.
@@ -259,6 +263,17 @@ export function SpacePage({ route }: { route: SpaceRoute }) {
     useLobby.getState().setViewing(lanId);
     return () => useLobby.getState().setViewing(null);
   }, [lanId]);
+  // The CultStore skin this player wears; your own only matters once you wear one.
+  const skinOf = lanId ? "" : (remoteId ?? me.id);
+  const [worn, setWorn] = useState<{ of: string; skin: EquippedSkin | null } | null>(null);
+  useEffect(() => {
+    if (!native || !skinOf) return;
+    let live = true;
+    void userSkin(skinOf).then((skin) => live && setWorn({ of: skinOf, skin }));
+    return () => {
+      live = false;
+    };
+  }, [skinOf]);
   const builds = useApp((s) => s.builds);
   const sessions = useApp((s) => s.sessions.length);
   const guilds = useGuilds((s) => s.guilds);
@@ -291,6 +306,8 @@ export function SpacePage({ route }: { route: SpaceRoute }) {
       : { name: me.name, handle: me.handle };
   const lanFace = lanPeer?.face;
   const skinSrc = useMemo(() => (lanFace ? skinFromFace(lanFace) || undefined : visiting ? undefined : skinUrl(mySkin)), [mySkin, lanFace, visiting]);
+  // Your own head design wins over an older store skin.
+  const figure = worn?.of === skinOf && (visiting || mySkin.kind === "file") ? worn.skin : null;
   const portrait = remoteId ? { name: person.name, hue: friend?.hue ?? hueFor(remoteId), src: friend?.avatar ?? (native ? avatarUrl(remoteId) : undefined) } : undefined;
   const room = ROOMS[visiting ? "night" : roomKey];
   const showcase = useMemo(() => {
@@ -398,7 +415,7 @@ export function SpacePage({ route }: { route: SpaceRoute }) {
         </div>
 
         <div className="col-span-12 lg:col-span-4">
-          <Stage skin={skinSrc} portrait={portrait} room={room} rank={visiting ? undefined : myRank} onEdit={visiting ? undefined : () => setEditingHead(true)} />
+          <Stage skin={skinSrc} figure={figure} portrait={portrait} room={room} rank={visiting ? undefined : myRank} onEdit={visiting ? undefined : () => setEditingHead(true)} />
         </div>
 
         <div className="col-span-12 grid grid-cols-2 gap-3 lg:col-span-4">
@@ -502,6 +519,8 @@ export function SpacePage({ route }: { route: SpaceRoute }) {
           value={mySkin}
           onSave={(v) => {
             setSkin(v);
+            if (worn?.skin) takeOffSkin();
+            setWorn(null);
             setEditingHead(false);
           }}
         />

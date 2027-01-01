@@ -247,3 +247,18 @@ button {
     pointer-events: none;
   }
 }
+
+/* A few Minecraft touches: an inventory slot for items, and a strip of blocks under the store headers. */
+.mc-slot {
+  border-radius: 3px;
+  background: var(--s-2);
+  box-shadow:
+    inset 2px 2px 0 rgb(0 0 0 / 0.55),
+    inset -2px -2px 0 rgb(255 255 255 / 0.09);
+}
+.mc-band {
+  background:
+    conic-gradient(from 90deg at 50% 50%, rgb(255 255 255 / 0.05) 25%, transparent 0 50%, rgb(0 0 0 / 0.14) 0 75%, transparent 0) 0 100% / 16px 16px repeat-x,
+    linear-gradient(to top, color-mix(in oklab, var(--a) 26%, var(--s-1)) 16px, transparent 16px),
+    var(--s-1);
+}

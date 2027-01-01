@@ -114,6 +114,21 @@ export async function request<T>(path: string, init: { method?: string; query?: 
   return body as T;
 }
 
+/** Send a file as the raw body, with its details in the query. */
+export async function upload(path: string, file: Blob, query: Record<string, string>): Promise<unknown> {
+  await locate();
+  const res = await fetch(withSecret(`${base}${path}?${new URLSearchParams(query)}`), {
+    method: "POST",
+    headers: { "Content-Type": "application/octet-stream", ...(secret ? { [SECRET_HEADER]: secret } : {}) },
+    body: file,
+  }).catch(() => {
+    throw new SidecarError("The CultForge helper isn't responding", 0);
+  });
+  const body: unknown = await res.json().catch(() => null);
+  if (!res.ok) throw new SidecarError(messageOf(body, `Upload failed (${res.status})`), res.status, body);
+  return body;
+}
+
 /** Some server command ids contain "/", "'" or brackets; encode them as one path segment (the helper's route accepts slashes). */
 const sendPath = (module: string, command: string) => `/send/${encodeURIComponent(module)}/${encodeURIComponent(command)}`;
 

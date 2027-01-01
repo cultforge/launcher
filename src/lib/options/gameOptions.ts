@@ -157,7 +157,7 @@ export const PRESETS: { id: PresetId; label: string; hint: string; values: GameV
       ao: "false",
       bobView: "false",
     },
-    jvm: "-XX:+UseG1GC -XX:+UnlockExperimentalVMOptions -XX:G1NewSizePercent=20 -XX:MaxGCPauseMillis=50",
+    jvm: "-XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -XX:G1NewSizePercent=20 -XX:MaxGCPauseMillis=50",
     memoryMB: 3072,
   },
   {
@@ -178,7 +178,7 @@ export const PRESETS: { id: PresetId; label: string; hint: string; values: GameV
       ao: "true",
       bobView: "true",
     },
-    jvm: "-XX:+UseG1GC -XX:+UnlockExperimentalVMOptions -XX:G1NewSizePercent=20",
+    jvm: "-XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -XX:G1NewSizePercent=20",
     memoryMB: 6144,
   },
   {

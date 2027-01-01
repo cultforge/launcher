@@ -43,6 +43,7 @@ export type AdminSection =
   | "auth"
   | "chloe"
   | "hotfixes"
+  | "cultstore"
   | "reports"
   | "session";
 
@@ -59,6 +60,7 @@ export const ADMIN_SECTION_LABEL: Record<AdminSection, string> = {
   auth: "Sign-in",
   chloe: "Chloe",
   hotfixes: "Hotfix notices",
+  cultstore: "CultStore",
   reports: "Reports",
   session: "Access",
 };

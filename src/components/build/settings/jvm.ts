@@ -3,7 +3,7 @@
  * presets, merging and checks for conflicts and ordering mistakes.
  */
 
-export const DEFAULT_JVM_ARGS = "-XX:+UseG1GC -XX:+UnlockExperimentalVMOptions -XX:G1NewSizePercent=20";
+export const DEFAULT_JVM_ARGS = "-XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -XX:G1NewSizePercent=20";
 
 export interface JvmPreset {
   id: string;
@@ -47,6 +47,10 @@ export const JVM_PRESETS: JvmPreset[] = [
     minJava: 17,
   },
 ];
+
+/** Java reads options in order: an experimental one before its unlock flag stops the game from starting. */
+const unlocks = (t: string) => /^-XX:\+Unlock\w+VMOptions$/.test(t);
+export const unlockFirst = <T,>(items: T[], text: (t: T) => string): T[] => [...items.filter((t) => unlocks(text(t))), ...items.filter((t) => !unlocks(text(t)))];
 
 export const tokenize = (s: string) => s.split(/\s+/).filter(Boolean);
 

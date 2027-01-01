@@ -5,6 +5,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 
@@ -350,6 +351,72 @@ fn copy_file_if_exists(src: &Path, dst: &Path) -> Result<u64, String> {
     }
     fs::copy(src, dst).map_err(|e| format!("Copy {}: {e}", src.display()))?;
     Ok(fs::metadata(dst).map(|m| m.len()).unwrap_or(0))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletedBuild {
+    /// Where the build's worlds were kept, when it had any.
+    pub worlds_kept: Option<String>,
+}
+
+/// Delete a build: its instance folder and, for a local build, its version folder.
+/// Worlds are never deleted: they move to `<data>/deleted-worlds/<build>-<time>/`.
+#[tauri::command]
+pub async fn delete_build(build_id: String) -> Result<DeletedBuild, String> {
+    let status = crate::launch::get_launch_status();
+    if status.running && status.build_id.as_deref() == Some(build_id.as_str()) {
+        return Err("This build is running. Close Minecraft first.".into());
+    }
+    if crate::world_host::host_status().iter().any(|h| h.build_id == build_id && !matches!(h.state.as_str(), "stopped" | "crashed")) {
+        return Err("This build is hosting a world. Stop the server first.".into());
+    }
+    crate::blocking(move || {
+        delete_build_in(&default_cultforge_root(), &crate::minecraft_bootstrap::resolve_minecraft_root().join("versions"), &build_id)
+    })
+    .await
+}
+
+fn delete_build_in(data: &Path, versions: &Path, build_id: &str) -> Result<DeletedBuild, String> {
+    let safe = sanitize_build_id(build_id)?;
+    let version = versions.join(build_id);
+    // The id names one folder directly inside versions/, never a path.
+    let has_version = safe == build_id && version.is_dir();
+    if has_version {
+        for entry in fs::read_dir(versions).map_err(|e| format!("Read versions: {e}"))?.flatten() {
+            let id = entry.file_name().to_string_lossy().to_string();
+            let needs = fs::read_to_string(entry.path().join(format!("{id}.json")))
+                .ok()
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+                .is_some_and(|v| v["inheritsFrom"] == build_id);
+            if id != build_id && needs {
+                return Err(format!("{id} needs this version to run. Delete {id} first."));
+            }
+        }
+    }
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let instance = data.join("instances").join(&safe);
+    let mut worlds_kept = None;
+    if instance.is_dir() {
+        // Renaming first fails as a whole when a file is in use, so nothing is half deleted.
+        let gone = data.join("instances").join(format!(".deleted-{stamp}"));
+        fs::rename(&instance, &gone).map_err(|e| format!("The build's folder is in use ({e}). Close programs using it and try again."))?;
+        let saves = gone.join("saves");
+        if fs::read_dir(&saves).is_ok_and(|mut d| d.next().is_some()) {
+            let keep = data.join("deleted-worlds").join(format!("{safe}-{stamp}"));
+            let moved = fs::create_dir_all(data.join("deleted-worlds")).and_then(|_| fs::rename(&saves, &keep));
+            if let Err(e) = moved {
+                let _ = fs::rename(&gone, &instance);
+                return Err(format!("Couldn't move the worlds to safety, so nothing was deleted: {e}"));
+            }
+            worlds_kept = Some(keep.to_string_lossy().to_string());
+        }
+        fs::remove_dir_all(&gone).map_err(|e| format!("Some files couldn't be deleted from {}: {e}", gone.display()))?;
+    }
+    if has_version {
+        fs::remove_dir_all(&version).map_err(|e| format!("Couldn't delete {}: {e}", version.display()))?;
+    }
+    Ok(DeletedBuild { worlds_kept })
 }
 
 #[tauri::command]
@@ -1105,4 +1172,31 @@ fn export_build_pack_blocking(args: ExportPackArgs) -> Result<ExportPackResult, 
         path: out_path.to_string_lossy().to_string(),
         bytes: size,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deleting_a_build_keeps_its_worlds() {
+        let root = std::env::temp_dir().join(format!("cf-del-{}", uuid::Uuid::new_v4()));
+        let versions = root.join("versions");
+        let put = |p: PathBuf, text: &str| {
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, text).unwrap();
+        };
+        put(versions.join("1.20.1/1.20.1.json"), "{}");
+        put(versions.join("1.20.1-forge/1.20.1-forge.json"), r#"{"inheritsFrom":"1.20.1"}"#);
+        put(root.join("instances/1.20.1-forge/mods/a.jar"), "x");
+        put(root.join("instances/1.20.1-forge/saves/Home/level.dat"), "world");
+
+        assert!(delete_build_in(&root, &versions, "1.20.1").is_err());
+        assert!(delete_build_in(&root, &versions, "..").is_err());
+        let kept = delete_build_in(&root, &versions, "1.20.1-forge").unwrap().worlds_kept.unwrap();
+        assert_eq!(fs::read_to_string(Path::new(&kept).join("Home/level.dat")).unwrap(), "world");
+        assert!(!root.join("instances/1.20.1-forge").exists() && !versions.join("1.20.1-forge").exists());
+        assert!(delete_build_in(&root, &versions, "1.20.1").is_ok());
+        let _ = fs::remove_dir_all(&root);
+    }
 }
