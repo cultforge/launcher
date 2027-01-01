@@ -8,7 +8,7 @@
 | **Contact** | Support via [cultforge.com](https://cultforge.com) / your CultForge account channels |
 | **Canonical site** | [https://cultforge.com](https://cultforge.com) |
 | **API** | [https://api.cultforge.com](https://api.cultforge.com) |
-| **Last updated** | 15 August 2026 |
+| **Last updated** | 1 January 2027 |
 
 This document combines:
 
@@ -144,11 +144,23 @@ For Performance / telemetry UI, the local sidecar may read CPU, memory, disk, an
 
 When online features run, the Launcher and sidecar call CultForge APIs (e.g. api.cultforge.com) for auth, profile, guilds, builds, news, updates, and related functions. Those requests include normal connection metadata (IP address, timestamps, user-agent / client version) as processed by CultForge servers.
 
-#### (e) Updates
+#### (e) Automatic safety checks
+
+To keep CultForge safe, text you send through it is compared automatically with a list of blocked phrases before it is sent or saved. This covers names, chat, **direct messages**, guild posts and CultStore uploads. A match is not sent or saved. Files you upload to the CultStore or to guild storage are also checked automatically, and staff may review them before or after they are published. Reports you send us are read by CultForge staff.
+
+#### (f) Files you publish
+
+Mods, shaders, packs, config files, skins and blueprints you upload for others are stored by CultForge, and hosted files are published on GitHub Pages (storage-cultforge.github.io). Anyone with the link can download them. We keep who uploaded a file and when. Do not upload files that contain passwords, tokens or personal data.
+
+#### (g) Platform statistics
+
+CultForge staff with an analyst role see totals, such as how many accounts are active or how many hours are played, and public names in top lists. These statistics do not show messages, email addresses or IP addresses.
+
+#### (h) Updates
 
 Update checks may contact CultForge update endpoints and/or GitHub Releases to obtain version metadata and installers.
 
-#### (f) Third-party services you choose
+#### (i) Third-party services you choose
 
 - Modrinth and similar catalogs when you browse/install content.
 - Optional AI providers when you configure your own API keys (keys stay in local keyring; prompts go to that provider per your configuration).
