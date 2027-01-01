@@ -8,7 +8,8 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import * as sc from "@/backend/sidecar";
 import { native } from "@/backend/tauri";
-import { defaultSkinFor, type SkinSpec } from "@/lib/skin";
+import { defaultSkinFor, type CustomSkin, type SkinSpec } from "@/lib/skin";
+import { toast } from "./ui";
 import { onSession } from "./account";
 import { useSocial } from "./social";
 
@@ -36,6 +37,58 @@ export interface ProfileCard {
   avatarUrl?: string;
 }
 
+export const POSES = ["stand", "wave", "walk", "sit", "cheer", "point"] as const;
+export type Pose = (typeof POSES)[number];
+export const PLATFORMS = ["grass", "snow", "sand", "stone", "netherrack", "endstone", "amethyst", "obsidian", "none"] as const;
+export const MOTES = ["room", "embers", "snow", "petals", "fireflies", "none"] as const;
+export const SECTIONS = ["medals", "stats", "chest", "squad", "journal"] as const;
+export const STATS = ["playtime_seconds", "distance_m", "blocks_mined", "items_crafted", "mob_kills", "deaths"] as const;
+export type Section = (typeof SECTIONS)[number];
+
+export interface JournalEntry {
+  title: string;
+  text: string;
+  /** YYYY-MM-DD */
+  date: string;
+}
+
+/** The player's page on me.cultforge.com; the API (`Space` in store.py) checks the same fields. */
+export interface PublicPage {
+  pose: Pose;
+  room: ProfileState["room"];
+  /** "#rrggbb", or "" for the room's own light. */
+  light: string;
+  /** "#rrggbb", or "" for the tier's colour. */
+  accent: string;
+  platform: (typeof PLATFORMS)[number];
+  motes: (typeof MOTES)[number];
+  motes_amount: number;
+  glow: number;
+  zoom: number;
+  angle: number;
+  reflect: boolean;
+  ring: boolean;
+  name_size: "s" | "m" | "l";
+  swap: boolean;
+  bio: string;
+  greetings: string[];
+  hide: string[];
+  sections: Section[];
+  names: Partial<Record<Section, string>>;
+  /** Achievement ids in the order they show; null: all. */
+  medals: string[] | null;
+  locked: boolean;
+  stats: string[] | null;
+  squad: { id: string; role: string }[];
+  journal: JournalEntry[];
+  skin: CustomSkin | { kind: "username"; username: string } | null;
+}
+
+export const PAGE: PublicPage = {
+  pose: "wave", room: "night", light: "", accent: "", platform: "grass", motes: "room", motes_amount: 50, glow: 50, zoom: 50, angle: 0, reflect: true, ring: true, name_size: "m", swap: false,
+  bio: "", greetings: [], hide: [], sections: [...SECTIONS], names: {}, medals: null, locked: true, stats: null, squad: [], journal: [], skin: null,
+};
+
 interface ProfileState {
   card: ProfileCard | null;
   /** Builds shown in the player's space, chosen by them. */
@@ -45,26 +98,71 @@ interface ProfileState {
   room: "forge" | "night" | "sakura" | "deep";
   /** The player head shown in the space (designed, a Java username, or an uploaded skin). */
   skin: SkinSpec;
+  /** What the player set on their public page; the rest is `PAGE`. */
+  page: Partial<PublicPage>;
+  /** Whose page that is. */
+  pageOf: string;
+  /** Changed here and not on the server yet. */
+  unsent: (keyof PublicPage)[];
+  setPage: (change: Partial<PublicPage>) => void;
   setShowcase: (ids: string[]) => void;
   setBio: (bio: string) => void;
   setRoom: (r: ProfileState["room"]) => void;
   setSkin: (s: SkinSpec) => void;
 }
 
+let timer = 0;
+
+/** Send what changed, once the player pauses. Only that: a bio from before this existed stays on this PC until it's edited. */
+async function sendPage(): Promise<void> {
+  const { page, unsent, pageOf } = useProfile.getState();
+  if (!native || !unsent.length || pageOf !== useSocial.getState().me.id) return;
+  const change: Partial<PublicPage> = Object.fromEntries(unsent.map((k) => [k, page[k]]));
+  if (change.greetings) change.greetings = change.greetings.filter((g) => g.trim());
+  if (change.journal) change.journal = change.journal.filter((e) => e.text.trim());
+  const settled = () => useProfile.setState((s) => ({ unsent: s.unsent.filter((k) => !unsent.includes(k) || s.page[k] !== page[k]) }));
+  try {
+    await sc.mutate("api", "update_my_space", change as Record<string, unknown>, "PATCH");
+    settled();
+  } catch (e) {
+    // Refused, for example by the word filter: sending it again can't help. Anything else goes out with the next change or sign-in.
+    if (e instanceof sc.SidecarError && (e.status === 400 || e.status === 422)) {
+      settled();
+      toast({ title: "Your public page wasn't updated", body: e.message, tone: "bad" });
+    }
+  }
+}
+
+const later = () => {
+  window.clearTimeout(timer);
+  timer = window.setTimeout(() => void sendPage(), 900);
+};
+
 export const useProfile = create<ProfileState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       card: null,
       showcase: [],
       bio: "",
       room: "forge",
       skin: defaultSkinFor(useSocial.getState().me.hue),
+      page: {},
+      pageOf: "",
+      unsent: [],
+      setPage: (change) => {
+        const keys = Object.keys(change) as (keyof PublicPage)[];
+        set((s) => ({ page: { ...s.page, ...change }, unsent: [...new Set([...s.unsent, ...keys])], ...(change.room && { room: change.room }), ...(change.bio !== undefined && { bio: change.bio }) }));
+        later();
+      },
       setShowcase: (showcase) => set({ showcase }),
-      setBio: (bio) => set({ bio }),
-      setRoom: (room) => set({ room }),
-      setSkin: (skin) => set({ skin }),
+      setBio: (bio) => bio !== get().bio && get().setPage({ bio }),
+      setRoom: (room) => get().setPage({ room }),
+      setSkin: (skin) => {
+        set({ skin });
+        get().setPage({ skin: skin.kind === "file" ? null : skin }); // an uploaded picture isn't checked by anybody, so it stays here
+      },
     }),
-    { name: "cultforge.gen3.profile", partialize: (s) => ({ showcase: s.showcase, bio: s.bio, room: s.room, skin: s.skin }) },
+    { name: "cultforge.gen3.profile", partialize: (s) => ({ showcase: s.showcase, bio: s.bio, room: s.room, skin: s.skin, page: s.page, pageOf: s.pageOf, unsent: s.unsent }) },
   ),
 );
 
@@ -111,7 +209,26 @@ export async function loadMyCard(): Promise<void> {
   }
 }
 
+/** The page saved on the account, with what this PC still has to send on top. */
+async function loadMyPage(): Promise<void> {
+  const id = useSocial.getState().me.id;
+  if (!native || !id) return;
+  if (useProfile.getState().pageOf !== id) useProfile.setState({ page: {}, unsent: [], pageOf: id });
+  let saved: Partial<PublicPage>;
+  try {
+    saved = sc.objOf(await sc.send("api", "get_my_space"), ["data"]) as Partial<PublicPage>;
+  } catch {
+    return;
+  }
+  const { page, unsent, skin, bio, room } = useProfile.getState();
+  const merged = { ...Object.fromEntries(Object.entries(saved).filter(([k]) => k in PAGE)), ...Object.fromEntries(unsent.map((k) => [k, page[k]])) } as Partial<PublicPage>;
+  useProfile.setState({ page: merged, bio: merged.bio ?? bio, room: merged.room ?? room });
+  // A head designed here has nothing private in it, so it shows from the start.
+  if (merged.skin === undefined && skin.kind === "custom") useProfile.getState().setPage({ skin });
+  else void sendPage();
+}
+
 export function startProfile() {
   if (!native) return;
-  onSession({ signedIn: () => void loadMyCard(), signedOut: () => useProfile.setState({ card: null }) });
+  onSession({ signedIn: () => void Promise.all([loadMyCard(), loadMyPage()]), signedOut: () => useProfile.setState({ card: null }) });
 }

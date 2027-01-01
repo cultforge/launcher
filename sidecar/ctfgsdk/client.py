@@ -227,6 +227,8 @@ class Client:
             ("list_owned_store_items", "/v1/store/owned", "get"),
             ("list_store_servers", "/v1/store/servers", "get"),
             ("equip_skin", "/v1/me/skin", "put"),
+            ("get_my_space", "/v1/me/space", "get"),
+            ("update_my_space", "/v1/me/space", "patch"),
             ("get_user_skin", "/v1/users/{user_id}/skin", "get"),
             ("publish_blueprint", "/v1/creator/blueprints", "post"),
             ("publish_skin", "/v1/creator/skins", "post"),

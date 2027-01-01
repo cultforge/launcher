@@ -12,6 +12,7 @@ import { Avatar, Chip } from "@/components/ui/kit";
 import { GameStatsCard } from "@/components/standing/GameStats";
 import { GuildmatesNow, MateStatus } from "@/components/guilds/GuildmatesNow";
 import { FeaturedStrip, ServerAchievements, ServerTitles, StandingCard, TierChip } from "@/components/standing/Standing";
+import { JournalEditor, PageEditor } from "@/components/space/PageEditor";
 import { Modal, ModalHeader } from "@/components/ui/Overlay";
 import { RankEmblem, RankLadder, tierBackdrop } from "@/components/ui/Rank";
 import type { Build } from "@/data/types";
@@ -26,7 +27,7 @@ import { useApp } from "@/stores/app";
 import { takeOffSkin, userSkin, type EquippedSkin } from "@/stores/cultstore";
 import { useGuilds } from "@/stores/guilds";
 import { go, useNav, type Route, type SpaceTab } from "@/stores/nav";
-import { useProfile, type ProfileCard } from "@/stores/profile";
+import { PAGE, useProfile, type Pose, type ProfileCard } from "@/stores/profile";
 import { useSocial } from "@/stores/social";
 import { useSpaceViewers } from "@/stores/spaceViews";
 import { PlaytimeDonut, RecentUnlocks } from "@/components/home/Mx03Widgets";
@@ -48,7 +49,7 @@ const ROOMS: Record<Room, { label: string; light: string; rim: string }> = {
 /* ---------------------------------------------------------------- stage */
 
 /** The head on a lit plinth; the one moving thing on the page, and it moves calmly. */
-function Stage({ skin, figure, portrait, room, rank, onEdit }: { skin?: string; figure?: EquippedSkin | null; portrait?: { name: string; hue: number; src?: string }; room: (typeof ROOMS)[Room]; rank?: RankProgress; onEdit?: () => void }) {
+function Stage({ pose, skin, figure, portrait, room, rank, onEdit }: { pose: Pose; skin?: string; figure?: EquippedSkin | null; portrait?: { name: string; hue: number; src?: string }; room: (typeof ROOMS)[Room]; rank?: RankProgress; onEdit?: () => void }) {
   const [phase, setPhase] = useState<"intro" | "loop">("intro");
   return (
     <div className="relative flex h-[380px] flex-col items-center justify-end">
@@ -56,7 +57,7 @@ function Stage({ skin, figure, portrait, room, rank, onEdit }: { skin?: string; 
       <div className="pointer-events-none absolute inset-x-0 top-0 h-full" style={{ background: `radial-gradient(38% 70% at 50% 30%, rgb(${room.light} / 0.16), transparent 70%)` }} />
       <div className="relative mb-[54px]">
         {figure ? (
-          <SkinFigure src={figure.src} slim={figure.slim} height={290} drag label={`${portrait?.name ?? "Your"} skin`} />
+          <SkinFigure src={figure.src} slim={figure.slim} pose={pose} height={290} drag label={`${portrait?.name ?? "Your"} skin`} />
         ) : skin ? (
           <McHead skin={skin} size={180} phase={phase} follow onIntroEnd={() => setPhase("loop")} />
         ) : portrait ? (
@@ -169,10 +170,10 @@ function RoomEditor({ open, onClose }: { open: boolean; onClose: () => void }) {
   const toggle = (id: string) => setShowcase(showcase.includes(id) ? showcase.filter((x) => x !== id) : [...showcase, id].slice(-3));
   return (
     <Modal open={open} onClose={onClose} label="Edit your space" className="w-[min(640px,calc(100vw-48px))]">
-      <ModalHeader title="Edit your space" sub="What visitors see when they drop by." onClose={onClose} />
+      <ModalHeader title="Edit your space" sub="The room and bio also show on your public page." onClose={onClose} />
       <div className="max-h-[70vh] space-y-5 overflow-y-auto px-6 pb-6">
         <div>
-          <div className="mb-2 text-[12px] font-semibold uppercase tracking-[0.08em] text-fg-3">Lighting</div>
+          <div className="mb-2 text-[12px] font-semibold uppercase tracking-[0.08em] text-fg-3">Room</div>
           <div className="grid grid-cols-4 gap-2">
             {(Object.keys(ROOMS) as Room[]).map((r) => (
               <button
@@ -288,6 +289,8 @@ export function SpacePage({ route }: { route: SpaceRoute }) {
   const roomKey = useProfile((s) => s.room);
   const mySkin = useProfile((s) => s.skin);
   const setSkin = useProfile((s) => s.setSkin);
+  const pose = useProfile((s) => s.page.pose ?? PAGE.pose);
+  const [editingPage, setEditingPage] = useState(false);
   const serverTitles = useStanding((s) => s.titles);
   const [editingRoom, setEditingRoom] = useState(false);
   const [editingHead, setEditingHead] = useState(false);
@@ -367,6 +370,9 @@ export function SpacePage({ route }: { route: SpaceRoute }) {
             <Button size="sm" variant="secondary" icon={<Palette className="size-3.5" />} onClick={() => setEditingRoom(true)}>
               Room & showcase
             </Button>
+            <Button size="sm" variant="primary" icon={<Globe className="size-3.5" />} onClick={() => setEditingPage(true)}>
+              Public page
+            </Button>
           </>
         )}
       </div>
@@ -415,7 +421,7 @@ export function SpacePage({ route }: { route: SpaceRoute }) {
         </div>
 
         <div className="col-span-12 lg:col-span-4">
-          <Stage skin={skinSrc} figure={figure} portrait={portrait} room={room} rank={visiting ? undefined : myRank} onEdit={visiting ? undefined : () => setEditingHead(true)} />
+          <Stage pose={visiting ? "stand" : pose} skin={skinSrc} figure={figure} portrait={portrait} room={room} rank={visiting ? undefined : myRank} onEdit={visiting ? undefined : () => setEditingHead(true)} />
         </div>
 
         <div className="col-span-12 grid grid-cols-2 gap-3 lg:col-span-4">
@@ -441,7 +447,7 @@ export function SpacePage({ route }: { route: SpaceRoute }) {
       <div className="relative z-10 mx-auto mt-6 max-w-[1500px] px-8 pb-20">
         {!visiting && (
           <div className="mb-4 flex items-center gap-1 border-b border-line">
-            {(["overview", "achievements", "titles"] as SpaceTab[]).map((t) => (
+            {(["overview", "journal", "achievements", "titles"] as SpaceTab[]).map((t) => (
               <button key={t} type="button" onClick={() => setTab(t)} className={cn("relative px-3 pb-2.5 pt-1 text-[13px] font-medium capitalize", tab === t ? "text-fg" : "text-fg-3 hover:text-fg-2")}>
                 {t}
                 {tab === t && <motion.span layoutId="space-tab" className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-accent" transition={{ duration: 0.2 }} />}
@@ -492,6 +498,10 @@ export function SpacePage({ route }: { route: SpaceRoute }) {
                   </div>
                 </div>
               </div>
+            ) : tab === "journal" ? (
+              <div className="max-w-[760px]">
+                <JournalEditor />
+              </div>
             ) : tab === "achievements" ? (
               <div className="space-y-8">
                 <ServerAchievements />
@@ -511,6 +521,7 @@ export function SpacePage({ route }: { route: SpaceRoute }) {
 
       {!visiting && <WatchingEyes count={viewers.length} names={viewers.map((v) => v.name)} className="fixed bottom-5 left-[200px] z-20" />}
 
+      {!visiting && <PageEditor open={editingPage} onClose={() => setEditingPage(false)} />}
       <RoomEditor open={editingRoom} onClose={() => setEditingRoom(false)} />
       {!visiting && (
         <HeadEditor

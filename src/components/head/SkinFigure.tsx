@@ -1,11 +1,22 @@
 /** A whole Minecraft player in CSS 3D, cut from a 64×64 skin with its outer layer. Drag to turn. */
 import { useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { cn } from "@/lib/cn";
+import type { Pose } from "@/stores/profile";
 
 /** Box size, skin offset of the base and outer layer, and position (skin pixels, y down from the head's top). */
-type Part = { w: number; h: number; d: number; u: number; v: number; u2: number; v2: number; x: number; y: number };
+type Part = { w: number; h: number; d: number; u: number; v: number; u2: number; v2: number; x: number; y: number; turn?: string };
 
-const parts = (slim: boolean): Part[] => {
+/** How the right arm, left arm, right leg and left leg turn around their joint. */
+const TURNS: Record<Pose, string[]> = {
+  stand: [],
+  wave: ["rotateZ(155deg)", "rotateZ(-4deg)"],
+  walk: ["rotateX(-30deg)", "rotateX(30deg)", "rotateX(30deg)", "rotateX(-30deg)"],
+  cheer: ["rotateZ(150deg)", "rotateZ(-150deg)"],
+  point: ["rotateX(88deg) rotateY(-14deg)"],
+  sit: ["rotateX(28deg)", "rotateX(28deg)", "rotateX(82deg) rotateY(9deg)", "rotateX(82deg) rotateY(-9deg)"],
+};
+
+const parts = (slim: boolean, pose: Pose): Part[] => {
   const arm = slim ? 3 : 4;
   return [
     { w: 8, h: 8, d: 8, u: 0, v: 0, u2: 32, v2: 0, x: 0, y: 4 },
@@ -14,7 +25,7 @@ const parts = (slim: boolean): Part[] => {
     { w: arm, h: 12, d: 4, u: 32, v: 48, u2: 48, v2: 48, x: 4 + arm / 2, y: 14 },
     { w: 4, h: 12, d: 4, u: 0, v: 16, u2: 0, v2: 32, x: -2, y: 26 },
     { w: 4, h: 12, d: 4, u: 16, v: 48, u2: 0, v2: 48, x: 2, y: 26 },
-  ];
+  ].map((p, i) => ({ ...p, turn: TURNS[pose][i - 2] }));
 };
 
 function Box({ p, k, src, outer }: { p: Part; k: number; src: string; outer: boolean }) {
@@ -31,7 +42,7 @@ function Box({ p, k, src, outer }: { p: Part; k: number; src: string; outer: boo
     [w, d, u + d + w, v, "rotateX(-90deg)", h / 2, 0.52],
   ];
   return (
-    <div className="absolute left-1/2 top-0" style={{ transformStyle: "preserve-3d", transform: `translate3d(${p.x * k}px, ${p.y * k}px, 0)` }}>
+    <div className="absolute left-1/2 top-0" style={{ transformStyle: "preserve-3d", transform: `translate3d(${p.x * k}px, ${p.y * k}px, 0) ${p.turn ?? ""}`, transformOrigin: `0 ${-6 * k}px` }}>
       {faces.map(([fw, fh, tx, ty, rot, dist, light], i) => {
         const style: CSSProperties = {
           position: "absolute",
@@ -53,7 +64,7 @@ function Box({ p, k, src, outer }: { p: Part; k: number; src: string; outer: boo
   );
 }
 
-export function SkinFigure({ src, slim = false, height = 200, angle = -24, drag = false, className, label }: { src: string; slim?: boolean; height?: number; angle?: number; drag?: boolean; className?: string; label?: string }) {
+export function SkinFigure({ src, slim = false, height = 200, angle = -24, drag = false, pose = "stand", className, label }: { src: string; slim?: boolean; height?: number; angle?: number; drag?: boolean; pose?: Pose; className?: string; label?: string }) {
   const [yaw, setYaw] = useState(angle);
   const from = useRef<{ x: number; yaw: number } | null>(null);
   const k = height / 36; // 32 px tall, plus room for the tilt
@@ -71,10 +82,10 @@ export function SkinFigure({ src, slim = false, height = 200, angle = -24, drag 
   return (
     <div role="img" aria-label={label ?? "Minecraft skin"} className={cn("relative select-none", drag && "cursor-grab touch-none active:cursor-grabbing", className)} style={{ width: 20 * k, height, perspective: height * 4 }} {...handlers}>
       <div className="absolute inset-x-0" style={{ top: 2 * k, height: 32 * k, transformStyle: "preserve-3d", transform: `rotateX(-8deg) rotateY(${yaw}deg)` }}>
-        {parts(slim).map((p, i) => (
+        {parts(slim, pose).map((p, i) => (
           <Box key={i} p={p} k={k} src={src} outer={false} />
         ))}
-        {parts(slim).map((p, i) => (
+        {parts(slim, pose).map((p, i) => (
           <Box key={`o${i}`} p={p} k={k} src={src} outer />
         ))}
       </div>

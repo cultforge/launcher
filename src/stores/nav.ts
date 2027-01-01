@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { native } from "@/backend/tauri";
 import type { ContentKind, ProjectKind } from "@/data/types";
 
-export type SpaceTab = "overview" | "achievements" | "titles";
+export type SpaceTab = "overview" | "journal" | "achievements" | "titles";
 export type BuildTab = "overview" | "content" | "worlds" | "settings" | "backups";
 export type GuildTab = "home" | "chat" | "lobby" | "events" | "builds" | "servers" | "missions" | "members" | "rankings" | "discord" | "manage";
 export type FriendsTab = "online" | "all" | "requests" | "find" | "chat";
@@ -55,7 +55,7 @@ export function routeFromHash(hash: string): Route {
     case "play":
       return { to: "play" };
     case "space":
-      return parts[1] && ["overview", "achievements", "titles"].includes(parts[1]) ? { to: "space", tab: parts[1] as SpaceTab } : { to: "space", userId: parts[1] };
+      return parts[1] && ["overview", "journal", "achievements", "titles"].includes(parts[1]) ? { to: "space", tab: parts[1] as SpaceTab } : { to: "space", userId: parts[1] };
     case "servers":
       return { to: "servers", tab: parts[1] as ServersTab | undefined, node: parts[1] === "agent" && parts[2] ? decodeURIComponent(parts[2]) : undefined };
     case "friends":
