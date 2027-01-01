@@ -109,8 +109,7 @@ function Look() {
       <Colour title="Text accent" hint="Your title, tier and the small lines" value={p.accent} fallback="#ffb84d" onChange={(accent) => set({ accent })} />
       <Amount title="Glow" value={p.glow} onChange={(glow) => set({ glow })} />
       <Amount title="Amount in the air" value={p.motes_amount} onChange={(motes_amount) => set({ motes_amount })} />
-      <Toggle title="Mirror floor" on={p.reflect} set={(reflect) => set({ reflect })} />
-      <Toggle title="Light ring" on={p.ring} set={(ring) => set({ ring })} />
+      <Toggle title="Light ring" hint="Sparks that circle your block" on={p.ring} set={(ring) => set({ ring })} />
       <Head>Camera</Head>
       <Amount title="Closeness" value={p.zoom} onChange={(zoom) => set({ zoom })} />
       <Amount title="Angle" hint="Which side of you visitors see first" value={p.angle} min={-180} max={180} onChange={(angle) => set({ angle })} />

@@ -66,7 +66,6 @@ export interface PublicPage {
   glow: number;
   zoom: number;
   angle: number;
-  reflect: boolean;
   ring: boolean;
   name_size: "s" | "m" | "l";
   swap: boolean;
@@ -85,7 +84,7 @@ export interface PublicPage {
 }
 
 export const PAGE: PublicPage = {
-  pose: "wave", room: "night", light: "", accent: "", platform: "grass", motes: "room", motes_amount: 50, glow: 50, zoom: 50, angle: 0, reflect: true, ring: true, name_size: "m", swap: false,
+  pose: "wave", room: "night", light: "", accent: "", platform: "grass", motes: "room", motes_amount: 50, glow: 50, zoom: 50, angle: 0, ring: true, name_size: "m", swap: false,
   bio: "", greetings: [], hide: [], sections: [...SECTIONS], names: {}, medals: null, locked: true, stats: null, squad: [], journal: [], skin: null,
 };
 
