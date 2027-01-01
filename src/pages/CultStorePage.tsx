@@ -1,6 +1,7 @@
 /** CultStore: what CultTokens buy. In-game items, skins, blueprints and hosted mods. The Modrinth "Store" is another page. */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Box, Download, Flag, Package, RefreshCw, Search, Shirt, Store as StoreIcon } from "lucide-react";
+import { MotionIcon } from "@/components/ui/MotionIcon";
 import { native } from "@/backend/tauri";
 import { SkinFigure } from "@/components/head/SkinFigure";
 import { useConfirm } from "@/components/servers/Confirm";
@@ -452,7 +453,7 @@ export function CultStorePage({ route }: { route: CultStoreRoute }) {
         </div>
 
         {unavailable ? (
-          <Empty className="mt-10" icon={<StoreIcon className="size-5" />} title="The CultStore isn't open yet" body="CultForge's server is being updated for it. It appears here as soon as it's ready." action={<Button size="sm" onClick={reload}>Check again</Button>} />
+          <Empty className="mt-10" art={<MotionIcon name="comet" size={96} />} title="The CultStore isn't open yet" body="CultForge's server is being updated for it. It appears here as soon as it's ready." action={<Button size="sm" onClick={reload}>Check again</Button>} />
         ) : !wallet ? (
           <Empty className="mt-10" title={native ? "Loading your CultTokens" : "Only in the desktop app"} action={native && <Button size="sm" onClick={reload}>Try again</Button>} />
         ) : (

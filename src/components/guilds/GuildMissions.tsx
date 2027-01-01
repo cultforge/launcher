@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Braces, ListChecks, Plus, Target, Trash2 } from "lucide-react";
+import { MotionIcon } from "@/components/ui/MotionIcon";
 import type { Guild } from "@/data/types";
 import { Button, Spinner } from "@/components/ui/Button";
 import { Card, Empty, Progress } from "@/components/ui/kit";
@@ -114,7 +115,7 @@ export function GuildMissionsTab({ guild }: { guild: Guild }) {
             </div>
           ) : (
             <Empty
-              icon={<Target className="size-5" />}
+              art={<MotionIcon name="swords" size={88} />}
               title="No missions right now"
               body={rights.missions ? "Create one with New mission, then publish it to the guild's servers." : "When guild staff publish a mission it shows here with your progress."}
             />

@@ -21,9 +21,10 @@ export function SectionTitle({ title, hint, action, className }: { title: ReactN
   );
 }
 
-export function Empty({ icon, title, body, action, className }: { icon?: ReactNode; title: string; body?: ReactNode; action?: ReactNode; className?: string }) {
+export function Empty({ icon, art, title, body, action, className }: { icon?: ReactNode; /** Larger picture shown without the icon frame. */ art?: ReactNode; title: string; body?: ReactNode; action?: ReactNode; className?: string }) {
   return (
     <div className={cn("flex flex-col items-center justify-center px-6 py-14 text-center", className)}>
+      {art && <div className="mb-3">{art}</div>}
       {icon && <div className="mb-4 grid size-12 place-items-center rounded-2xl border border-line bg-ink-2 text-fg-3">{icon}</div>}
       <div className="text-[14px] font-semibold text-fg">{title}</div>
       {body && <div className="mt-1 max-w-sm text-[12.5px] text-fg-3">{body}</div>}

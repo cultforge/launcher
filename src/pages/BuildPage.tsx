@@ -26,6 +26,7 @@ import {
   Trash,
   TriangleExclamationPoint,
 } from "lucide-react";
+import { MotionIcon } from "@/components/ui/MotionIcon";
 import { GuildBadge, GuildUpdateButton, GuildUpdateChip, PlayButton, StatusChip } from "@/components/build/BuildBits";
 import { native } from "@/backend/tauri";
 import { nb } from "@/backend/native";
@@ -676,7 +677,7 @@ function WorldsTab({ build }: { build: Build }) {
         </div>
       ) : (
         <Card>
-          <Empty icon={<Globe className="size-5" />} title="No worlds yet" body="Play once and your singleplayer worlds show up here." />
+          <Empty art={<MotionIcon name="moon" size={88} />} title="No worlds yet" body="Play once and your singleplayer worlds show up here." />
         </Card>
       )}
     </div>

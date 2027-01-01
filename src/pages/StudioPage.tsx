@@ -1,6 +1,7 @@
 /** Creator Studio: publish blueprints, skins and mods for CultTokens, and manage what you published. */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Box, FileUp, Package, RefreshCw, Search, Shirt, Trash } from "lucide-react";
+import { MotionIcon } from "@/components/ui/MotionIcon";
 import { native } from "@/backend/tauri";
 import { SkinFigure } from "@/components/head/SkinFigure";
 import { useConfirm } from "@/components/servers/Confirm";
@@ -341,7 +342,8 @@ export function StudioPage() {
     <AccountGate icon={<Box className="size-5" />} what="the Creator Studio">
       <div className="mx-auto max-w-[1100px] px-8 pb-36 pt-7">
         <div className="mc-band flex items-center justify-between gap-6 overflow-hidden rounded-2xl border border-line px-6 pb-9 pt-5">
-          <div>
+          <MotionIcon name="pickaxe" size={56} />
+          <div className="flex-1">
             <h1 className="text-[26px] font-semibold tracking-[-0.02em]">Creator Studio</h1>
             <p className="mt-1 text-[13px] text-fg-2">Share Minecraft builds, skins and mods. Approved work earns CultTokens, and so does every sale.</p>
           </div>

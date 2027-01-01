@@ -5,6 +5,7 @@
  */
 import { useMemo } from "react";
 import { Activity, Award, Flame, Trophy } from "lucide-react";
+import { MotionIcon } from "@/components/ui/MotionIcon";
 import { MedalIcon } from "@/components/achievements/Achievements";
 import { Widget } from "@/components/home/Widgets";
 import { MEDAL_COLORS, medalFor } from "@/lib/achievements";
@@ -148,7 +149,7 @@ export function RecordsWidget({ className }: { className?: string }) {
   return (
     <Widget title="Records" icon={<Trophy className="size-3.5" />} className={className}>
       <div className="mb-3 flex items-center gap-3 rounded-xl bg-white/[0.03] p-3">
-        <Flame className="size-6" style={{ color: streak.current ? "#ff8a3d" : "rgb(255 255 255 / 0.25)" }} />
+        {streak.current ? <MotionIcon name="flame" size={36} /> : <Flame className="size-6 text-white/25" />}
         <div>
           <div className="text-[20px] font-semibold leading-none tabular">{streak.current}</div>
           <div className="mt-1 text-[11px] text-fg-4">{streak.current ? "day streak, keep it going" : "Play today to start a streak"}</div>

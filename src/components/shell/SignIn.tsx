@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { ArrowRight, AtSign, CloudOff, ExternalLink, RefreshCw, Shield, Users, WifiOff } from "lucide-react";
 import { openExternal } from "@/backend/sidecar";
 import { native } from "@/backend/tauri";
-import { Cover, Logo } from "@/components/ui/Art";
+import { SignInArt } from "@/components/shell/SignInArt";
 import { Button, Spinner } from "@/components/ui/Button";
 import { Empty, Input } from "@/components/ui/kit";
 import { cn } from "@/lib/cn";
@@ -75,7 +75,7 @@ function ProfileForm() {
         <div>
           <div className="mb-1.5 text-[12px] font-medium text-fg-2">Handle</div>
           <Input icon={<AtSign className="size-3.5" />} value={handle} onChange={(e) => setHandle(e.target.value.replace(/^@/, "").slice(0, 32))} placeholder={name.toLowerCase() || "nova"} wrapClassName="h-11" spellCheck={false} />
-          <div className={cn("mt-1.5 text-[11.5px]", handleOk ? "text-fg-4" : "text-bad")}>{handleOk ? `cultforge.com/u/${handle || name.toLowerCase() || "…"}` : "Letters, numbers, dots, _ or -"}</div>
+          <div className={cn("mt-1.5 text-[11.5px]", handleOk ? "text-fg-4" : "text-bad")}>{handleOk ? `me.cultforge.com/${handle || name.toLowerCase() || "…"}` : "Letters, numbers, dots, _ or -"}</div>
         </div>
       </div>
       <Button type="submit" variant="primary" size="lg" className="mt-6 w-full" disabled={!nameOk || !handleOk || busy} icon={busy ? <Spinner /> : undefined}>
@@ -112,26 +112,20 @@ export function SignInScreen() {
           role="dialog"
           aria-label="Sign in to CultForge"
         >
-          <Cover hues={[22, 330]} seed="cultforge-gen3" className="h-full" markClassName="right-[12%] top-[30%] h-[38%]">
-            <div className="flex h-full flex-col justify-end p-12">
-              <div className="flex items-center gap-3">
-                <Logo className="size-9" />
-                <span className="text-[15px] font-semibold tracking-tight">CultForge</span>
-              </div>
-              <h2 className="mt-5 max-w-[440px] text-[34px] font-semibold leading-[1.1] tracking-tight">Every build. Every guild. One launcher.</h2>
-              <div className="mt-8 space-y-4">
-                {PERKS.map(([icon, title, body]) => (
-                  <div key={title} className="flex gap-3">
-                    <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg border border-white/10 bg-white/[0.04] text-fg-2">{icon}</span>
-                    <div>
-                      <div className="text-[13.5px] font-medium">{title}</div>
-                      <div className="text-[12.5px] text-fg-3">{body}</div>
-                    </div>
+          <SignInArt>
+            <h2 className="mt-5 max-w-[440px] text-[34px] font-semibold leading-[1.1] tracking-tight">Every build. Every guild. One launcher.</h2>
+            <div className="mt-8 space-y-4">
+              {PERKS.map(([icon, title, body]) => (
+                <div key={title} className="flex gap-3">
+                  <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg border border-white/10 bg-white/[0.04] text-fg-2">{icon}</span>
+                  <div>
+                    <div className="text-[13.5px] font-medium">{title}</div>
+                    <div className="text-[12.5px] text-fg-3">{body}</div>
                   </div>
-                ))}
-              </div>
+                </div>
+              ))}
             </div>
-          </Cover>
+          </SignInArt>
 
           <div className="relative flex flex-col justify-center border-l border-line px-14">
             <div className="mx-auto w-full max-w-[360px]">
@@ -234,7 +228,7 @@ export function SignInScreen() {
                 )}
               </AnimatePresence>
             </div>
-            <div className="absolute bottom-6 left-14 right-14 text-center text-[11px] text-fg-4">
+            <div className="absolute bottom-16 left-14 right-14 text-center text-[11px] text-fg-4">
               Sign-in happens on CultForge's site in your browser. The launcher never sees your password.
             </div>
           </div>

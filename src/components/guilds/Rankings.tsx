@@ -1,6 +1,7 @@
 /** Ranking boards: this guild, players worldwide, guilds worldwide. Scores come from verified servers. */
 import { useCallback, useEffect, useState } from "react";
 import { BadgeCheck, RefreshCw } from "lucide-react";
+import { MotionIcon } from "@/components/ui/MotionIcon";
 import { avatarUrl, hueFor } from "@/backend/sidecar";
 import { native } from "@/backend/tauri";
 import { TierChip } from "@/components/standing/Standing";
@@ -50,6 +51,7 @@ export function Rankings({ guild }: { guild: Guild }) {
           ]}
         />
         <div className="flex-1" />
+        {kind !== "guild" && <MotionIcon name="dragon" size={32} />}
         <IconButton label="Refresh" size="sm" onClick={() => setAttempt((n) => n + 1)}>
           <RefreshCw className={cn("size-4", !rows && !error && "animate-spin")} />
         </IconButton>
@@ -60,7 +62,7 @@ export function Rankings({ guild }: { guild: Guild }) {
         ) : !rows ? (
           <div className="px-4 py-10 text-center text-[12.5px] text-fg-3">Loading rankings…</div>
         ) : !rows.length ? (
-          <Empty title="Nobody is ranked yet" body="Scores come from playing on a verified guild's server that runs CultAgent." />
+          <Empty art={<MotionIcon name="dragon" size={88} />} title="Nobody is ranked yet" body="Scores come from playing on a verified guild's server that runs CultAgent." />
         ) : (
           rows.map((r) => {
             const player = "userId" in r ? r : null;
