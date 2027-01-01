@@ -179,11 +179,16 @@ fn number(v: Option<&Value>) -> Option<i32> {
     }
 }
 
-fn info(build_id: &str, dir: &Path) -> Option<WorldInfo> {
+/// What `level.dat` says about the world.
+pub(crate) fn level_data(dir: &Path) -> Option<HashMap<String, Value>> {
     let mut raw = Vec::new();
     flate2::read::GzDecoder::new(fs::File::open(dir.join("level.dat")).ok()?).take(MAX_CHUNK).read_to_end(&mut raw).ok()?;
-    let Value::Compound(root) = fastnbt::from_bytes::<Value>(&raw).ok()? else { return None };
-    let Value::Compound(data) = root.get("Data")? else { return None };
+    let Value::Compound(mut root) = fastnbt::from_bytes::<Value>(&raw).ok()? else { return None };
+    match root.remove("Data")? { Value::Compound(data) => Some(data), _ => None }
+}
+
+fn info(build_id: &str, dir: &Path) -> Option<WorldInfo> {
+    let data = level_data(dir)?;
     let world = dir.file_name()?.to_str()?.to_string();
     let name = match data.get("LevelName") {
         Some(Value::String(s)) => s.clone(),
@@ -223,9 +228,15 @@ fn info(build_id: &str, dir: &Path) -> Option<WorldInfo> {
 fn read_chunk(regions: &Path, cx: i32, cz: i32) -> Result<Option<Chunk>, String> {
     let path = regions.join(format!("r.{}.{}.mca", cx >> 5, cz >> 5));
     let Ok(mut f) = fs::File::open(&path) else { return Ok(None) };
+    let Some(raw) = chunk_bytes(&mut f, (cx & 31) + (cz & 31) * 32)? else { return Ok(None) };
+    fastnbt::from_bytes(&raw).map(Some).map_err(|e| format!("Read world: {e}"))
+}
+
+/// One of a region file's 1024 chunks, unpacked.
+pub(crate) fn chunk_bytes(f: &mut fs::File, slot: i32) -> Result<Option<Vec<u8>>, String> {
     let bad = |e: std::io::Error| format!("Read world: {e}");
     let mut head = [0u8; 4];
-    f.seek(SeekFrom::Start((((cx & 31) + (cz & 31) * 32) * 4) as u64)).map_err(bad)?;
+    f.seek(SeekFrom::Start((slot * 4) as u64)).map_err(bad)?;
     if f.read_exact(&mut head).is_err() {
         return Ok(None); // the game makes empty region files
     }
@@ -246,7 +257,7 @@ fn read_chunk(regions: &Path, cx: i32, cz: i32) -> Result<Option<Chunk>, String>
         _ => return Err("This world is saved in a way CultForge can't read yet".into()),
     }
     .map_err(bad)?;
-    fastnbt::from_bytes(&raw).map(Some).map_err(|e| format!("Read world: {e}"))
+    Ok(Some(raw))
 }
 
 /// The index of block `i` in a section's packed longs.

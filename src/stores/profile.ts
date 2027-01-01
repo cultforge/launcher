@@ -8,6 +8,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import * as sc from "@/backend/sidecar";
 import { native } from "@/backend/tauri";
+import type { PagePet } from "@/lib/petCare";
 import { defaultSkinFor, type CustomSkin, type SkinSpec } from "@/lib/skin";
 import { toast } from "./ui";
 import { onSession } from "./account";
@@ -41,11 +42,10 @@ export const POSES = ["stand", "wave", "walk", "sit", "cheer", "point"] as const
 export type Pose = (typeof POSES)[number];
 export const PLATFORMS = ["grass", "snow", "sand", "stone", "netherrack", "endstone", "amethyst", "obsidian", "none"] as const;
 export const MOTES = ["room", "embers", "snow", "petals", "fireflies", "none"] as const;
-export const SECTIONS = ["medals", "stats", "chest", "squad", "journal", "worlds"] as const;
+export const SECTIONS = ["medals", "stats", "chest", "squad", "journal", "worlds", "pets"] as const;
 export const STATS = ["playtime_seconds", "distance_m", "blocks_mined", "items_crafted", "mob_kills", "deaths"] as const;
 export type Section = (typeof SECTIONS)[number];
 
-export const PETS = ["none", "cat", "wolf", "fox", "slime", "bee", "chicken"] as const;
 export const MUSIC = ["calm", "adventure", "spooky", "none"] as const;
 export const WORLDS = ["none", "cherry", "nether", "end", "snow", "beach"] as const;
 export const TIMES = ["sunset", "day", "night", "cycle"] as const;
@@ -148,8 +148,8 @@ export interface PublicPage {
   weather: (typeof WEATHER)[number];
   /** The `SharedWorld` the player stands in when `world` is "build". */
   build: number | null;
-  pet: (typeof PETS)[number];
-  pet_name: string;
+  /** The tame animals visitors meet, at most `MOST_PETS`; the first stands beside the player. */
+  pets: PagePet[];
   music: (typeof MUSIC)[number];
   /** Five gems hidden in every world, for visitors to find. */
   gems: boolean;
@@ -162,7 +162,7 @@ export interface PublicPage {
 export const PAGE: PublicPage = {
   pose: "wave", room: "night", light: "", accent: "", platform: "grass", motes: "room", motes_amount: 50, glow: 50, zoom: 50, angle: 0, ring: true, name_size: "m", swap: false,
   bio: "", greetings: [], hide: [], sections: [...SECTIONS], names: {}, medals: null, locked: true, stats: null, squad: [], journal: [],
-  medal_items: {}, held: "", props: [], world: "none", time: "sunset", weather: "clear", build: null, pet: "none", pet_name: "", music: "calm", gems: true, shader: {}, shaders: [], skin: null,
+  medal_items: {}, held: "", props: [], world: "none", time: "sunset", weather: "clear", build: null, pets: [], music: "calm", gems: true, shader: {}, shaders: [], skin: null,
 };
 
 interface ProfileState {

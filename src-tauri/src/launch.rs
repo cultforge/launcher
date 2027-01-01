@@ -443,11 +443,11 @@ pub fn resolve_java(preferred_major: Option<u32>) -> Result<JavaInfo, String> {
     })
 }
 
-fn valid_player_name(name: &str) -> bool {
+pub(crate) fn valid_player_name(name: &str) -> bool {
     (3..=16).contains(&name.len()) && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
-fn offline_uuid(name: &str) -> String {
+pub(crate) fn offline_uuid(name: &str) -> String {
     use md5::{Digest, Md5};
     let mut hasher = Md5::new();
     hasher.update(b"OfflinePlayer:");

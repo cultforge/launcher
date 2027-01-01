@@ -196,7 +196,7 @@
   /* --------------------------------------------------------------- the squad */
   const crew = new THREE.Group(), mates = [];
   island.add(crew);
-  let met = false;
+  let met = false, yard = null;
   const meet = () => { // built when somebody first looks
     if (met) return;
     met = true;
@@ -257,9 +257,12 @@
   const corners = new THREE.Group(); hero.add(corners);
   d.props.forEach((name, i) => { if (name) thing(name, 0.4).then((g) => { g.position.set((i % 2 ? 1 : -1) * 0.53, deck + (/campfire$/.test(name) ? 0 : g.userData.low), i < 2 ? 0.5 : -0.5); g.rotation.y = (i % 2 ? -1 : 1) * (i < 2 ? 0.45 : -0.45); corners.add(g); }, () => {}); });
   // the pet, on a small block of its own in the void and on the ground in a world
-  const pet = d.pet && d.pet !== "none" ? window.cultPet(d.pet) : null, perch = new THREE.Group();
+  const today = new Date(), md = (s) => s.slice(5), leap = new Date(today.getFullYear(), 1, 29).getDate() === 29, now2 = `${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  const party = (born) => !!born && born < `${today.getFullYear()}-${now2}` && (md(born) === now2 || (md(born) === "02-29" && !leap && now2 === "02-28"));
+  const mine = (d.pets || []).map((p) => ({ ...p, party: party(p.born) })), first = mine[0];
+  const pet = first ? window.cultPet(first, { hat: first.party }) : null, perch = new THREE.Group();
   let petHop = 0;
-  if (pet) { perch.add(pet.group); island.add(perch); if (slab) pet.block = box(1, 0.3, 1, slab, 0, -0.15, 0, perch); if (d.pet_name) { const t = label(d.pet_name); t.scale.setScalar(1.5); t.position.y = 1.25; perch.add(t); } }
+  if (pet) { pet.small = Math.min(1, 1.05 / pet.top); pet.group.scale.setScalar(pet.small); perch.add(pet.group); island.add(perch); if (slab) pet.block = box(1, 0.3, 1, slab, 0, -0.15, 0, perch); if (first.name) { const t = label(first.name); t.scale.setScalar(1.5); t.position.y = pet.top * pet.small + 0.4; perch.add(t); } }
 
   /* ------------------------------------------------------ medals on pedestals */
   const spinning = [], podium = new THREE.Group();
@@ -302,7 +305,7 @@
   /* -------------------------------------------------------------- panels */
   const VIEW = { // yaw, pitch, distance, and what the camera looks at
     player: [(-d.angle * Math.PI) / 180, inWorld ? 0.15 : 0.11, (inWorld ? 13.4 : 11.1) - d.zoom * 0.05, [0, 1.3, 0]], squad: [0, 0.14, 7.5 + Math.min(4, d.squad.length) * 1.55, [0, 1.3, 0]], medals: [0, 0.15, 18, [0, 0.9, -3.2]], stats: [0.5, 0.1, 5.4, [-3.3, 1.4, 0.7]],
-    chest: [-0.3, 0.36, 5.2, [2.5 * near, 0.7, 0.2]], journal: [-0.15, 0.55, 4.2, [1.75, 0.95, 1.75]], worlds: [0.5, 0.3, 11, [0, 1.3, 0]],
+    chest: [-0.3, 0.36, 5.2, [2.5 * near, 0.7, 0.2]], journal: [-0.15, 0.55, 4.2, [1.75, 0.95, 1.75]], worlds: [0.5, 0.3, 11, [0, 1.3, 0]], pets: [0.12, 0.42, d.preview ? 9.6 : 12.8, [0, 0.25, 0.3]],
   };
   const want = { yaw: 2.4, pitch: 0.5, dist: 19, at: new THREE.Vector3(0, 1.2, 0), shift: 0 }, now = { yaw: -1.1, pitch: 0.32, dist: 17, at: want.at.clone(), shift: 0 };
   let open = "player", touched = 0;
@@ -310,8 +313,9 @@
   function show(id, medal) {
     open = id;
     if (id === "squad") meet();
+    if (id === "pets") yard ??= window.cultYard?.({ d, pets: mine, island, box, slab: slab || obsidian, label, glow, hits, hero, person: main, calm });
     const v = VIEW[id], far = narrow() ? 1.35 : 1;
-    Object.assign(want, { yaw: v[0], pitch: v[1], dist: v[2] * far, shift: id === "player" ? 0 : 1 }); want.at.set(...v[3]);
+    Object.assign(want, { yaw: v[0], pitch: v[1], dist: v[2] * far, shift: id === "player" || d.preview ? 0 : 1 }); want.at.set(...v[3]);
     const podest = medal !== undefined && hits.find((x) => x.medal === medal);
     if (podest) { const h = podest; want.at.set(h.o.position.x, 1.5, h.o.position.z); want.dist = 5.6 * far; want.yaw = Math.atan2(-h.o.position.x, 9) * -0.6; }
     for (const p of $$("[data-panel]")) p.classList.toggle("on", p.dataset.panel === id);
@@ -339,11 +343,11 @@
   let moved = 0, pinch = 0, hover = null, jump = 0, sayUntil = 0, said = 0;
   const poke = () => { jump = performance.now(); say.textContent = d.lines[said++ % d.lines.length]; sayUntil = jump + 4200; };
   hits.push({ o: body, label: d.name, go: poke });
-  if (pet) hits.push({ o: pet.group, label: d.pet_name || d.pet[0].toUpperCase() + d.pet.slice(1), go: () => { petHop = performance.now(); } });
+  if (pet) hits.push({ o: pet.group, label: first.name, go: () => { petHop = performance.now(); } });
   const find = () => {
     ray.setFromCamera(mouse, cam);
     let best = null;
-    for (const h of hits) { if (play?.me.on && h.o !== body && h.o !== pet?.group) continue; if (h.o === pet?.group ? !perch.visible : h.o === body ? !hero.visible : !h.o.visible || (h.o.parent === crew && !crew.visible) || (h.o.parent === podium && !podium.visible)) continue; const r = ray.intersectObject(h.o, true)[0]; if (r && (!best || r.distance < best.r)) best = { h, r: r.distance }; }
+    for (const h of hits) { if (play?.me.on && h.o !== body && h.o !== pet?.group) continue; if (h.o === pet?.group ? !perch.visible : h.o === body ? !hero.visible : !h.o.visible || (h.o.parent === crew && !crew.visible) || (yard && h.o.parent === yard.group && !yard.group.visible) || (h.o.parent === podium && !podium.visible)) continue; const r = ray.intersectObject(h.o, true)[0]; if (r && (!best || r.distance < best.r)) best = { h, r: r.distance }; }
     return best?.h ?? null;
   };
   const aim = (e) => { const r = canvas.getBoundingClientRect(); mouse.set(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2); };
@@ -435,8 +439,8 @@
     const h = mouse.x < 2 && !fingers.size ? find() : null;
     if (h !== hover) { hover = h; canvas.style.cursor = h ? "pointer" : ""; tip.textContent = h?.label ?? ""; tip.hidden = !h; }
     if (hover) { tip.style.left = ((mouse.x + 1) / 2) * canvas.clientWidth + "px"; tip.style.top = ((1 - mouse.y) / 2) * canvas.clientHeight + "px"; }
-    if (pet) { perch.visible = hero.visible; const u = ms - petHop < 600 ? Math.sin(((ms - petHop) / 600) * Math.PI) : 0; pet.tick(s, false); pet.group.position.y = u * 0.5; if (!W) perch.position.y = 0.25 + Math.sin(s * 0.9 + 2) * 0.09; perch.rotation.y = Math.sin(s * 0.3) * 0.5 + (u ? u * 3 : 0) + (W?.own ? facing : 0.2); }
-    hero.visible = open === "player" || open === "worlds"; crew.visible = open === "squad"; podium.visible = open === "player" || open === "medals"; board.visible = open === "stats"; chest.visible = (open === "player" && !W?.own && !play?.me.on) || open === "chest"; if ((W?.own || play?.me.on) && open === "player") podium.visible = false; lectern.visible = open === "journal"; for (const g of podium.children) g.visible = open === "medals" || Math.abs(g.position.x) < 2; // one thing at a time, on black
+    if (pet) { perch.visible = open === "player" || open === "worlds"; const u = ms - petHop < 600 ? Math.sin(((ms - petHop) / 600) * Math.PI) : 0; pet.tick(s, false); pet.group.position.y = u * 0.5; if (!W) perch.position.y = 0.25 + Math.sin(s * 0.9 + 2) * 0.09; perch.rotation.y = Math.sin(s * 0.3) * 0.5 + (u ? u * 3 : 0) + (W?.own ? facing : 0.2); }
+    hero.visible = open === "player" || open === "worlds" || open === "pets"; if (yard) { yard.group.visible = open === "pets"; if (open === "pets") yard.step(dt, t, hero.position.y + deck); } crew.visible = open === "squad"; podium.visible = open === "player" || open === "medals"; board.visible = open === "stats"; chest.visible = (open === "player" && !W?.own && !play?.me.on) || open === "chest"; if ((W?.own || play?.me.on) && open === "player") podium.visible = false; lectern.visible = open === "journal"; for (const g of podium.children) g.visible = open === "medals" || Math.abs(g.position.x) < 2; // one thing at a time, on black
     const talking = ms < sayUntil && open === "player"; say.hidden = !talking;
     if (talking) { const [x, y] = screen(new THREE.Vector3(0, hero.position.y + main.stand.position.y + 2.5 + body.position.y, main.stand.position.z)); say.style.left = x + "px"; say.style.top = y + "px"; }
     ring.visible = d.ring && open === "player" && !play?.me.on; wisp.visible = !play?.me.on; for (const g of tail) g.visible = wisp.visible; bits.visible = open !== "stats" && !around;
@@ -482,7 +486,7 @@
   main.ready.then((url) => {
     $("main").style.setProperty("--skin", `url(${url})`); // also for a head drawn here
     document.body.classList.add("live");
-    size(); show("player"); if (calm || d.preview) Object.assign(now, { yaw: want.yaw, pitch: want.pitch, dist: want.dist });
+    size(); show(d.open || "player"); if (calm || d.preview) Object.assign(now, { yaw: want.yaw, pitch: want.pitch, dist: want.dist });
     if (!d.preview) setTimeout(() => { if (open === "player") poke(); }, 2600);
     requestAnimationFrame(frame);
     if (d.preview || !window.cultPlay) return;

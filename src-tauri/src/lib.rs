@@ -31,6 +31,7 @@ mod servers_dat;
 mod os_toast;
 mod cpu_pin;
 mod paths;
+mod pets;
 mod world_piece;
 mod system_info;
 mod settings_backup;
@@ -454,6 +455,8 @@ pub fn run() {
             world_piece::list_page_worlds,
             world_piece::read_world_piece,
             world_piece::pick_structure,
+            pets::read_pets,
+            pets::pet_skins,
             display::list_display_resolutions,
             launch::resolve_java,
             launch::set_java_gpu_preference,

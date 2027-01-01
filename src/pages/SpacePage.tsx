@@ -26,6 +26,7 @@ import { useAchievementSummary, useEquippedTitle, useMyRank } from "@/stores/ach
 import { useApp } from "@/stores/app";
 import { takeOffSkin, userSkin, type EquippedSkin } from "@/stores/cultstore";
 import { useGuilds } from "@/stores/guilds";
+import { Family } from "@/components/space/Family";
 import { go, useNav, type Route, type SpaceTab } from "@/stores/nav";
 import { PAGE, useProfile, type Pose, type ProfileCard } from "@/stores/profile";
 import { useSocial } from "@/stores/social";
@@ -447,7 +448,7 @@ export function SpacePage({ route }: { route: SpaceRoute }) {
       <div className="relative z-10 mx-auto mt-6 max-w-[1500px] px-8 pb-20">
         {!visiting && (
           <div className="mb-4 flex items-center gap-1 border-b border-line">
-            {(["overview", "journal", "achievements", "titles"] as SpaceTab[]).map((t) => (
+            {(["overview", "family", "journal", "achievements", "titles"] as SpaceTab[]).map((t) => (
               <button key={t} type="button" onClick={() => setTab(t)} className={cn("relative px-3 pb-2.5 pt-1 text-[13px] font-medium capitalize", tab === t ? "text-fg" : "text-fg-3 hover:text-fg-2")}>
                 {t}
                 {tab === t && <motion.span layoutId="space-tab" className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-accent" transition={{ duration: 0.2 }} />}
@@ -498,6 +499,8 @@ export function SpacePage({ route }: { route: SpaceRoute }) {
                   </div>
                 </div>
               </div>
+            ) : tab === "family" ? (
+              <Family />
             ) : tab === "journal" ? (
               <div className="max-w-[760px]">
                 <JournalEditor />

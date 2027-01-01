@@ -11,6 +11,7 @@ import { ErrorBoundary } from "@/components/shell/ErrorBoundary";
 import { GlobalModals } from "@/components/shell/GlobalModals";
 import { OfflineBanner } from "@/components/shell/OfflineBanner";
 import { Panels } from "@/components/shell/Panels";
+import { PetRunner } from "@/components/shell/PetRunner";
 import { Rail } from "@/components/shell/Rail";
 import { SignInScreen } from "@/components/shell/SignIn";
 import { SessionDock } from "@/components/shell/SessionDock";
@@ -42,6 +43,7 @@ import { startNative } from "@/stores/native";
 import { startGuildsLive } from "@/stores/guildsLive";
 import { startSocialLive } from "@/stores/socialLive";
 import { startAchievements, startLobbyFace } from "@/stores/achievements";
+import { startPets } from "@/stores/pets";
 import { startProfile } from "@/stores/profile";
 import { launch, useSession } from "@/stores/session";
 import { routeKey, useNav, type Route } from "@/stores/nav";
@@ -107,6 +109,7 @@ export default function App() {
     startAdmin();
     startAnalytics();
     startProfile();
+    startPets();
     startCultStore();
     startAchievements();
     startLobbyFace();
@@ -164,6 +167,7 @@ export default function App() {
         <CommandPalette />
         <GlobalModals />
         <ConfirmRoot />
+        {!adminOpen && <PetRunner />}
         <StatusTray />
         <Toaster />
         <Captions />

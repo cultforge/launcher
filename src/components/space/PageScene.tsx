@@ -9,6 +9,7 @@ import { cn } from "@/lib/cn";
 import itemIds from "@/lib/pageItems.json";
 import { skinUrl } from "@/lib/skin";
 import { MOST_WORLDS, PLAIN_SHADER, TIMES, WEATHER, WORLDS, loadWorlds, removeWorld, shareWorld, useProfile, worldPiece, type PublicPage, type Shader, type WorldFacts, type WorldPiece } from "@/stores/profile";
+import { petSkins } from "@/stores/pets";
 import { useStanding } from "@/stores/standing";
 import { toast } from "@/stores/ui";
 
@@ -26,7 +27,7 @@ const TONE: Record<string, string> = { common: "#b9bfca", rare: "#5fb4ff", epic:
 
 /* ------------------------------------------------------------- the preview */
 
-export function ScenePreview({ page, name }: { page: PublicPage; name: string }) {
+export function ScenePreview({ page, name, open }: { page: PublicPage; name: string; open?: "pets" }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const skin = useProfile((s) => s.skin);
   const all = useStanding((s) => s.achievements);
@@ -50,10 +51,10 @@ export function ScenePreview({ page, name }: { page: PublicPage; name: string })
       squad: [], lines: [""], board: [], icons: {}, iconBase: PICTURES,
       medals: shown.filter((a) => page.locked || won.has(a.id)).map((a) => ({ name: a.name, icon: path(medalItem(page, a.id)), tone: TONE[a.rarity] ?? TONE.common, won: won.has(a.id) })),
       room: page.room, light: page.light, accent: page.accent, platform: page.platform, motes: page.motes, motes_amount: page.motes_amount, glow: page.glow, zoom: page.zoom, angle: page.angle, ring: page.ring, swap: page.swap,
-      held: page.held && path(page.held), props: page.props.map((x) => x && path(x)), pet: page.pet, pet_name: page.pet_name, world: page.world === "build" && !build ? "none" : page.world, time: page.time, weather: page.weather,
+      held: page.held && path(page.held), props: page.props.map((x) => x && path(x)), open, pets: page.pets.map(({ kind, look, mark, collar, baby, name, born }) => ({ kind, look, mark, collar, baby, name, born })), world: page.world === "build" && !build ? "none" : page.world, time: page.time, weather: page.weather,
       build: page.world === "build" && build ? { ...build, pictures: Object.fromEntries(build.palette.flatMap((b, i) => (KNOWN.has(path(b.split("~")[0])) ? [[i, `${PICTURES}${path(b.split("~")[0])}.png?3d`]] : []))) } : null,
     });
-  }, [page, name, skin, all, mine, build]);
+  }, [page, name, open, skin, all, mine, build]);
   // The scene is built anew when something in it changes, a moment after the last change; the shader's sliders work on the running one.
   const [built, setBuilt] = useState(scene);
   useEffect(() => {
@@ -68,7 +69,9 @@ export function ScenePreview({ page, name }: { page: PublicPage; name: string })
   }, [shader]);
   useEffect(() => {
     const ready = (e: MessageEvent) => {
-      if (e.data === "space-ready" && e.source === frame.current?.contentWindow) frame.current?.contentWindow?.postMessage({ scene: { ...JSON.parse(built), shader: now.current } }, "*");
+      if (e.data !== "space-ready" || e.source !== frame.current?.contentWindow) return;
+      const scene = JSON.parse(built);
+      void (scene.pets.length ? petSkins() : Promise.resolve({})).then((pet_skins) => frame.current?.contentWindow?.postMessage({ scene: { ...scene, shader: now.current, pet_skins } }, "*"));
     };
     window.addEventListener("message", ready);
     return () => window.removeEventListener("message", ready);
