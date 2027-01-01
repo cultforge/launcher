@@ -8,7 +8,7 @@ import { Avatar, Input, Row, Segmented, Slider, Switch, Tabs } from "@/component
 import { Modal, ModalHeader } from "@/components/ui/Overlay";
 import { cn } from "@/lib/cn";
 import { profileUrl } from "@/lib/profileUrl";
-import { MOTES, PAGE, PLATFORMS, POSES, SECTIONS, STATS, useProfile, type PublicPage, type Section } from "@/stores/profile";
+import { MOTES, MUSIC, PAGE, PETS, PLATFORMS, POSES, SECTIONS, STATS, useProfile, type PublicPage, type Section } from "@/stores/profile";
 import { useSocial } from "@/stores/social";
 import { useStanding } from "@/stores/standing";
 
@@ -18,9 +18,11 @@ const BLOCK: Record<PublicPage["platform"], [string, string]> = {
   netherrack: ["Netherrack", "#7c3434"], endstone: ["End stone", "#dfe0a5"], amethyst: ["Amethyst", "#8a63c9"], obsidian: ["Obsidian", "#1f1830"], none: ["None", "transparent"],
 };
 const MOTE = { room: "Room sparks", embers: "Embers", snow: "Snow", petals: "Petals", fireflies: "Fireflies", none: "None" } as const;
-const SECTION: Record<Section, string> = { medals: "Achievements", stats: "Stats", chest: "Chest", squad: "Squad", journal: "Journal" };
+const SECTION: Record<Section, string> = { medals: "Achievements", stats: "Stats", chest: "Chest", squad: "Squad", journal: "Journal", worlds: "Worlds" };
+const PET: Record<PublicPage["pet"], string> = { none: "None", cat: "Cat", wolf: "Wolf", fox: "Fox", slime: "Slime", bee: "Bee", chicken: "Chicken" };
+const TUNE: Record<PublicPage["music"], string> = { calm: "Calm", adventure: "Adventure", spooky: "Spooky", none: "None" };
 const STAT: Record<(typeof STATS)[number], string> = { playtime_seconds: "Time played", distance_m: "Distance travelled", blocks_mined: "Blocks mined", items_crafted: "Items crafted", mob_kills: "Mobs defeated", deaths: "Deaths" };
-const DETAILS: [string, string][] = [["title", "Title"], ["bio", "Bio"], ["since", "Join date"], ["pins", "Featured achievements"], ["score", "Score"], ["rank", "World rank"], ["tier", "Tier"], ["count", "Achievement count"], ["servers", "Servers you play on"], ["unlocks", "Latest unlocks"]];
+const DETAILS: [string, string][] = [["title", "Title"], ["bio", "Bio"], ["since", "Join date"], ["pins", "Featured achievements"], ["score", "Score"], ["rank", "World rank"], ["tier", "Tier"], ["level", "Level from your worlds"], ["ranks", "Places per category"], ["guilds", "Guilds and your place in them"], ["count", "Achievement count"], ["servers", "Servers you play on"], ["unlocks", "Latest unlocks"]];
 const SQUAD_NAMES = ["Squad", "The Crew", "SMP Gang", "Duo", "Raid Party", "Homies"];
 
 type Tab = "look" | "world" | "shader" | "items" | "you" | "sections" | "achievements" | "squad" | "journal";
@@ -101,6 +103,9 @@ function Look() {
       <div className="grid grid-cols-3 gap-2">{PLATFORMS.map((x) => <Pick key={x} on={p.platform === x} onClick={() => set({ platform: x })} label={BLOCK[x][0]}><Swatch fill={BLOCK[x][1]} /></Pick>)}</div>
       <Head>Room</Head>
       <div className="grid grid-cols-4 gap-2">{(Object.keys(ROOMS) as PublicPage["room"][]).map((x) => <Pick key={x} on={p.room === x} onClick={() => set({ room: x })} label={ROOMS[x][0]}><Swatch fill={ROOMS[x][1]} /></Pick>)}</div>
+      <Head>Pet</Head>
+      <div className="grid grid-cols-4 gap-2">{PETS.map((x) => <Pick key={x} on={p.pet === x} onClick={() => set({ pet: x })} label={PET[x]} />)}</div>
+      {p.pet !== "none" && <Row title="Its name" hint="It follows you when you visit others"><Input aria-label="Name of your pet" value={p.pet_name} maxLength={16} placeholder={PET[p.pet]} onChange={(e) => set({ pet_name: e.target.value })} wrapClassName="w-44" /></Row>}
       <Head>Floating in the air</Head>
       <div className="grid grid-cols-3 gap-2">{MOTES.map((x) => <Pick key={x} on={p.motes === x} onClick={() => set({ motes: x })} label={MOTE[x]} />)}</div>
       <Head>Light and colour</Head>
@@ -109,6 +114,11 @@ function Look() {
       <Amount title="Glow" value={p.glow} onChange={(glow) => set({ glow })} />
       <Amount title="Amount in the air" value={p.motes_amount} onChange={(motes_amount) => set({ motes_amount })} />
       <Toggle title="Light ring" hint="Sparks that circle your block" on={p.ring} set={(ring) => set({ ring })} />
+      <Head>For visitors</Head>
+      <Row title="Music" hint="Plays when they press Music">
+        <Segmented value={p.music} onChange={(music) => set({ music })} options={MUSIC.map((m) => ({ value: m, label: TUNE[m] }))} />
+      </Row>
+      <Toggle title="Hidden gems" hint="Five to find in every world they explore" on={p.gems} set={(gems) => set({ gems })} />
       <Head>Camera</Head>
       <Amount title="Closeness" value={p.zoom} onChange={(zoom) => set({ zoom })} />
       <Amount title="Angle" hint="Which side of you visitors see first" value={p.angle} min={-180} max={180} onChange={(angle) => set({ angle })} />

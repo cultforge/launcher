@@ -453,6 +453,7 @@ pub fn run() {
             backups::delete_build_backup,
             world_piece::list_page_worlds,
             world_piece::read_world_piece,
+            world_piece::pick_structure,
             display::list_display_resolutions,
             launch::resolve_java,
             launch::set_java_gpu_preference,

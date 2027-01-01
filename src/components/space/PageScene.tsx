@@ -1,14 +1,14 @@
 /** The live picture of the public page in the editor, and the tabs that change its world, shader and items. */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, MapPin, RotateCcw, Save, Trash2, X } from "lucide-react";
+import { FileUp, Loader2, MapPin, RotateCcw, Save, Trash2, X } from "lucide-react";
 import { call, native } from "@/backend/tauri";
 import { Amount, Colour, Head, Pick, usePage } from "@/components/space/PageEditor";
 import { Button, IconButton } from "@/components/ui/Button";
-import { Input, Row, Segmented } from "@/components/ui/kit";
+import { Input, Row, Segmented, Switch } from "@/components/ui/kit";
 import { cn } from "@/lib/cn";
 import itemIds from "@/lib/pageItems.json";
 import { skinUrl } from "@/lib/skin";
-import { PLAIN_SHADER, TIMES, WEATHER, WORLDS, useProfile, type PublicPage, type Shader, type WorldPiece } from "@/stores/profile";
+import { MOST_WORLDS, PLAIN_SHADER, TIMES, WEATHER, WORLDS, loadWorlds, removeWorld, shareWorld, useProfile, worldPiece, type PublicPage, type Shader, type WorldFacts, type WorldPiece } from "@/stores/profile";
 import { useStanding } from "@/stores/standing";
 import { toast } from "@/stores/ui";
 
@@ -31,6 +31,15 @@ export function ScenePreview({ page, name }: { page: PublicPage; name: string })
   const skin = useProfile((s) => s.skin);
   const all = useStanding((s) => s.achievements);
   const mine = useProfile((s) => s.card?.achievements);
+  const shared = useProfile((s) => s.worlds);
+  const at = page.world === "build" ? shared?.find((w) => w.slot === page.build) : undefined;
+  const [build, setBuild] = useState<WorldPiece | null>(null);
+  useEffect(() => {
+    let gone = false;
+    if (!at) setBuild(null);
+    else worldPiece(at).then((b) => !gone && setBuild(b), () => !gone && setBuild(null));
+    return () => void (gone = true);
+  }, [at]);
   const scene = useMemo(() => {
     const won = new Set(mine?.map((a) => a.id));
     const shown = page.medals ? all.filter((a) => page.medals?.includes(a.id)).sort((a, b) => (page.medals ?? []).indexOf(a.id) - (page.medals ?? []).indexOf(b.id)) : [...all].sort((a, b) => Number(won.has(b.id)) - Number(won.has(a.id)));
@@ -41,10 +50,10 @@ export function ScenePreview({ page, name }: { page: PublicPage; name: string })
       squad: [], lines: [""], board: [], icons: {}, iconBase: PICTURES,
       medals: shown.filter((a) => page.locked || won.has(a.id)).map((a) => ({ name: a.name, icon: path(medalItem(page, a.id)), tone: TONE[a.rarity] ?? TONE.common, won: won.has(a.id) })),
       room: page.room, light: page.light, accent: page.accent, platform: page.platform, motes: page.motes, motes_amount: page.motes_amount, glow: page.glow, zoom: page.zoom, angle: page.angle, ring: page.ring, swap: page.swap,
-      held: page.held && path(page.held), props: page.props.map((x) => x && path(x)), world: page.world === "build" && !page.build ? "none" : page.world, time: page.time, weather: page.weather,
-      build: page.world === "build" && page.build ? { ...page.build, pictures: Object.fromEntries(page.build.palette.flatMap((b, i) => (KNOWN.has(path(b.split("~")[0])) ? [[i, `${PICTURES}${path(b.split("~")[0])}.png?3d`]] : []))) } : null,
+      held: page.held && path(page.held), props: page.props.map((x) => x && path(x)), pet: page.pet, pet_name: page.pet_name, world: page.world === "build" && !build ? "none" : page.world, time: page.time, weather: page.weather,
+      build: page.world === "build" && build ? { ...build, pictures: Object.fromEntries(build.palette.flatMap((b, i) => (KNOWN.has(path(b.split("~")[0])) ? [[i, `${PICTURES}${path(b.split("~")[0])}.png?3d`]] : []))) } : null,
     });
-  }, [page, name, skin, all, mine]);
+  }, [page, name, skin, all, mine, build]);
   // The scene is built anew when something in it changes, a moment after the last change; the shader's sliders work on the running one.
   const [built, setBuilt] = useState(scene);
   useEffect(() => {
@@ -69,16 +78,17 @@ export function ScenePreview({ page, name }: { page: PublicPage; name: string })
 
 /* ----------------------------------------------------------------- shader */
 
-const LOOKS: [string, Partial<Shader>][] = [
+/** The same list as `cultLooks` in public/space/world.js, which visitors pick from (scripts/space-looks.test.mjs compares them). The time of day goes with the look. */
+const LOOKS: [string, Partial<Shader>, PublicPage["time"]?][] = [
   ["None", {}],
-  ["Cinematic", { contrast: 25, bloom: 45, rays: 35, vignette: 45, warmth: 12, shadows: "#12304a", lights: "#ffb070", tint: 35 }],
-  ["Golden hour", { brightness: 8, warmth: 55, bloom: 50, rays: 70, saturation: 15, vignette: 25, lights: "#ffc46b", shadows: "#5a2d3a", tint: 30 }],
-  ["Moonlight", { brightness: -12, warmth: -50, saturation: -25, bloom: 40, vignette: 50, shadows: "#0a1a44", lights: "#a9c8ff", tint: 40 }],
-  ["Nether heat", { haze: 50, warmth: 45, contrast: 20, bloom: 55, vignette: 35, shadows: "#3a0a0a", lights: "#ff8a4a", tint: 30 }],
-  ["Dream", { brightness: 10, contrast: -20, bloom: 85, saturation: 20, haze: 12, lights: "#ffc8ec", shadows: "#4a3a80", tint: 35 }],
-  ["Retro", { pixels: 55, lines: 40, split: 20, saturation: 20, grain: 15, bloom: 20 }],
-  ["VHS", { split: 70, lines: 55, grain: 45, saturation: -15, contrast: 10, haze: 8, vignette: 40 }],
-  ["Noir", { saturation: -100, contrast: 45, vignette: 65, grain: 35, bloom: 25 }],
+  ["Cinematic", { brightness: -6, contrast: 40, bloom: 60, rays: 45, vignette: 65, saturation: -8, warmth: 10, shadows: "#0b3a52", lights: "#ff9d52", tint: 62 }, "sunset"],
+  ["Golden hour", { brightness: 14, warmth: 85, bloom: 65, rays: 90, saturation: 25, vignette: 25, lights: "#ffb13d", shadows: "#6a2f2a", tint: 52 }, "sunset"],
+  ["Moonlight", { brightness: -14, warmth: -75, saturation: -30, bloom: 55, rays: 30, vignette: 55, shadows: "#0a1f5c", lights: "#9cc4ff", tint: 62 }, "night"],
+  ["Nether heat", { haze: 60, warmth: 70, contrast: 28, bloom: 65, vignette: 45, shadows: "#4d0a06", lights: "#ff6a2a", tint: 58 }, "sunset"],
+  ["Dream", { brightness: 4, contrast: -22, bloom: 75, saturation: 30, haze: 14, lights: "#ffb0e6", shadows: "#5a3fa8", tint: 55 }, "day"],
+  ["Retro", { pixels: 62, lines: 50, split: 25, saturation: 35, grain: 15, contrast: 15, bloom: 20 }],
+  ["VHS", { split: 85, lines: 65, grain: 60, saturation: -20, contrast: 12, haze: 12, vignette: 45 }],
+  ["Noir", { brightness: -14, saturation: -100, contrast: 55, vignette: 75, grain: 45, bloom: 20 }],
 ];
 const SLIDERS: [string, [keyof typeof PLAIN_SHADER, string, string][]][] = [
   ["Light", [["brightness", "Brightness", ""], ["bloom", "Bloom", "Bright things glow"], ["rays", "Light rays", "From the sun, or the glow behind you"]]],
@@ -102,7 +112,7 @@ export function ShaderTab() {
   return (
     <>
       <Head>Start from</Head>
-      <div className="grid grid-cols-3 gap-2">{LOOKS.map(([n, v]) => <Pick key={n} on={same(p.shader, v)} onClick={() => set({ shader: { ...v, name: "" } })} label={n} />)}</div>
+      <div className="grid grid-cols-3 gap-2">{LOOKS.map(([n, v, time]) => <Pick key={n} on={same(p.shader, v)} onClick={() => set({ shader: { ...v, name: "" }, ...(time && { time }) })} label={n} />)}</div>
       {p.shaders.length > 0 && (
         <>
           <Head>My shaders</Head>
@@ -220,6 +230,8 @@ interface SavedWorld {
   name: string;
   dimension: string;
   at: [number, number, number];
+  seed: string;
+  facts: WorldFacts;
 }
 const keyOf = (w: SavedWorld) => `${w.build_id}/${w.world}`;
 
@@ -230,12 +242,21 @@ function OwnBuild() {
   const [at, setAt] = useState<string[]>(["0", "64", "0"]);
   const [radius, setRadius] = useState<"12" | "18" | "24">("18");
   const [busy, setBusy] = useState(false);
+  const [name, setName] = useState("");
+  const [withSeed, setWithSeed] = useState(false);
+  const [withFacts, setWithFacts] = useState(true);
+  const shared = useProfile((s) => s.worlds);
+  const full = (shared?.length ?? 0) >= MOST_WORLDS;
   const pickWorld = (w: SavedWorld | undefined) => {
     setKey(w ? keyOf(w) : "");
-    if (w) setAt(w.at.map(String));
+    if (w) {
+      setAt(w.at.map(String));
+      setName(w.name.slice(0, 40));
+    }
   };
   useEffect(() => {
     if (!native) return;
+    void loadWorlds().catch(() => toast({ title: "Your shared worlds couldn't be loaded", tone: "bad" }));
     let gone = false;
     call<SavedWorld[]>("list_page_worlds").then(
       (list) => {
@@ -249,42 +270,64 @@ function OwnBuild() {
   }, []);
   const world = worlds?.find((w) => keyOf(w) === key);
   const spot = at.map(Number);
-  const cut = async () => {
-    if (!world) return;
+  const share = async (make: () => Promise<Parameters<typeof shareWorld>[0] | null>) => {
     setBusy(true);
     try {
-      const piece = await call<WorldPiece>("read_world_piece", { buildId: world.build_id, world: world.world, dimension: world.dimension, at: spot, radius: Number(radius) });
-      if (piece.blocks.length > 200_000) throw new Error("This spot has too many different blocks. Try a smaller size.");
-      set({ build: { ...piece, name: "" }, world: "build" });
+      const made = await make();
+      if (made && made.piece.blocks.length > 200_000) throw new Error("There are too many different blocks. Try a smaller size.");
+      if (made) {
+        const slot = await shareWorld(made);
+        set({ build: slot, world: "build" });
+        toast({ title: `${made.name} is on your page`, body: "Visitors can walk in it. You stand in it now.", tone: "ok" });
+      }
     } catch (e) {
-      toast({ title: "That spot couldn't be used", body: e instanceof Error ? e.message : undefined, tone: "bad" });
+      toast({ title: "That couldn't be shared", body: e instanceof Error ? e.message : typeof e === "string" ? e : undefined, tone: "bad" });
     }
     setBusy(false);
   };
+  const cut = () =>
+    share(async () => {
+      if (!world) return null;
+      const piece = await call<WorldPiece>("read_world_piece", { buildId: world.build_id, world: world.world, dimension: world.dimension, at: spot, radius: Number(radius) });
+      return { name: name.trim(), seed: withSeed ? world.seed : "", facts: withFacts ? world.facts : null, piece };
+    });
+  const pickFile = () =>
+    share(async () => {
+      const s = await call<{ name: string; piece: WorldPiece } | null>("pick_structure");
+      return s && { name: s.name.trim().slice(0, 40) || "Structure", seed: "", facts: null, piece: s.piece };
+    });
+  const remove = (slot: number) => removeWorld(slot).catch((e: unknown) => toast({ title: "That world couldn't be removed", body: e instanceof Error ? e.message : undefined, tone: "bad" }));
   return (
     <>
-      <Head>Your own build</Head>
-      <p className="text-[12.5px] leading-relaxed text-fg-3">Stand in a piece of one of your worlds. Visitors see its blocks. Coordinates, signs and what's in your chests are never sent, and ores and closed rooms are filled with stone.</p>
-      {p.build && (
-        <div className="mt-3 flex items-center gap-2">
+      <Head>Worlds visitors can walk in, {shared?.length ?? 0} of {MOST_WORLDS}</Head>
+      <p className="text-[12.5px] leading-relaxed text-fg-3">Share a piece of any world you play, or a structure file. Coordinates, signs and what's in your chests are never sent, and ores and closed rooms are filled with stone.</p>
+      {shared?.map((w) => (
+        <div key={w.slot} className="mt-2 flex items-center gap-2">
           <div className="flex-1">
-            <Pick on={p.world === "build"} onClick={() => set({ world: "build" })} label={`My build, ${p.build.size[0]} × ${p.build.size[2]} blocks`} wide />
+            <Pick on={p.world === "build" && p.build === w.slot} onClick={() => set({ world: "build", build: w.slot })} label={`${w.name}, ${w.size[0]} × ${w.size[2]} blocks${w.seed ? ", with seed" : ""}`} wide />
           </div>
-          <IconButton size="sm" label="Remove my build from the page" onClick={() => set({ build: null, ...(p.world === "build" && { world: "none" as const }) })}>
+          <IconButton size="sm" label={`Remove ${w.name} from the page`} onClick={() => void remove(w.slot)}>
             <Trash2 className="size-3.5" />
           </IconButton>
         </div>
-      )}
+      ))}
+      <Head>Add one</Head>
+      <Button size="sm" variant="secondary" icon={<FileUp className="size-3.5" />} disabled={!native || busy || full || shared === null} onClick={() => void pickFile()}>
+        Structure file (.nbt, .schem)
+      </Button>
       {worlds === null ? (
         <p className="mt-3 text-[12.5px] text-fg-3">{native ? "Looking for your worlds…" : "Your worlds show in the desktop app."}</p>
       ) : !worlds.length ? (
         <p className="mt-3 text-[12.5px] text-fg-3">No worlds yet. Play a single-player world in one of your builds first.</p>
       ) : (
-        <>
+        <div className="mt-3">
           <Row title="World">
             <select aria-label="World" value={key} onChange={(e) => pickWorld(worlds.find((w) => keyOf(w) === e.target.value))} className="h-9 w-64 rounded-[10px] border border-line bg-ink-2 px-2 text-[13px] outline-none focus:border-accent/60">
               {worlds.map((w) => <option key={keyOf(w)} value={keyOf(w)}>{`${w.name} (${w.build_id})`}</option>)}
             </select>
+          </Row>
+          <Row title="Name on your page">
+            <Input aria-label="Name on your page" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} wrapClassName="w-64" />
           </Row>
           <Row title="Spot" hint="X, Y and Z. It starts where you last stood; press F3 in the game to read others.">
             {["X", "Y", "Z"].map((axis, i) => <Input key={axis} aria-label={axis} inputMode="numeric" value={at[i]} onChange={(e) => setAt(at.map((v, k) => (k === i ? e.target.value : v)))} wrapClassName="w-20" />)}
@@ -292,12 +335,18 @@ function OwnBuild() {
           <Row title="Size">
             <Segmented value={radius} onChange={setRadius} options={[{ value: "12", label: "25 blocks" }, { value: "18", label: "37 blocks" }, { value: "24", label: "49 blocks" }]} />
           </Row>
+          <Row title="Show my level and stats there" hint={world ? `Level ${world.facts.level}, ${world.facts.mined.toLocaleString()} blocks mined` : undefined}>
+            <Switch label="Show my level and stats there" checked={withFacts} onChange={setWithFacts} />
+          </Row>
+          <Row title="Show the seed" hint="Anyone who has it can make the same world and find places near your base.">
+            <Switch label="Show the seed" checked={withSeed} onChange={setWithSeed} />
+          </Row>
           <div className="mt-3">
-            <Button size="sm" variant="primary" icon={busy ? <Loader2 className="size-3.5 animate-spin" /> : <MapPin className="size-3.5" />} disabled={busy || !world || spot.some((n) => !Number.isInteger(n)) || at.some((v) => !v.trim())} onClick={() => void cut()}>
-              Put me there
+            <Button size="sm" variant="primary" icon={busy ? <Loader2 className="size-3.5 animate-spin" /> : <MapPin className="size-3.5" />} disabled={busy || full || shared === null || !world || !name.trim() || spot.some((n) => !Number.isInteger(n)) || at.some((v) => !v.trim())} onClick={() => void cut()}>
+              Share this world
             </Button>
           </div>
-        </>
+        </div>
       )}
     </>
   );

@@ -41,10 +41,12 @@ export const POSES = ["stand", "wave", "walk", "sit", "cheer", "point"] as const
 export type Pose = (typeof POSES)[number];
 export const PLATFORMS = ["grass", "snow", "sand", "stone", "netherrack", "endstone", "amethyst", "obsidian", "none"] as const;
 export const MOTES = ["room", "embers", "snow", "petals", "fireflies", "none"] as const;
-export const SECTIONS = ["medals", "stats", "chest", "squad", "journal"] as const;
+export const SECTIONS = ["medals", "stats", "chest", "squad", "journal", "worlds"] as const;
 export const STATS = ["playtime_seconds", "distance_m", "blocks_mined", "items_crafted", "mob_kills", "deaths"] as const;
 export type Section = (typeof SECTIONS)[number];
 
+export const PETS = ["none", "cat", "wolf", "fox", "slime", "bee", "chicken"] as const;
+export const MUSIC = ["calm", "adventure", "spooky", "none"] as const;
 export const WORLDS = ["none", "cherry", "nether", "end", "snow", "beach"] as const;
 export const TIMES = ["sunset", "day", "night", "cycle"] as const;
 export const WEATHER = ["clear", "rain", "snow"] as const;
@@ -73,12 +75,34 @@ export const PLAIN_SHADER: Shader = { brightness: 0, contrast: 0, saturation: 0,
 
 /** A piece of one of the player's worlds, cut by `read_world_piece`. */
 export interface WorldPiece {
-  name?: string;
   size: [number, number, number];
   at: [number, number, number];
   palette: string[];
   blocks: string;
 }
+
+/** What the save says about the player; only shown, never scored. */
+export interface WorldFacts {
+  level: number;
+  hours: number;
+  mined: number;
+  crafted: number;
+  mobs: number;
+  deaths: number;
+  km: number;
+  top: { item: string; count: number }[];
+}
+
+/** A world visitors of the page can walk in; its blocks are a `WorldPiece`. */
+export interface SharedWorld {
+  slot: number;
+  version: string;
+  name: string;
+  seed: string;
+  facts: WorldFacts | null;
+  size: [number, number, number];
+}
+export const MOST_WORLDS = 7;
 
 export interface JournalEntry {
   title: string;
@@ -122,7 +146,13 @@ export interface PublicPage {
   world: (typeof WORLDS)[number] | "build";
   time: (typeof TIMES)[number];
   weather: (typeof WEATHER)[number];
-  build: WorldPiece | null;
+  /** The `SharedWorld` the player stands in when `world` is "build". */
+  build: number | null;
+  pet: (typeof PETS)[number];
+  pet_name: string;
+  music: (typeof MUSIC)[number];
+  /** Five gems hidden in every world, for visitors to find. */
+  gems: boolean;
   shader: Partial<Shader>;
   /** The player's own shaders, to pick from. */
   shaders: Partial<Shader>[];
@@ -132,7 +162,7 @@ export interface PublicPage {
 export const PAGE: PublicPage = {
   pose: "wave", room: "night", light: "", accent: "", platform: "grass", motes: "room", motes_amount: 50, glow: 50, zoom: 50, angle: 0, ring: true, name_size: "m", swap: false,
   bio: "", greetings: [], hide: [], sections: [...SECTIONS], names: {}, medals: null, locked: true, stats: null, squad: [], journal: [],
-  medal_items: {}, held: "", props: [], world: "none", time: "sunset", weather: "clear", build: null, shader: {}, shaders: [], skin: null,
+  medal_items: {}, held: "", props: [], world: "none", time: "sunset", weather: "clear", build: null, pet: "none", pet_name: "", music: "calm", gems: true, shader: {}, shaders: [], skin: null,
 };
 
 interface ProfileState {
@@ -151,6 +181,8 @@ interface ProfileState {
   /** Changed here and not on the server yet. */
   unsent: (keyof PublicPage)[];
   setPage: (change: Partial<PublicPage>) => void;
+  /** The worlds on the page, as the server has them; null until they are read. */
+  worlds: SharedWorld[] | null;
   setShowcase: (ids: string[]) => void;
   setBio: (bio: string) => void;
   setRoom: (r: ProfileState["room"]) => void;
@@ -195,6 +227,7 @@ export const useProfile = create<ProfileState>()(
       page: {},
       pageOf: "",
       unsent: [],
+      worlds: null,
       setPage: (change) => {
         const keys = Object.keys(change) as (keyof PublicPage)[];
         set((s) => ({ page: { ...s.page, ...change }, unsent: [...new Set([...s.unsent, ...keys])], ...(change.room && { room: change.room }), ...(change.bio !== undefined && { bio: change.bio }) }));
@@ -274,7 +307,44 @@ async function loadMyPage(): Promise<void> {
   else void sendPage();
 }
 
+const pieces = new Map<string, WorldPiece>(); // blocks of shared worlds, for the preview
+const listWorlds = (raw: unknown) => useProfile.setState({ worlds: sc.listOf<SharedWorld>(raw) });
+
+export async function loadWorlds(): Promise<void> {
+  if (!native) return;
+  const id = useSocial.getState().me.id;
+  const raw = await sc.send("api", "list_my_space_worlds");
+  if (useSocial.getState().me.id === id) listWorlds(raw);
+}
+
+/** Put a world on the page, in the first free place. Returns that place. */
+export async function shareWorld(world: { name: string; seed: string; facts: WorldFacts | null; piece: WorldPiece }): Promise<number> {
+  const taken = new Set((useProfile.getState().worlds ?? []).map((w) => w.slot));
+  const slot = Array.from({ length: MOST_WORLDS }, (_, i) => i + 1).find((n) => !taken.has(n));
+  if (!slot) throw new Error(`You can show ${MOST_WORLDS} worlds. Remove one first.`);
+  const { piece, ...about } = world;
+  listWorlds(await sc.mutate("api", "share_my_space_world", { slot, ...about, ...piece }, "PUT"));
+  const now = useProfile.getState().worlds?.find((w) => w.slot === slot);
+  if (now) pieces.set(`${slot}-${now.version}`, piece);
+  return slot;
+}
+
+export async function removeWorld(slot: number): Promise<void> {
+  listWorlds(await sc.mutate("api", "remove_my_space_world", { slot }, "DELETE"));
+  const { page, setPage } = useProfile.getState();
+  if (page.build === slot) setPage({ build: null, ...(page.world === "build" && { world: "none" as const }) });
+}
+
+export async function worldPiece({ slot, version }: SharedWorld): Promise<WorldPiece> {
+  const key = `${slot}-${version}`, known = pieces.get(key);
+  if (known) return known;
+  const o = sc.objOf(await sc.send("api", "get_my_space_world", { slot }), ["data"]) as unknown as WorldPiece;
+  const piece = { size: o.size, at: o.at, palette: o.palette, blocks: o.blocks };
+  pieces.set(key, piece);
+  return piece;
+}
+
 export function startProfile() {
   if (!native) return;
-  onSession({ signedIn: () => void Promise.all([loadMyCard(), loadMyPage()]), signedOut: () => useProfile.setState({ card: null }) });
+  onSession({ signedIn: () => void Promise.all([loadMyCard(), loadMyPage(), loadWorlds().catch(() => {})]), signedOut: () => { pieces.clear(); useProfile.setState({ card: null, worlds: null }); } });
 }

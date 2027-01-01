@@ -29,7 +29,7 @@
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   const pick = (a) => a[(rnd() * a.length) | 0];
 
-  let W = null, paint3D = null; // the world around the player, and the shader
+  let W = null, paint3D = null, play = null; // the world around the player, and the shader
   const inWorld = d.world && d.world !== "none";
 
   /* ------------------------------------------------------------- textures */
@@ -114,7 +114,8 @@
     sand: [["#dcd0a0", "#e6dbae", "#d1c492"], null], stone: [["#77777c", "#838388", "#6b6b70"], null], netherrack: [["#6b2b2b", "#7c3434", "#572121", "#8a3e3b"], null],
     endstone: [["#dfe0a5", "#e9eab3", "#cfd092"], null], amethyst: [["#8a63c9", "#9d78da", "#7450b0", "#b594ea"], null], obsidian: [["#17121f", "#1f1830", "#120e19", "#2b2140"], null],
   };
-  const DECK = 0.4, kind = d.world === "build" ? null : BLOCKS[d.platform], deck = kind ? DECK : 0;
+  const DECK = 0.4, kind = d.world === "build" ? null : BLOCKS[d.platform], home = kind ? DECK : 0;
+  let deck = home;
   let slab = null;
   if (kind) {
     const drip = Array.from({ length: 16 }, () => 3 + ((rnd() * 3) | 0)), side = kind[1] || kind[0];
@@ -128,11 +129,11 @@
     : { x: (rnd() - 0.5) * 1.3, z: (rnd() - 0.5) * 1.3, size: 0.05 + rnd() * 0.08, p: rnd(), v: 0.1 + rnd() * 0.1 }));
   bits.frustumCulled = false; bits.raycast = () => {}; scene.add(bits);
   /** Somebody in their skin and pose on a block of their own: { g, body, P, pose }. */
-  const person = (look, parent) => {
+  const person = (look, parent, bare) => {
     const tex = paint(64, () => {}), skin = new THREE.MeshLambertMaterial({ map: tex }), over = new THREE.MeshLambertMaterial({ map: tex, transparent: true, alphaTest: 0.4, side: THREE.DoubleSide });
     const g = new THREE.Group(), stand = new THREE.Group(), body = new THREE.Group(), me = { g, stand, body, pose: look.pose, P: {} };
     parent.add(g); g.add(stand); stand.add(body);
-    if (slab) box(1.5, DECK, 1.5, slab, 0, DECK / 2, 0, g);
+    if (slab && !bare) me.block = box(1.5, DECK, 1.5, slab, 0, DECK / 2, 0, g);
     const limb = (w, h, dp, u, v, grow, m) => {
       const q = new THREE.BoxGeometry(w * U + grow, h * U + grow, dp * U + grow), uv = q.attributes.uv;
       const wrap = (i, x, y, fw, fh) => [[x, y], [x + fw, y], [x, y + fh], [x + fw, y + fh]].forEach(([a, b], k) => uv.setXY(i * 4 + k, a / 64, 1 - b / 64));
@@ -185,16 +186,16 @@
     P.head.rotation.set(Math.sin(s * 0.9) * 0.05, Math.sin(s * 0.45) * 0.4, Math.sin(s * 0.6) * 0.04);
     if (hop) { set(P.ra, 0, 0, -2.5); set(P.la, 0, 0, 2.5); }
   };
+  const label = (text) => {
+    const t = paint(512, (g) => { g.fillStyle = "#fff"; g.textAlign = "center"; g.font = "600 64px Geist, sans-serif"; g.shadowColor = "#000"; g.shadowBlur = 14; g.fillText(text, 256, 280, 500); }, true);
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false, toneMapped: false, fog: false })); s.scale.set(1.9, 1.9, 1); s.raycast = () => {}; return s;
+  };
   const grip = d.look.pose === "wave" ? "la" : "ra"; // the hand that is free
   const main = person(d.look, island), hero = main.g, body = main.body;
 
   /* --------------------------------------------------------------- the squad */
   const crew = new THREE.Group(), mates = [];
   island.add(crew);
-  const label = (text) => {
-    const t = paint(512, (g) => { g.fillStyle = "#fff"; g.textAlign = "center"; g.font = "600 64px Geist, sans-serif"; g.fillText(text, 256, 280, 500); }, true);
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false, toneMapped: false })); s.scale.set(1.9, 1.9, 1); s.raycast = () => {}; return s;
-  };
   let met = false;
   const meet = () => { // built when somebody first looks
     if (met) return;
@@ -205,7 +206,7 @@
       p.g.position.set((k - (n - 1) / 2) * 2.05, 0, row ? 1.5 : d.squad.length > 4 ? -1.4 : 0);
       const tag = label(m.name); tag.position.y = deck + 2.42; p.g.add(tag);
       mates.push(p);
-      hits.push({ o: p.g, label: `Visit ${m.name}`, go: () => (location.href = m.href) });
+      hits.push({ o: p.g, label: `Visit ${m.name}`, go: () => (location.href = m.href + (window.cultPlayer?.() ? `?player=${window.cultPlayer()}` : "")) });
       p.ready.then((url) => { const f = $(`[data-mate="${i}"]`); if (f) f.style.backgroundImage = `url(${url})`; });
     });
   };
@@ -253,7 +254,12 @@
   };
   // what the player holds, and up to four things on the corners of their block
   if (d.held) thing(d.held, 0.62).then((g) => { const turn = new THREE.Group(), flat = !g.userData.mat || g.children[0].geometry.type === "PlaneGeometry"; g.rotation.y = -Math.PI / 2; turn.add(g); turn.position.set(0, -10 * U, 0.06); turn.rotation.x = d.look.pose === "cheer" ? 2.5 : 0.35; g.position.set(0, flat ? 0.2 : -0.04, flat ? 0.24 : 0.16); main.hold = turn; main.P[grip].add(turn); }, () => {});
-  d.props.forEach((name, i) => { if (name) thing(name, 0.4).then((g) => { g.position.set((i % 2 ? 1 : -1) * 0.53, deck + (/campfire$/.test(name) ? 0 : g.userData.low), i < 2 ? 0.5 : -0.5); g.rotation.y = (i % 2 ? -1 : 1) * (i < 2 ? 0.45 : -0.45); hero.add(g); }, () => {}); });
+  const corners = new THREE.Group(); hero.add(corners);
+  d.props.forEach((name, i) => { if (name) thing(name, 0.4).then((g) => { g.position.set((i % 2 ? 1 : -1) * 0.53, deck + (/campfire$/.test(name) ? 0 : g.userData.low), i < 2 ? 0.5 : -0.5); g.rotation.y = (i % 2 ? -1 : 1) * (i < 2 ? 0.45 : -0.45); corners.add(g); }, () => {}); });
+  // the pet, on a small block of its own in the void and on the ground in a world
+  const pet = d.pet && d.pet !== "none" ? window.cultPet(d.pet) : null, perch = new THREE.Group();
+  let petHop = 0;
+  if (pet) { perch.add(pet.group); island.add(perch); if (slab) pet.block = box(1, 0.3, 1, slab, 0, -0.15, 0, perch); if (d.pet_name) { const t = label(d.pet_name); t.scale.setScalar(1.5); t.position.y = 1.25; perch.add(t); } }
 
   /* ------------------------------------------------------ medals on pedestals */
   const spinning = [], podium = new THREE.Group();
@@ -296,7 +302,7 @@
   /* -------------------------------------------------------------- panels */
   const VIEW = { // yaw, pitch, distance, and what the camera looks at
     player: [(-d.angle * Math.PI) / 180, inWorld ? 0.15 : 0.11, (inWorld ? 13.4 : 11.1) - d.zoom * 0.05, [0, 1.3, 0]], squad: [0, 0.14, 7.5 + Math.min(4, d.squad.length) * 1.55, [0, 1.3, 0]], medals: [0, 0.15, 18, [0, 0.9, -3.2]], stats: [0.5, 0.1, 5.4, [-3.3, 1.4, 0.7]],
-    chest: [-0.3, 0.36, 5.2, [2.5 * near, 0.7, 0.2]], journal: [-0.15, 0.55, 4.2, [1.75, 0.95, 1.75]],
+    chest: [-0.3, 0.36, 5.2, [2.5 * near, 0.7, 0.2]], journal: [-0.15, 0.55, 4.2, [1.75, 0.95, 1.75]], worlds: [0.5, 0.3, 11, [0, 1.3, 0]],
   };
   const want = { yaw: 2.4, pitch: 0.5, dist: 19, at: new THREE.Vector3(0, 1.2, 0), shift: 0 }, now = { yaw: -1.1, pitch: 0.32, dist: 17, at: want.at.clone(), shift: 0 };
   let open = "player", touched = 0;
@@ -309,18 +315,18 @@
     const podest = medal !== undefined && hits.find((x) => x.medal === medal);
     if (podest) { const h = podest; want.at.set(h.o.position.x, 1.5, h.o.position.z); want.dist = 5.6 * far; want.yaw = Math.atan2(-h.o.position.x, 9) * -0.6; }
     for (const p of $$("[data-panel]")) p.classList.toggle("on", p.dataset.panel === id);
-    for (const b of $$(".hot button")) b.setAttribute("aria-pressed", String(b.dataset.go === id));
+    for (const b of $$(".hot [data-go]")) b.setAttribute("aria-pressed", String(b.dataset.go === id));
     document.body.classList.toggle("reading", id !== "player");
     for (const li of $$("[data-medal]")) li.classList.toggle("lit", Number(li.dataset.medal) === medal);
     if (medal !== undefined) $(`[data-medal="${medal}"]`)?.scrollIntoView({ block: "nearest" });
     touched = performance.now();
   }
-  for (const b of $$(".hot button")) b.onclick = () => show(b.dataset.go);
-  for (const b of $$("[data-close]")) b.onclick = () => { show("player"); $('.hot button[data-go="player"]').focus({ preventScroll: true }); };
+  for (const b of $$(".hot [data-go]")) b.onclick = () => show(b.dataset.go);
+  for (const b of $$("[data-close]")) b.onclick = () => { show("player"); $('.hot [data-go="player"]').focus({ preventScroll: true }); };
   for (const li of $$("[data-medal]")) li.onclick = () => show("medals", Number(li.dataset.medal));
   addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const list = $$(".hot button"), i = Number(e.key) - 1;
+    const list = $$(".hot [data-go]"), i = Number(e.key) - 1;
     if (list[i]) list[i].click();
     else if (e.key === "Escape") show("player");
     else if (e.key.toLowerCase() === "e") show(open === "chest" ? "player" : "chest");
@@ -333,10 +339,11 @@
   let moved = 0, pinch = 0, hover = null, jump = 0, sayUntil = 0, said = 0;
   const poke = () => { jump = performance.now(); say.textContent = d.lines[said++ % d.lines.length]; sayUntil = jump + 4200; };
   hits.push({ o: body, label: d.name, go: poke });
+  if (pet) hits.push({ o: pet.group, label: d.pet_name || d.pet[0].toUpperCase() + d.pet.slice(1), go: () => { petHop = performance.now(); } });
   const find = () => {
     ray.setFromCamera(mouse, cam);
     let best = null;
-    for (const h of hits) { if (h.o === body ? !hero.visible : !h.o.visible || (h.o.parent === crew && !crew.visible) || (h.o.parent === podium && !podium.visible)) continue; const r = ray.intersectObject(h.o, true)[0]; if (r && (!best || r.distance < best.r)) best = { h, r: r.distance }; }
+    for (const h of hits) { if (play?.me.on && h.o !== body && h.o !== pet?.group) continue; if (h.o === pet?.group ? !perch.visible : h.o === body ? !hero.visible : !h.o.visible || (h.o.parent === crew && !crew.visible) || (h.o.parent === podium && !podium.visible)) continue; const r = ray.intersectObject(h.o, true)[0]; if (r && (!best || r.distance < best.r)) best = { h, r: r.distance }; }
     return best?.h ?? null;
   };
   const aim = (e) => { const r = canvas.getBoundingClientRect(); mouse.set(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2); };
@@ -372,13 +379,14 @@
     if (document.hidden || lost) return;
     const t = ms / 1000, dt = Math.min(0.05, t - last); last = t;
     const k = calm ? 1 : 1 - Math.exp(-dt * 3.4);
-    const sway = !calm && open === "player" && ms - touched > 2500 ? Math.sin(t * 0.2) * 0.2 : 0;
-    const peekX = !calm && mouse.x < 2 && !fingers.size ? mouse.x : 0, peekY = peekX ? mouse.y : 0; // the camera leans with the pointer
+    if (play?.me.on) play.step(dt, t);
+    const sway = !play?.me.on && !calm && open === "player" && ms - touched > 2500 ? Math.sin(t * 0.2) * 0.2 : 0;
+    const peekX = !calm && !play?.me.on && mouse.x < 2 && !fingers.size ? mouse.x : 0, peekY = peekX ? mouse.y : 0; // the camera leans with the pointer
     now.yaw = lerp(now.yaw, want.yaw + sway + peekX * 0.1, k); now.pitch = lerp(now.pitch, want.pitch - peekY * 0.06 + (calm ? 0 : Math.sin(t * 0.17) * 0.03), k); now.dist = lerp(now.dist, want.dist * (cam.aspect < 1 && open === "player" ? 1.18 : 1), k); now.at.lerp(want.at, k); now.shift = lerp(now.shift, want.shift, k);
     cam.position.set(now.at.x + Math.sin(now.yaw) * Math.cos(now.pitch) * now.dist, now.at.y + Math.sin(now.pitch) * now.dist, now.at.z + Math.cos(now.yaw) * Math.cos(now.pitch) * now.dist);
-    const around = W && (open === "player" || !W.own);
+    const around = W && (play?.me.on || open === "player" || open === "worlds" || !W.own);
     if (around) { // like the game's own camera: come closer instead of looking through a block
-      tmpV.copy(cam.position).sub(now.at); const far = tmpV.length(), free = Math.max(2.8, clear(now.at, tmpV.normalize(), far)); // a wall is see-through from behind
+      tmpV.copy(cam.position).sub(now.at); const far = tmpV.length(), free = Math.max(play?.me.on ? 0.7 : 2.8, clear(now.at, tmpV.normalize(), far)); // a wall is see-through from behind
       reach = free < reach ? free : lerp(reach, free, 0.08); cam.position.copy(now.at).addScaledVector(tmpV, Math.min(far, reach));
     }
     cam.lookAt(now.at);
@@ -427,33 +435,65 @@
     const h = mouse.x < 2 && !fingers.size ? find() : null;
     if (h !== hover) { hover = h; canvas.style.cursor = h ? "pointer" : ""; tip.textContent = h?.label ?? ""; tip.hidden = !h; }
     if (hover) { tip.style.left = ((mouse.x + 1) / 2) * canvas.clientWidth + "px"; tip.style.top = ((1 - mouse.y) / 2) * canvas.clientHeight + "px"; }
-    hero.visible = open === "player"; crew.visible = open === "squad"; podium.visible = open === "player" || open === "medals"; board.visible = open === "stats"; chest.visible = (open === "player" && !W?.own) || open === "chest"; if (W?.own && open === "player") podium.visible = false; lectern.visible = open === "journal"; for (const g of podium.children) g.visible = open === "medals" || Math.abs(g.position.x) < 2; // one thing at a time, on black
+    if (pet) { perch.visible = hero.visible; const u = ms - petHop < 600 ? Math.sin(((ms - petHop) / 600) * Math.PI) : 0; pet.tick(s, false); pet.group.position.y = u * 0.5; if (!W) perch.position.y = 0.25 + Math.sin(s * 0.9 + 2) * 0.09; perch.rotation.y = Math.sin(s * 0.3) * 0.5 + (u ? u * 3 : 0) + (W?.own ? facing : 0.2); }
+    hero.visible = open === "player" || open === "worlds"; crew.visible = open === "squad"; podium.visible = open === "player" || open === "medals"; board.visible = open === "stats"; chest.visible = (open === "player" && !W?.own && !play?.me.on) || open === "chest"; if ((W?.own || play?.me.on) && open === "player") podium.visible = false; lectern.visible = open === "journal"; for (const g of podium.children) g.visible = open === "medals" || Math.abs(g.position.x) < 2; // one thing at a time, on black
     const talking = ms < sayUntil && open === "player"; say.hidden = !talking;
     if (talking) { const [x, y] = screen(new THREE.Vector3(0, hero.position.y + main.stand.position.y + 2.5 + body.position.y, main.stand.position.z)); say.style.left = x + "px"; say.style.top = y + "px"; }
-    ring.visible = d.ring && open === "player"; bits.visible = open !== "stats" && !around;
+    ring.visible = d.ring && open === "player" && !play?.me.on; wisp.visible = !play?.me.on; for (const g of tail) g.visible = wisp.visible; bits.visible = open !== "stats" && !around;
     if (W) {
       W.group.visible = around; if (around) W.tick(calm ? 0 : t, calm ? 0 : dt, cam);
-      halo.visible = comet.visible = !around; for (const [c] of clouds) c.visible = !around; for (const l of rims) l.intensity = around ? 0 : 30 * glowing;
+      halo.visible = comet.visible = dawn.visible = !around; for (const [c] of clouds) c.visible = !around; for (const l of rims) l.intensity = around ? 0 : 30 * glowing;
       key.intensity = around ? 30 : 340; face.intensity = around ? 0.35 : 0.95; lamp.intensity = around ? 1.5 : 5;
       scene.fog.near = around ? 24 : 19; scene.fog.far = around ? 64 : 38; if (around) scene.fog.color.copy(W.sky()); else scene.fog.color.set("#000");
       if (around) for (const p of stars) p.material.opacity *= W.stars();
     }
     gl.shadowMap.needsUpdate = !around || frames++ % 3 === 0; // a whole world casts shadows, so less often
-    if (paint3D?.on) paint3D.render(scene, cam, calm ? 0 : t, around ? W.sunAt() : halo.position); else gl.render(scene, cam);
+    shade(t, around);
   }
+  const shade = (t, around) => {
+    if (paint3D?.on) paint3D.render(scene, cam, calm ? 0 : t, around ? W.sunAt() : halo.position); else gl.render(scene, cam);
+  };
 
-  if (inWorld) try { W = await window.cultWorld(d, scene); key.castShadow = false; document.body.classList.add("world");
-    if (W.own) { // face the side with the most room
+  /** Puts somebody's world around them: the one they chose, or another they share. */
+  const blocks = async (b) => { if (typeof b !== "string") return b; const r = await fetch(b); if (!r.ok) throw new Error("no world"); return r.json(); };
+  const settle = async (world, piece) => {
+    const next = world && world !== "none" ? await window.cultWorld({ ...d, world, build: piece && (await blocks(piece)), get time() { return d.time; } }, scene) : null;
+    W?.drop(); W = next; facing = 0; VIEW.player[0] = (-d.angle * Math.PI) / 180; reach = 99;
+    key.castShadow = !W; document.body.classList.toggle("world", !!W);
+    deck = W?.own ? 0 : home; corners.position.y = deck - home; if (main.block) main.block.visible = !W?.own;
+    if (W) { hero.position.y = 0; hero.rotation.set(0, 0, 0); } else { halo.visible = comet.visible = true; for (const [c] of clouds) c.visible = true; for (const l of rims) l.intensity = 30 * glowing; key.intensity = 340; face.intensity = 0.95; lamp.intensity = 5; scene.fog.near = 19; scene.fog.far = 38; scene.fog.color.set("#000"); }
+    if (W?.own) { // face the side with the most room
       const from = new THREE.Vector3(0, 1.3, 0), room = (a) => clear(from, tmpV.set(Math.sin(a) * 0.98, 0.17, Math.cos(a) * 0.98), 12) - Math.abs(a) * 0.3;
       facing = Array.from({ length: 24 }, (_, i) => ((i - 12) / 12) * Math.PI).reduce((a, b) => (room(b) > room(a) ? b : a), 0); VIEW.player[0] += facing;
-    } } catch { W = null; } // an unreadable build: the void
-  if (d.shader || d.preview) { paint3D = window.cultLook(gl); paint3D.set(d.shader); }
-  if (d.preview) addEventListener("message", (e) => { if (e.source === parent && e.data?.shader) paint3D.set(e.data.shader); }); // the sliders in the launcher
+    }
+    if (pet) { const a = facing - 1.25 * near, x = Math.sin(a) * 1.5, z = Math.cos(a) * 1.5; perch.position.set(x, W ? W.floor(x, 1.2, z) : 0.25, z); if (pet.block) pet.block.visible = !W; }
+  };
+  try { await settle(d.world, d.build); } catch { d.world = "none"; await settle("none"); } // an unreadable build: the void
+  // in the void there is no sun, so the look lights the player itself
+  const dawn = glow("#fff", 7, 0); dawn.position.set(-3.4, 3.6, -9); dawn.material.toneMapped = false; island.add(dawn);
+  const own = { light: key.color.clone(), rim: new THREE.Color(room.rim) };
+  const relight = (v) => {
+    const k = v?.lights ? Math.min(1, (v.tint || 0) / 60) : 0, c = new THREE.Color(v?.lights || "#fff");
+    key.color.copy(own.light).lerp(c, k * 0.75); for (const l of rims) l.color.copy(own.rim).lerp(c, k); for (const s of [halo, ...clouds.map((x) => x[0])]) s.material.color.copy(own.rim).lerp(c, k);
+    dawn.material.color.copy(c).multiplyScalar(2.4); dawn.material.opacity = (v?.rays || 0) / 160;
+  };
+  if (d.shader || d.preview) { paint3D = window.cultLook(gl); paint3D.set(d.shader); relight(d.shader); }
+  if (d.preview) addEventListener("message", (e) => { if (e.source === parent && e.data?.shader) { paint3D.set(e.data.shader); relight(e.data.shader); } }); // the sliders in the launcher
   main.ready.then((url) => {
     $("main").style.setProperty("--skin", `url(${url})`); // also for a head drawn here
     document.body.classList.add("live");
     size(); show("player"); if (calm || d.preview) Object.assign(now, { yaw: want.yaw, pitch: want.pitch, dist: want.dist });
     if (!d.preview) setTimeout(() => { if (open === "player") poke(); }, 2600);
     requestAnimationFrame(frame);
+    if (d.preview || !window.cultPlay) return;
+    d.ownTime = d.time;
+    play = window.cultPlay({
+      d, scene, cam, canvas, want, now, person, strike, label, glow, line, show, world: () => W, facing: () => facing,
+      async enter(slot) { const w = d.worlds.find((x) => x.slot === slot); if (w) { await settle("build", w.piece || w.url); away = true; } else if (!W) throw new Error("no world"); Object.assign(cam, { near: 0.1 }); cam.fov = narrow() ? 68 : 58; cam.updateProjectionMatrix(); return w?.name || d.place || { cherry: "Cherry grove", nether: "The Nether", end: "The End", snow: "Snowy forest", beach: "Beach" }[d.world] || "World"; },
+      leave() { const back = () => { size(); show("player"); }; if (away) { away = false; settle(d.world, d.build).then(back, back); } else back(); },
+      look(values, time) { paint3D ??= window.cultLook(gl); paint3D.set(values); relight(values); d.time = time; },
+      draw() { shade(last, W && (play.me.on || open === "player" || !W.own)); },
+    });
   });
+  let away = false;
 })();

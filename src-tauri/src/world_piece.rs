@@ -22,6 +22,40 @@ pub struct WorldInfo {
     /// Where the player left the world, or its spawn.
     at: [i32; 3],
     played_ms: u64,
+    seed: String,
+    facts: Facts,
+}
+
+/// What the save says about the player in it. Shown on their page, never used for scores.
+#[derive(Serialize, Default, PartialEq, Debug)]
+pub struct Facts {
+    level: i32,
+    hours: u64,
+    mined: u64,
+    crafted: u64,
+    mobs: u64,
+    deaths: u64,
+    km: u64,
+    top: Vec<TopItem>,
+}
+#[derive(Serialize, PartialEq, Debug)]
+pub struct TopItem {
+    item: String,
+    count: u64,
+}
+
+/// The save's stats file (the longest played one, for a world shared with others).
+fn facts(dir: &Path, level: i32) -> Facts {
+    let sum = |v: &serde_json::Value, k: &str| v["stats"][k].as_object().into_iter().flatten().filter_map(|(_, n)| n.as_u64()).sum::<u64>();
+    let custom = |v: &serde_json::Value, k: &str| v["stats"]["minecraft:custom"][format!("minecraft:{k}")].as_u64().unwrap_or(0);
+    let played = |v: &serde_json::Value| custom(v, "play_time").max(custom(v, "play_one_minute"));
+    let best = fs::read_dir(dir.join("stats")).into_iter().flatten().flatten().take(64).filter_map(|e| serde_json::from_slice::<serde_json::Value>(&fs::read(e.path()).ok()?).ok()).max_by_key(played);
+    let Some(v) = best else { return Facts { level, ..Default::default() } };
+    let cm: u64 = v["stats"]["minecraft:custom"].as_object().into_iter().flatten().filter(|(k, _)| k.ends_with("_one_cm")).filter_map(|(_, n)| n.as_u64()).sum();
+    let mut top: Vec<TopItem> = v["stats"]["minecraft:mined"].as_object().into_iter().flatten().filter_map(|(k, n)| Some(TopItem { item: k.clone(), count: n.as_u64()? })).collect();
+    top.sort_by_key(|t| std::cmp::Reverse(t.count));
+    top.truncate(6);
+    Facts { level, hours: played(&v) / 72_000, mined: sum(&v, "minecraft:mined"), crafted: sum(&v, "minecraft:crafted"), mobs: custom(&v, "mob_kills"), deaths: custom(&v, "deaths"), km: cm / 100_000, top }
 }
 
 #[derive(Serialize)]
@@ -157,7 +191,16 @@ fn info(build_id: &str, dir: &Path) -> Option<WorldInfo> {
     };
     let mut dimension = "minecraft:overworld".to_string();
     let mut at = [number(data.get("SpawnX")).unwrap_or(0), number(data.get("SpawnY")).unwrap_or(64), number(data.get("SpawnZ")).unwrap_or(0)];
+    let whole = |v: Option<&Value>| match v { Some(Value::Long(n)) => Some(n.to_string()), _ => None };
+    let seed = match data.get("WorldGenSettings") {
+        Some(Value::Compound(g)) => whole(g.get("seed")),
+        _ => None,
+    }
+    .or_else(|| whole(data.get("RandomSeed")))
+    .unwrap_or_default(); // as text: JavaScript rounds numbers this big
+    let mut level = 0;
     if let Some(Value::Compound(p)) = data.get("Player") {
+        level = number(p.get("XpLevel")).unwrap_or(0).clamp(0, 100_000);
         if let Some(Value::List(pos)) = p.get("Pos") {
             if let (Some(x), Some(y), Some(z)) = (number(pos.first()), number(pos.get(1)), number(pos.get(2))) {
                 at = [x, y, z];
@@ -174,7 +217,7 @@ fn info(build_id: &str, dir: &Path) -> Option<WorldInfo> {
         Some(Value::Long(n)) => (*n).max(0) as u64,
         _ => 0,
     };
-    Some(WorldInfo { build_id: build_id.into(), world, name, dimension, at, played_ms })
+    Some(WorldInfo { build_id: build_id.into(), world, name, dimension, at, played_ms, seed, facts: facts(dir, level) })
 }
 
 fn read_chunk(regions: &Path, cx: i32, cz: i32) -> Result<Option<Chunk>, String> {
@@ -274,18 +317,23 @@ fn cut(regions: &Path, [x, y, z]: [i32; 3], radius: i32) -> Result<WorldPiece, S
     if !found {
         return Err("There are no blocks at that spot. Worlds from before Minecraft 1.13 can't be read.".into());
     }
+    pack(&names, &cells, [w, h, w], [radius as usize, BELOW as usize, radius as usize])
+}
+
+/// Blocks as the page takes them: what nobody can see becomes stone, what is left gets a palette.
+fn pack(names: &[String], cells: &[usize], [w, h, l]: [usize; 3], [ax, ay, az]: [usize; 3]) -> Result<WorldPiece, String> {
+    let at = |x: usize, y: usize, z: usize| (y * l + z) * w + x;
     // what nobody can see: no ores, no hidden rooms, and a much smaller file
     let solid: Vec<bool> = names.iter().map(|n| hides(n)).collect();
     let mut seen = vec![false; cells.len()];
     // air is only "seen" when it connects to the sky or to the player, so closed rooms elsewhere are filled in too
     let mut todo: Vec<(usize, usize, usize)> = Vec::new();
-    for z in 0..w {
+    for z in 0..l {
         for x in 0..w {
             todo.push((x, h - 1, z));
         }
     }
-    let (r, b) = (radius as usize, BELOW as usize);
-    todo.extend([(r, b, r), (r, b + 1, r)]);
+    todo.extend([(ax, ay, az), (ax, (ay + 1).min(h - 1), az)]);
     while let Some((x, y, z)) = todo.pop() {
         let i = at(x, y, z);
         if seen[i] {
@@ -300,7 +348,7 @@ fn cut(regions: &Path, [x, y, z]: [i32; 3], radius: i32) -> Result<WorldPiece, S
         if z > 0 { todo.push((x, y, z - 1)); }
         if x + 1 < w { todo.push((x + 1, y, z)); }
         if y + 1 < h { todo.push((x, y + 1, z)); }
-        if z + 1 < w { todo.push((x, y, z + 1)); }
+        if z + 1 < l { todo.push((x, y, z + 1)); }
     }
     // keep what is left in use, most common first; the page takes 256 kinds
     let mut count = vec![0usize; names.len()];
@@ -325,7 +373,104 @@ fn cut(regions: &Path, [x, y, z]: [i32; 3], radius: i32) -> Result<WorldPiece, S
     let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
     z.write_all(&bytes).map_err(|e| e.to_string())?;
     let blocks = base64::engine::general_purpose::STANDARD.encode(z.finish().map_err(|e| e.to_string())?);
-    Ok(WorldPiece { size: [side, HEIGHT, side], at: [radius, BELOW, radius], palette, blocks })
+    Ok(WorldPiece { size: [w, h, l].map(|n| n as i32), at: [ax, ay, az].map(|n| n as i32), palette, blocks })
+}
+
+#[derive(Serialize)]
+pub struct Structure {
+    name: String,
+    piece: WorldPiece,
+}
+
+/// A saved structure (.nbt from structure blocks and Create, .schem from WorldEdit) on a lawn, with room to walk around it.
+fn structure(raw: &[u8]) -> Result<WorldPiece, String> {
+    const M: usize = 5; // lawn around it
+    let bad = || "This file isn't a structure CultForge can read".to_string();
+    let Value::Compound(mut root) = fastnbt::from_bytes::<Value>(raw).map_err(|_| bad())? else { return Err(bad()) };
+    if let Some(Value::Compound(inner)) = root.remove("Schematic") {
+        root = inner;
+    }
+    let side = |v: Option<&Value>| match v { Some(Value::Short(n)) => usize::try_from(*n).ok(), Some(Value::Int(n)) => usize::try_from(*n).ok(), _ => None };
+    let mut names = vec!["minecraft:air".to_string(), "minecraft:grass_block".to_string(), "minecraft:dirt".to_string()];
+    let mut add = |n: String| if n.ends_with("air") || n.ends_with(":structure_void") { 0 } else { names.push(n); names.len() - 1 };
+    let mut put: Vec<([usize; 3], usize)> = Vec::new();
+    let (w, h, l) = if let Some(Value::List(size)) = root.get("size") {
+        let s: Vec<usize> = size.iter().filter_map(|v| side(Some(v))).collect();
+        let [w, h, l] = s[..] else { return Err(bad()) };
+        let palette = match (root.remove("palette"), root.remove("palettes")) {
+            (Some(p), _) => p,
+            (None, Some(Value::List(mut all))) if !all.is_empty() => all.swap_remove(0),
+            _ => return Err(bad()),
+        };
+        let ids: Vec<usize> = fastnbt::from_value::<Vec<State>>(&palette).map_err(|_| bad())?.iter().map(|s| add(label(s))).collect();
+        let Some(Value::List(blocks)) = root.get("blocks") else { return Err(bad()) };
+        for b in blocks {
+            let Value::Compound(b) = b else { continue };
+            let (Some(Value::List(pos)), Some(Value::Int(k))) = (b.get("pos"), b.get("state")) else { continue };
+            let p: Vec<usize> = pos.iter().filter_map(|v| side(Some(v))).collect();
+            if let ([x, y, z], Some(id)) = (&p[..], usize::try_from(*k).ok().and_then(|k| ids.get(k))) {
+                put.push(([*x, *y, *z], *id));
+            }
+        }
+        (w, h, l)
+    } else {
+        let (Some(w), Some(h), Some(l)) = (side(root.get("Width")), side(root.get("Height")), side(root.get("Length"))) else { return Err(bad()) };
+        let blocks = match root.remove("Blocks") { Some(Value::Compound(b)) => b, _ => root }; // version 3 keeps them one level down
+        let (Some(Value::Compound(palette)), Some(Value::ByteArray(data))) = (blocks.get("Palette"), blocks.get("BlockData").or_else(|| blocks.get("Data"))) else { return Err(bad()) };
+        let mut ids: HashMap<usize, usize> = HashMap::new();
+        for (text, k) in palette {
+            let (name, rest) = text.split_once('[').unwrap_or((text, ""));
+            let props = rest.trim_end_matches(']').split(',').filter_map(|p| p.split_once('=')).map(|(a, b)| (a.into(), b.into())).collect();
+            ids.insert(side(Some(k)).ok_or_else(bad)?, add(label(&State { name: name.into(), props })));
+        }
+        let (mut i, mut v, mut shift) = (0usize, 0usize, 0u32);
+        for b in data.iter().map(|b| *b as u8) {
+            v |= usize::from(b & 127) << shift;
+            if b & 128 != 0 {
+                shift += 7;
+                if shift > 28 { return Err(bad()); }
+                continue;
+            }
+            if w > 0 && l > 0 { put.push(([i % w, i / (w * l), i / w % l], *ids.get(&v).unwrap_or(&0))); }
+            (i, v, shift) = (i + 1, 0, 0);
+        }
+        (w, h, l)
+    };
+    if w == 0 || h == 0 || l == 0 {
+        return Err(bad());
+    }
+    if w + 2 * M > 64 || l + 2 * M > 64 || h + 4 > 64 {
+        return Err(format!("This structure is {w} × {h} × {l} blocks. The largest that fits is {0} × 60 × {0}.", 64 - 2 * M));
+    }
+    let (fw, fh, fl) = (w + 2 * M, h + 4, l + 2 * M);
+    let mut cells = vec![0usize; fw * fh * fl];
+    cells[..fw * fl].fill(2);
+    cells[fw * fl..2 * fw * fl].fill(1);
+    for ([x, y, z], id) in put {
+        if x < w && y < h && z < l && id != 0 {
+            cells[((y + 2) * fl + z + M) * fw + x + M] = id;
+        }
+    }
+    pack(&names, &cells, [fw, fh, fl], [fw / 2, 2, fl - 3])
+}
+
+/// Lets the player choose a structure file; nothing when they close the window.
+#[tauri::command]
+pub async fn pick_structure() -> Result<Option<Structure>, String> {
+    tokio::task::spawn_blocking(|| {
+        let Some(path) = rfd::FileDialog::new().set_title("Add a structure").add_filter("Structure", &["nbt", "schem"]).pick_file() else { return Ok(None) };
+        let file = fs::read(&path).map_err(|e| format!("Read structure: {e}"))?;
+        let mut raw = Vec::new();
+        if file.starts_with(&[0x1f, 0x8b]) {
+            flate2::read::GzDecoder::new(&file[..]).take(MAX_CHUNK * 4).read_to_end(&mut raw).map_err(|e| format!("Read structure: {e}"))?;
+        } else {
+            raw = file;
+        }
+        let name = path.file_stem().and_then(|n| n.to_str()).unwrap_or("Structure").replace(['_', '-'], " ");
+        Ok(Some(Structure { name, piece: structure(&raw)? }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -412,6 +557,51 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    fn blocks(p: &WorldPiece) -> Vec<u8> {
+        let mut out = Vec::new();
+        flate2::read::ZlibDecoder::new(&base64::engine::general_purpose::STANDARD.decode(&p.blocks).unwrap()[..]).read_to_end(&mut out).unwrap();
+        out
+    }
+
+    #[test]
+    fn puts_structures_on_a_lawn() {
+        let nbt = nbt!({ "DataVersion": 3465, "size": [2, 1, 1], "entities": [], "palette": [{ "Name": "minecraft:oak_planks" }, { "Name": "minecraft:oak_stairs", "Properties": { "half": "top", "facing": "east" } }, { "Name": "minecraft:structure_void" }],
+            "blocks": [{ "pos": [0, 0, 0], "state": 0 }, { "pos": [1, 0, 0], "state": 1 }, { "pos": [9, 9, 9], "state": 1 }, { "pos": [-1, 0, 0], "state": 1 }, { "pos": [0, 0, 0], "state": 77 }] });
+        let p = structure(&fastnbt::to_bytes(&nbt).unwrap()).unwrap();
+        assert_eq!((p.size, p.at), ([12, 5, 11], [6, 2, 8]));
+        let out = blocks(&p);
+        let name = |x: usize, y: usize, z: usize| p.palette[out[(y * 11 + z) * 12 + x] as usize].as_str();
+        assert_eq!((name(5, 2, 5), name(6, 2, 5), name(6, 2, 8), name(0, 1, 0)), ("minecraft:oak_planks", "minecraft:oak_stairs~te", "minecraft:air", "minecraft:grass_block"));
+
+        // WorldEdit: names with their properties, and numbers of one or two bytes
+        let schem = nbt!({ "Version": 2, "Width": 2i16, "Height": 1i16, "Length": 2i16, "Palette": { "minecraft:air": 0, "minecraft:oak_slab[type=top,waterlogged=false]": 200, "minecraft:stone": 1 }, "BlockData": fastnbt::ByteArray::new(vec![0, -56, 1, 1, 0]) });
+        let p = structure(&fastnbt::to_bytes(&schem).unwrap()).unwrap();
+        let out = blocks(&p);
+        let name = |x: usize, y: usize, z: usize| p.palette[out[(y * 12 + z) * 12 + x] as usize].as_str();
+        assert_eq!((name(5, 2, 5), name(6, 2, 5), name(5, 2, 6), name(6, 2, 6)), ("minecraft:air", "minecraft:oak_slab~t", "minecraft:stone", "minecraft:air"));
+
+        let big = nbt!({ "size": [55, 1, 1], "palette": [{ "Name": "minecraft:stone" }], "blocks": [] });
+        assert!(structure(&fastnbt::to_bytes(&big).unwrap()).err().unwrap().contains("55 × 1 × 1"));
+        assert!(structure(b"nope").is_err() && structure(&fastnbt::to_bytes(&nbt!({ "x": 1 })).unwrap()).is_err());
+    }
+
+    #[test]
+    fn reads_the_seed_and_what_was_done() {
+        let dir = std::env::temp_dir().join(format!("cf-facts-{}", std::process::id()));
+        fs::create_dir_all(dir.join("stats")).unwrap();
+        let data = nbt!({ "Data": { "LevelName": "Mine", "LastPlayed": 5i64, "WorldGenSettings": { "seed": -6354528715374607000i64 }, "Player": { "XpLevel": 31, "Pos": [1.5, 64.0, -2.5], "Dimension": "minecraft:overworld" } } });
+        let mut z = flate2::write::GzEncoder::new(fs::File::create(dir.join("level.dat")).unwrap(), flate2::Compression::fast());
+        z.write_all(&fastnbt::to_bytes(&data).unwrap()).unwrap();
+        z.finish().unwrap();
+        fs::write(dir.join("stats/a.json"), r#"{"stats":{"minecraft:custom":{"minecraft:play_time":144000,"minecraft:deaths":2,"minecraft:walk_one_cm":250000},"minecraft:mined":{"minecraft:stone":10,"minecraft:diamond_ore":40}}}"#).unwrap();
+        fs::write(dir.join("stats/b.json"), r#"{"stats":{"minecraft:custom":{"minecraft:play_time":5}}}"#).unwrap();
+        fs::write(dir.join("stats/c.json"), "broken").unwrap();
+        let w = info("b", &dir).unwrap();
+        assert_eq!((w.seed.as_str(), w.facts.level, w.facts.hours, w.facts.mined, w.facts.deaths, w.facts.km), ("-6354528715374607000", 31, 2, 50, 2, 2));
+        assert_eq!(w.facts.top[0], TopItem { item: "minecraft:diamond_ore".into(), count: 40 });
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// Tries a real world: CF_WORLD=<world folder> CF_OUT=<json file> cargo test real_world -- --ignored
     #[test]
     #[ignore]
@@ -420,6 +610,7 @@ mod tests {
         let w = info("x", &dir).unwrap();
         let t = std::time::Instant::now();
         let p = cut(&region_dir(&dir, &w.dimension).unwrap(), w.at, 24).unwrap();
+        println!("seed {} facts {:?}", !w.seed.is_empty(), w.facts);
         println!("{:?} kinds {} text {} bytes", t.elapsed(), p.palette.len(), p.blocks.len());
         fs::write(std::env::var("CF_OUT").unwrap(), serde_json::to_string(&p).unwrap()).unwrap();
     }

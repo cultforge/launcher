@@ -54,11 +54,17 @@
   const FACES = [ // normal, then the two directions along the face
     [[1, 0, 0], [0, 0, -1], [0, 1, 0]], [[-1, 0, 0], [0, 0, 1], [0, 1, 0]], [[0, 1, 0], [1, 0, 0], [0, 0, -1]], [[0, -1, 0], [1, 0, 0], [0, 0, 1]], [[0, 0, 1], [1, 0, 0], [0, 1, 0]], [[0, 0, -1], [-1, 0, 0], [0, 1, 0]],
   ], LIGHT = [0.78, 0.78, 1, 0.5, 0.88, 0.88];
+  /** What somebody who walks needs to know: full() is inside something firm, floor() the top of what is below. */
+  const walls = ([ox, oy, oz], w, h, l, kind) => {
+    const full = (x, y, z) => { const a = x - ox, b = y - oy, c = z - oz, i = Math.floor(a), j = Math.floor(b), k = Math.floor(c); return b >= 0 && b < h && kind(i, j, k).firm.some((q) => a - i >= q[0] && a - i <= q[3] && b - j >= q[1] && b - j < q[4] && c - k >= q[2] && c - k <= q[5]); };
+    return { full, low: oy, wet: (x, y, z) => kind(Math.floor(x - ox), Math.floor(y - oy), Math.floor(z - oz)).wet, inside: (x, z) => x > ox + 0.35 && z > oz + 0.35 && x < ox + w - 0.35 && z < oz + l - 0.35, floor: (x, y, z) => { for (let q = Math.ceil(y * 4) / 4; q > y - 8; q -= 0.25) if (full(x, q - 0.1, z)) return q; return y - 1; } };
+  };
   const build = ({ size: [w, h, l], at, palette, cells, pictures }) => {
     const kinds = palette.map((full) => {
       const [name, tail = ""] = full.split("~"), id = name.slice(name.indexOf(":") + 1), s = shape(id, tail);
       const wet = /^(water|bubble_column)$/.test(id), see = wet || /glass|^ice$/.test(id), leafy = /leaves/.test(id);
-      return { id, s, wet, leafy, hides: s === "cube" && !see && !leafy, layer: wet || see ? 1 : GLOW.test(id) ? 2 : 0, lamp: GLOW.test(id) && !/lava|magma/.test(id) ? LAMP(id) : "" };
+      const firm = !s || s === "cross" || wet || /carpet|rail|plate|petals|lily_pad|_door$|ladder$|torch|candle|chain|sugar_cane/.test(id) || (/trapdoor$/.test(id) && tail[0] === "o") ? [] : s === "cube" ? [[0, 0, 0, 1, 1, 1]] : s.filter((b) => b[4] - b[1] > 0.15 || b[4] === 1);
+      return { id, s, firm, wet, leafy, hides: s === "cube" && !see && !leafy, layer: wet || see ? 1 : GLOW.test(id) ? 2 : 0, lamp: GLOW.test(id) && !/lava|magma/.test(id) ? LAMP(id) : "" };
     });
     // every kind gets two tiles, its side and its top
     const rows = Math.ceil(palette.length / 8), c = document.createElement("canvas"), g = c.getContext("2d");
@@ -118,7 +124,7 @@
     });
     lamps.forEach((p) => { for (const i of [0, 1, 2]) p[i] += origin[i]; });
     lamps.sort((a, b) => Math.hypot(a[0], a[1], a[2]) - Math.hypot(b[0], b[1], b[2]));
-    return { group, lamps, water: meshes[1], hot: meshes[2], solid: (x, y, z) => { const k = kinds[get(Math.floor(x - origin[0]), Math.floor(y - origin[1]), Math.floor(z - origin[2]))]; return k.s === "cube" && !k.wet; } };
+    return { group, lamps, water: meshes[1], hot: meshes[2], ...walls(origin, w, h, l, (x, y, z) => kinds[get(x, y, z)]), solid: (x, y, z) => { const k = kinds[get(Math.floor(x - origin[0]), Math.floor(y - origin[1]), Math.floor(z - origin[2]))]; return k.s === "cube" && !k.wet; } };
   };
 
   /* --------------------------------------------------------------- the ready-made worlds: islands in the sky */
@@ -195,6 +201,7 @@
     const near = []; for (const l of v.lamps) if (near.length < 4 && near.every((n) => Math.hypot(n[0] - l[0], n[2] - l[2]) > 3)) near.push(l);
     const lights = near.map(([x, y, z, c], i) => { const p = new T.PointLight(c, 9, 9, 1.5); p.position.set(x, y + 0.3, z); v.group.add(p); return [p, i]; });
     const mix = new T.Color(), fixed = SKY[d.world];
+    // d.time is read every frame: a look may change it
     const key = (a, b, k, t) => {
       const A = SKY[a] || a, B = SKY[b] || b, num = (i) => A[i] + (B[i] - A[i]) * k, arc = t * 0.02;
       top.value.set(A[0]).lerp(mix.set(B[0]), k); low.value.set(A[1]).lerp(mix.set(B[1]), k); sun.color.set(A[2]).lerp(mix.set(B[2]), k);
@@ -220,8 +227,51 @@
     }, ease2 = (k) => k * k * (3 - 2 * k);
     v.at1 = own ? d.build.at[1] : 13;
     scene.add(v.group);
-    return { ...v, own, tick, sky: () => low.value, stars: () => v.stars, sunAt: () => v.sun };
+    const drop = () => { scene.remove(v.group); v.group.traverse((o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); o.shadow?.dispose?.(); }); };
+    return { ...v, own, drop, tick, sky: () => low.value, stars: () => v.stars, sunAt: () => v.sun };
   };
+
+  /* --------------------------------------------------------------- pets, in boxes like the game's own */
+  const PETS = { // body: w, h, l and how high, head, colours (coat, face, extra)
+    cat: [[0.25, 0.25, 0.62, 0.34], [0.31, 0.25, 0.31], "#d9883a", "#f3c48b", "#2f7a3a"], wolf: [[0.36, 0.36, 0.6, 0.48], [0.38, 0.36, 0.28], "#d5d0cb", "#efe9e2", "#c0392b"], fox: [[0.36, 0.34, 0.66, 0.4], [0.44, 0.36, 0.36], "#e2762b", "#f5ece2", "#3a2a22"],
+    chicken: [[0.36, 0.36, 0.46, 0.5], [0.24, 0.34, 0.2], "#f4f4f2", "#f4f4f2", "#e2a13a"], bee: [[0.42, 0.42, 0.62, 0.3], [0.44, 0.44, 0.12], "#e9b23c", "#f3c95a", "#3b2a1c"], slime: [[0.7, 0.7, 0.7, 0.36], null, "#6ecb5a", "", ""],
+  };
+  window.cultPet = (name) => {
+    const [[bw, bh, bl, high], skull, coat, front, extra] = PETS[name], group = new T.Group(), all = new T.Group(), legs = [], m = (c, o = 1) => new T.MeshLambertMaterial({ color: c, transparent: o < 1, opacity: o });
+    const box = (w, h, l, x, y, z, mat, to = all) => { const b = new T.Mesh(new T.BoxGeometry(w, h, l), mat); b.position.set(x, y, z); b.castShadow = true; to.add(b); return b; };
+    group.add(all); const body = m(coat), dark = m("#17151a"), other = extra && m(extra);
+    if (name === "slime") { box(bw, bh, bl, 0, high, 0, m(coat, 0.62)).castShadow = false; box(0.42, 0.42, 0.42, 0, high, 0, m("#4fa63d")); for (const x of [-0.17, 0.17]) box(0.13, 0.13, 0.05, x, high + 0.08, 0.33, dark); return { group, tick(t) { const u = Math.abs(Math.sin(t * 2.6)); all.position.y = u * 0.34; all.scale.set(1.1 - u * 0.14, 0.86 + u * 0.2, 1.1 - u * 0.14); } }; }
+    box(bw, bh, bl, 0, high, 0, body);
+    const head = new T.Group(), [hw, hh, hl] = skull; head.position.set(0, high + (name === "bee" ? 0 : bh / 2 + 0.06), bl / 2 + hl / 2 - 0.04); all.add(head); box(hw, hh, hl, 0, 0, 0, body, head);
+    for (const x of [-hw * 0.27, hw * 0.27]) box(0.055, 0.07, 0.02, x, 0.04, hl / 2 + 0.005, dark, head);
+    if (name === "chicken") { box(0.24, 0.1, 0.12, 0, 0.02, hl / 2 + 0.06, other, head); box(0.1, 0.1, 0.06, 0, -0.1, hl / 2 + 0.03, m("#c0392b"), head); }
+    else if (name !== "bee") { box(hw * 0.5, hh * 0.38, 0.16, 0, -hh * 0.28, hl / 2 + 0.07, m(front), head); box(0.06, 0.05, 0.02, 0, -hh * 0.16, hl / 2 + 0.155, dark, head); for (const x of [-hw * 0.34, hw * 0.34]) box(0.1, 0.12, 0.06, x, hh / 2 + 0.05, -0.03, name === "fox" ? other : body, head); }
+    const tail = new T.Group(); tail.position.set(0, high + bh * 0.3, -bl / 2); all.add(tail); const wings = [];
+    if (name === "bee") { for (const z of [-0.14, 0.12]) box(bw + 0.01, bh + 0.01, 0.1, 0, high, z, other); for (const x of [-1, 1]) { const w = new T.Group(); w.position.set(x * 0.1, high + bh / 2, 0); box(0.42, 0.02, 0.3, x * 0.21, 0, 0, m("#dfeefa", 0.6), w).castShadow = false; all.add(w); wings.push([w, x]); } }
+    else if (name === "chicken") for (const x of [-1, 1]) { const w = new T.Group(); w.position.set((x * bw) / 2, high + 0.12, 0); box(0.06, 0.26, 0.36, x * 0.03, -0.12, 0, body, w); all.add(w); wings.push([w, x]); }
+    else { const fat = name === "fox" ? 0.24 : name === "wolf" ? 0.13 : 0.07; box(fat, fat, 0.46, 0, 0, -0.2, body, tail); if (name === "fox") box(fat + 0.01, fat + 0.01, 0.14, 0, 0, -0.38, m(front), tail); if (name === "wolf") box(bw + 0.02, 0.09, 0.07, 0, high + 0.12, bl / 2 - 0.05, other); }
+    const foot = high - bh / 2; if (name !== "bee") for (const [x, z] of name === "chicken" ? [[-0.09, 0], [0.09, 0]] : [[-1, 1], [1, 1], [-1, -1], [1, -1]].map(([x, z]) => [x * (bw / 2 - 0.06), z * (bl / 2 - 0.09)])) { const g = new T.Group(); g.position.set(x, foot, z); box(0.1, foot, 0.1, 0, -foot / 2, 0, name === "chicken" || name === "fox" ? other : body, g); all.add(g); legs.push(g); }
+    return { group, tick(t, moving) {
+      legs.forEach((g, i) => (g.rotation.x = moving ? Math.sin(t * 13 + (i % 3 ? 3.14 : 0)) * 0.7 : 0));
+      head.rotation.set(Math.sin(t * 0.9) * 0.08, moving ? 0 : Math.sin(t * 0.6) * 0.5, name === "wolf" && !moving && t % 9 > 7 ? 0.35 : 0);
+      tail.rotation.set(name === "wolf" ? 0.5 : name === "cat" ? 0.7 : 0.15, Math.sin(t * (name === "wolf" ? 9 : 2)) * 0.45, 0);
+      for (const [w, x] of wings) w.rotation.z = name === "bee" ? x * (0.25 + Math.sin(t * 60) * 0.5) : x * (t % 6 > 5 ? 0.5 + Math.sin(t * 30) * 0.5 : 0);
+      all.position.y = name === "bee" ? 0.55 + Math.sin(t * 2) * 0.12 : moving ? Math.abs(Math.sin(t * 13)) * 0.04 : 0;
+    } };
+  };
+
+  /* --------------------------------------------------------------- the looks to pick from; the launcher has the same list (PageScene.tsx). The last value is the time of day that goes with it. */
+  window.cultLooks = [
+    ["Natural", {}],
+    ["Cinematic", { brightness: -6, contrast: 40, bloom: 60, rays: 45, vignette: 65, saturation: -8, warmth: 10, shadows: "#0b3a52", lights: "#ff9d52", tint: 62 }, "sunset"],
+    ["Golden hour", { brightness: 14, warmth: 85, bloom: 65, rays: 90, saturation: 25, vignette: 25, lights: "#ffb13d", shadows: "#6a2f2a", tint: 52 }, "sunset"],
+    ["Moonlight", { brightness: -14, warmth: -75, saturation: -30, bloom: 55, rays: 30, vignette: 55, shadows: "#0a1f5c", lights: "#9cc4ff", tint: 62 }, "night"],
+    ["Nether heat", { haze: 60, warmth: 70, contrast: 28, bloom: 65, vignette: 45, shadows: "#4d0a06", lights: "#ff6a2a", tint: 58 }, "sunset"],
+    ["Dream", { brightness: 4, contrast: -22, bloom: 75, saturation: 30, haze: 14, lights: "#ffb0e6", shadows: "#5a3fa8", tint: 55 }, "day"],
+    ["Retro", { pixels: 62, lines: 50, split: 25, saturation: 35, grain: 15, contrast: 15, bloom: 20 }],
+    ["VHS", { split: 85, lines: 65, grain: 60, saturation: -20, contrast: 12, haze: 12, vignette: 45 }],
+    ["Noir", { brightness: -14, saturation: -100, contrast: 55, vignette: 75, grain: 45, bloom: 20 }],
+  ];
 
   /* --------------------------------------------------------------- the shader: what the finished picture goes through */
   const FULL = "varying vec2 v; void main(){ v = uv; gl_Position = vec4(position.xy, 0., 1.); }";
