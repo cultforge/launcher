@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 import { motion } from "motion/react";
-import { Gamepad2, Hammer, House, Moon, Server, Settings, Shield, ShoppingBag, Sun, Users } from "lucide-react";
+import { ChartLine, Gamepad2, Hammer, House, Moon, Server, Settings, Shield, ShoppingBag, Sun, Users } from "lucide-react";
 import { Tooltip } from "@/components/ui/Tooltip";
 import { cn } from "@/lib/cn";
 import { useAdmin } from "@/stores/admin";
+import { useAnalyst } from "@/stores/analytics";
 import { useSession } from "@/stores/session";
 import { areaOf, go, useNav, type Area } from "@/stores/nav";
 import { CultToken } from "@/components/ui/CultToken";
@@ -18,6 +19,7 @@ const ITEMS: { area: Area; label: string; Icon: Icon; kbd: string }[] = [
   { area: "store", label: "Store", Icon: ShoppingBag, kbd: "Ctrl 3" },
   { area: "cultstore", label: "CultStore", Icon: () => <CultToken size={20} />, kbd: "Ctrl 7" },
   { area: "studio", label: "Creator Studio", Icon: Hammer, kbd: "Ctrl 8" },
+  { area: "analytics", label: "Analytics", Icon: ChartLine, kbd: "" },
   { area: "guilds", label: "Guilds", Icon: Shield, kbd: "Ctrl 4" },
   { area: "servers", label: "Servers", Icon: Server, kbd: "Ctrl 5" },
   { area: "friends", label: "Friends", Icon: Users, kbd: "Ctrl 6" },
@@ -113,10 +115,11 @@ export function Rail() {
   const requests = useSocial((s) => s.requests.filter((r) => r.direction === "in").length);
   const playing = useSession((s) => s.phase === "running" || s.phase === "launching");
   const top = useUi((s) => s.prefs.railAlign === "top");
+  const analyst = useAnalyst((s) => s.analyst);
   return (
     <nav aria-label="Primary" className="relative flex w-16 shrink-0 flex-col items-center border-r border-line bg-void pb-4">
       <div className={cn("flex w-full flex-1 flex-col items-center gap-2", top ? "justify-start pt-4" : "justify-center")}>
-        {ITEMS.map((n) => (
+        {ITEMS.filter((n) => n.area !== "analytics" || analyst).map((n) => (
           <RailItem key={n.area} {...n} badge={n.area === "friends" ? requests : undefined} live={n.area === "play" && playing} />
         ))}
       </div>

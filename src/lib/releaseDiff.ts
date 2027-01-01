@@ -74,7 +74,7 @@ export function bumpVersion(version: string, bump: Bump): string {
   return `${maj}.${min}.${pat + 1}`;
 }
 
-const KIND_WORD: Record<ReleaseRefKind, string> = { mod: "", shader: " (shader)", resourcepack: " (resource pack)", datapack: " (data pack)" };
+const KIND_WORD: Record<ReleaseRefKind, string> = { mod: "", shader: " (shader)", resourcepack: " (resource pack)", datapack: " (data pack)", config: " (config)" };
 
 /** A first draft of the changelog from the diff; the publisher edits it. */
 export function draftChangelog(d: ReleaseDiff, runtime?: string): string {

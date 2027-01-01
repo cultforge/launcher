@@ -115,4 +115,32 @@ try:
         assert h["remote"] is True and time.monotonic() - t0 >= 1.4, h
 finally:
     client.cliX.Client.create = real_create
-print("ok: loopback gate + log redaction + agent relay + empty write bodies + fast start")
+# Uploads: a guild file goes on as multipart; a platform file needs a live step-up; junk archives stop here.
+sent = []
+
+
+class FakeHttp:
+    async def post(self, url, **kw):
+        sent.append((url, kw))
+        return httpx.Response(200, json={"status": True, "data": {"id": "f1"}})
+
+
+real_headers = client._api_auth_headers
+client._api_auth_headers = lambda **kw: {"Authorization": "Bearer x", "Content-Type": "application/json"}
+had_http = getattr(client.app.state, "http", None)
+client.app.state.http = FakeHttp()
+try:
+    web = TestClient(client.app)
+    q = {"guild_id": "g/1", "kind": "mods", "name": "Tweaks", "file_name": "..\\a.jar", "extra": "no"}
+    assert web.post("/storage/upload", params=q, content=b"PK12", headers=S).status_code == 200
+    url, kw = sent[0]
+    assert url.endswith("/v1/guilds/g%2F1/storage"), url
+    assert kw["data"] == {"kind": "mods", "name": "Tweaks"} and kw["files"]["file"][:2] == ("a.jar", b"PK12"), kw
+    assert "Content-Type" not in kw["headers"]
+    assert web.post("/storage/upload", params=q, content=b"nope", headers=S).status_code == 400
+    assert web.post("/storage/upload", params={"kind": "mods", "file_name": "a.jar"}, content=b"PK", headers=S).status_code == 403
+    assert len(sent) == 1
+finally:
+    client._api_auth_headers = real_headers
+    client.app.state.http = had_http
+print("ok: uploads + loopback gate + log redaction + agent relay + empty write bodies + fast start")

@@ -5,7 +5,7 @@
  * stay one at a time, from the profile, so each gets its own reason.
  */
 import { useMemo, useState } from "react";
-import { Ban, Copy, ExternalLink, LogOut, Megaphone, RefreshCw, UserCheck } from "lucide-react";
+import { Ban, Clock, Copy, ExternalLink, LogOut, Megaphone, RefreshCw, UserCheck } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Avatar } from "@/components/ui/kit";
 import { Tooltip } from "@/components/ui/Tooltip";
@@ -19,9 +19,9 @@ import { useAdmin } from "@/stores/admin";
 import { CopyId, RelTime, StatusPill } from "@/components/adminkit/bits";
 import { PageBody, PageHeader } from "@/components/adminkit/shell";
 import { BulkBar, DataTable, EntityCell, FilterChip, SearchField, Toolbar, ToolbarDivider, type Column } from "@/components/adminkit/table";
-import { banUser, each, listNames, signOutEverywhere, unbanUser, userTarget } from "../actions";
+import { banUser, each, listNames, signOutEverywhere, SUSPENSIONS, suspendUser, unbanUser, unsuspendUser, userTarget } from "../actions";
 import { askConfirm } from "../confirmStore";
-import { isBanned, isInactive, isStaffAdmin, lastSeen, useUsers, type UserFilter } from "../feeds";
+import { isBanned, isInactive, isStaffAdmin, lastSeen, suspendedUntil, useUsers, type UserFilter } from "../feeds";
 import { useDebounced } from "../hooks";
 import { composeTo } from "../intent";
 
@@ -31,6 +31,7 @@ const DAY = 86_400_000;
 
 export function PersonStatus({ u }: { u: Rec }) {
   if (isBanned(u)) return <StatusPill tone="bad">Banned</StatusPill>;
+  if (suspendedUntil(u)) return <StatusPill tone="warn">Suspended</StatusPill>;
   if (isInactive(u)) return <StatusPill tone="warn">Inactive</StatusPill>;
   return <StatusPill tone="ok">Active</StatusPill>;
 }
@@ -218,6 +219,11 @@ export function PeopleSection() {
               { label: "Notify…", icon: <Megaphone />, onSelect: () => composeTo([{ id, label: userTarget(u) }]) },
               "sep",
               { label: "Sign out everywhere…", icon: <LogOut />, danger: true, onSelect: () => signOutEverywhere(id, u) },
+              ...(isBanned(u)
+                ? []
+                : suspendedUntil(u)
+                  ? [{ label: "Lift suspension…", icon: <UserCheck />, onSelect: () => unsuspendUser(id, u) }]
+                  : SUSPENSIONS.map((s) => ({ label: `Suspend for ${s.label}…`, icon: <Clock />, danger: true, onSelect: () => suspendUser(id, u, s) }))),
               isBanned(u) ? { label: "Unban…", icon: <UserCheck />, onSelect: () => unbanUser(id, u) } : { label: "Ban…", icon: <Ban />, danger: true, onSelect: () => banUser(id, u) },
             ];
           }}

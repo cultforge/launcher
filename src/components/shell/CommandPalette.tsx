@@ -32,6 +32,7 @@ import { useServers } from "@/stores/servers";
 import { launch } from "@/stores/session";
 import { useSocial } from "@/stores/social";
 import { ACCENTS, toast, useUi } from "@/stores/ui";
+import { useAnalyst } from "@/stores/analytics";
 import { NAV } from "./Rail";
 
 interface Cmd {
@@ -92,6 +93,7 @@ function useCommands(open: boolean): Cmd[] {
       { id: "shortcuts", group: "Actions", label: "Keyboard shortcuts", icon: <Keyboard className="size-4" />, kbd: "?", run: () => ui.openModal("shortcuts") },
     );
     for (const n of NAV) {
+      if (n.area === "analytics" && !useAnalyst.getState().analyst) continue;
       list.push({ id: `nav-${n.area}`, group: "Go to", label: n.label, icon: n.icon, kbd: n.kbd, run: () => go({ to: n.area } as never) });
     }
     list.push({ id: "nav-settings", group: "Go to", label: "Settings", icon: <Settings className="size-4" />, kbd: "Ctrl ,", run: () => go({ to: "settings" }) });

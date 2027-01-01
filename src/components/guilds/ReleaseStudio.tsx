@@ -52,7 +52,8 @@ import { getProject, loadDetail, resolvePlan, useCatalog } from "@/stores/catalo
 import { useGuilds } from "@/stores/guilds";
 import { useJobs } from "@/stores/jobs";
 import { useNav } from "@/stores/nav";
-import { completeDeps, listKeys, publishRelease, readImage, refFor, refsFromPlan, scanSource, type ImagePick, type PublishResult, type SourceScan } from "@/stores/publish";
+import { guildStorage, STORAGE_KINDS, type StorageFile, type StorageKind } from "@/stores/storage";
+import { completeDeps, listKeys, publishRelease, readImage, refFor, refOfFile, refsFromPlan, scanSource, type ImagePick, type PublishResult, type SourceScan } from "@/stores/publish";
 
 type Step = "source" | "content" | "details" | "review" | "publishing" | "done";
 type Start = "release" | "build" | "empty";
@@ -63,8 +64,8 @@ const STEPS: { id: Step; label: string; hint: string }[] = [
   { id: "details", label: "Details", hint: "Version and notes" },
   { id: "review", label: "Review", hint: "What members see" },
 ];
-const KIND_LABEL: Record<ReleaseRefKind, string> = { mod: "Mods", shader: "Shaders", resourcepack: "Resource packs", datapack: "Data packs" };
-const KINDS: ReleaseRefKind[] = ["mod", "shader", "resourcepack", "datapack"];
+const KIND_LABEL: Record<ReleaseRefKind, string> = { mod: "Mods", shader: "Shaders", resourcepack: "Resource packs", datapack: "Data packs", config: "Config" };
+const KINDS: Exclude<ReleaseRefKind, "config">[] = ["mod", "shader", "resourcepack", "datapack"];
 const LOADERS: Loader[] = ["fabric", "quilt", "forge", "neoforge", "vanilla"];
 const NEW = "__new";
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -329,6 +330,7 @@ function Studio({ guild, initialRelease, onClose, onBusy }: { guild: Guild; init
               )}
               {step === "content" && (
                 <ContentStep
+                  guildId={guild.id}
                   runtime={runtime}
                   scanStep={scanStep}
                   scanError={scanError}
@@ -647,7 +649,9 @@ function ContentStep({
   checkDeps,
   edit,
   setSides,
+  guildId,
 }: {
+  guildId: string;
   runtime: Runtime;
   scanStep: { label: string; frac: number } | null;
   scanError: string | null;
@@ -707,6 +711,12 @@ function ContentStep({
       </div>
 
       <AddContent runtime={runtime} refs={scan.refs} onAdd={(refs) => edit((cur) => [...cur, ...refs.filter((r) => !cur.some((x) => refKey(x) === refKey(r)))])} />
+
+      <GuildFiles
+        guildId={guildId}
+        refs={scan.refs}
+        onAdd={(r) => edit((cur) => [...cur, r])}
+      />
 
       {runtimeChange && (
         <Note tone="warn" icon={<TriangleExclamationPoint className="size-4" />}>
@@ -832,7 +842,7 @@ function ListRow({ r, mark, from, neededBy, runtime, onRemove, onVersion }: { r:
       .finally(() => setLoading(false));
   };
   // The entry's kind decides, not the project's: a data pack project is often listed as a mod.
-  const fits = p?.detailed ? p.versions.filter((v) => versionFits(v, r, runtime)) : [];
+  const fits = p?.detailed ? p.versions.filter((v) => r.kind !== "config" && versionFits(v, { ...r, kind: r.kind }, runtime)) : [];
   const options = !r.versionId || fits.some((v) => v.id === r.versionId) ? fits : [{ id: r.versionId, name: r.version ?? r.versionId }, ...fits];
   return (
     <div className="flex items-center gap-3 bg-ink-1 px-3 py-2">
@@ -886,10 +896,56 @@ function ListRow({ r, mark, from, neededBy, runtime, onRemove, onVersion }: { r:
   );
 }
 
+/** Files the guild uploaded under Manage → Files. Nothing is shown when there are none. */
+function GuildFiles({ guildId, refs, onAdd }: { guildId: string; refs: ReleaseRef[]; onAdd: (r: ReleaseRef) => void }) {
+  const [files, setFiles] = useState<StorageFile[]>([]);
+  useEffect(() => {
+    let live = true;
+    const api = guildStorage(guildId);
+    void Promise.all((Object.keys(STORAGE_KINDS) as StorageKind[]).map((k) => api.list(k).then((l) => l.files, () => []))).then((all) => {
+      // Zipped configs can't be installed by a build, only single files.
+      if (live) setFiles(all.flat().filter((f) => f.status === "listed" && !(f.kind === "config" && /\.zip$/i.test(f.fileName))));
+    });
+    return () => {
+      live = false;
+    };
+  }, [guildId]);
+  if (!files.length) return null;
+  return (
+    <div className="rounded-xl border border-line bg-ink-2/40 p-1.5">
+      <div className="px-2 pb-1 pt-1.5 text-[12px] font-medium text-fg-2">Your guild's files</div>
+      <div className="max-h-[180px] overflow-y-auto">
+        {files.map((f) => {
+          const has = refs.some((r) => r.sha512 === f.sha512);
+          return (
+            <div key={f.id} className="flex items-center gap-3 rounded-lg px-2 py-1.5 hover:bg-white/[0.03]">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[13px] font-medium">{f.name}</div>
+                <div className="truncate text-[11.5px] text-fg-3">
+                  {STORAGE_KINDS[f.kind].one} · {f.fileName}
+                </div>
+              </div>
+              {has ? (
+                <span className="flex shrink-0 items-center gap-1 text-[11.5px] text-ok">
+                  <Check className="size-3.5" /> In the list
+                </span>
+              ) : (
+                <Button size="xs" variant="secondary" icon={<Plus className="size-3" />} onClick={() => onAdd(refOfFile(f))}>
+                  Add
+                </Button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 /** Store search inside the studio: only what fits the release's Minecraft and loader; adding resolves required dependencies. */
 function AddContent({ runtime, refs, onAdd }: { runtime: Runtime; refs: ReleaseRef[]; onAdd: (refs: ReleaseRef[]) => void }) {
   const [q, setQ] = useState("");
-  const [kind, setKind] = useState<ReleaseRefKind>("mod");
+  const [kind, setKind] = useState<(typeof KINDS)[number]>("mod");
   const [state, setState] = useState<Record<string, { busy?: boolean; error?: string; deps?: number }>>({});
   const fit = useMemo(() => ({ id: "release-studio", kind: "local" as const, mc: runtime.mc, loader: runtime.loader }), [runtime.mc, runtime.loader]);
   const res = useStoreSearch({ q, kind, category: null, sort: q.trim() ? "relevance" : "downloads", fitsBuild: fit });
@@ -1020,7 +1076,7 @@ function SidesRow({ r, onChange }: { r: ReleaseRef; onChange: (patch: SidesPatch
       : auto.from === "kind"
         ? r.kind === "datapack"
           ? "Data packs run on the server; single-player only on a PC"
-          : "Shaders and resource packs are client only"
+          : r.kind === "config" ? "Applied once on each PC; players can change it after" : "Shaders and resource packs are client only"
         : `Modrinth doesn't say; ${r.env === "client" || r.env === "server" ? `${r.env} only` : "both sides"}`;
   return (
     <div className="flex items-center gap-3 bg-ink-1 px-3 py-2">

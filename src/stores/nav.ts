@@ -20,12 +20,13 @@ export type Route =
   | { to: "store"; q?: string; kind?: ProjectKind; target?: string; /** Project id or slug to open. */ project?: string }
   | { to: "cultstore"; tab?: StoreTab }
   | { to: "studio" }
+  | { to: "analytics" }
   | { to: "guilds"; tab?: GuildTab; guildId?: string; channel?: string }
   | { to: "servers"; tab?: ServersTab; /** With tab "agent": a remote node's controller (none = this PC). */ node?: string }
   | { to: "friends"; tab?: FriendsTab }
   | { to: "settings"; section?: SettingsSection };
 
-export type Area = "home" | "play" | "store" | "cultstore" | "studio" | "guilds" | "servers" | "friends" | "settings";
+export type Area = "home" | "play" | "store" | "cultstore" | "studio" | "analytics" | "guilds" | "servers" | "friends" | "settings";
 
 export const areaOf = (r: Route): Area => (r.to === "build" ? "play" : r.to === "space" ? "settings" : r.to);
 
@@ -47,6 +48,8 @@ export function routeFromHash(hash: string): Route {
       return { to: "cultstore", tab: STORE_TABS.find((t) => t === parts[1]) };
     case "studio":
       return { to: "studio" };
+    case "analytics":
+      return { to: "analytics" };
     case "guilds":
       return { to: "guilds", tab: parts[1] as GuildTab | undefined, channel: parts[2] ? decodeURIComponent(parts[2]) : undefined };
     case "play":

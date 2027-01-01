@@ -272,6 +272,11 @@ export function useQuota(userId: string | null) {
 /* ------------------------------------------------------------------ readers */
 
 export const isBanned = (u: Rec) => pickAdminBool(u, ["is_banned", "banned"]) === true;
+/** When the suspension ends, or null when there is none. */
+export const suspendedUntil = (u: Rec) => {
+  const t = toTime(u.suspended_until);
+  return t && t > Date.now() ? t : null;
+};
 export const isStaffAdmin = (u: Rec) => pickAdminBool(u, ["admin", "is_admin"]) === true || stringList(u.roles).some((r) => /admin/i.test(r));
 export const isInactive = (u: Rec) => pickAdminBool(u, ["is_active", "active"]) === false;
 export const lastSeen = (u: Rec) => toTime(u.last_seen_at ?? u.last_login_at);

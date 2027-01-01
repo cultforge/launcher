@@ -169,7 +169,7 @@ function refsOf(list: unknown, listKind: ReleaseRefKind): ReleaseRef[] {
     const env = sc.str(o, "env", "environment").toLowerCase();
     return {
       // An entry can say it is a data pack whatever list it sits in.
-      kind: sc.str(o, "kind") === "datapack" ? "datapack" : listKind,
+      kind: sc.str(o, "kind") === "datapack" ? "datapack" : sc.str(o, "kind") === "config" ? "config" : listKind,
       name: sc.str(o, "name", "title", "slug") || "Unnamed",
       slug: sc.str(o, "slug") || undefined,
       projectId: sc.str(o, "project_id") || undefined,
@@ -199,7 +199,7 @@ function toRelease(o: Row, guildId: string, installed: Set<string>, editor: bool
   const draft = o.is_published === false;
   if (draft && !editor) return null;
   const inst = guildInstanceId(guildId, id);
-  const mods = Array.isArray(o.required_mods) ? o.required_mods.filter((m) => sc.str((m ?? {}) as Row, "kind") !== "datapack").length : 0;
+  const mods = Array.isArray(o.required_mods) ? o.required_mods.filter((m) => !["datapack", "config"].includes(sc.str((m ?? {}) as Row, "kind"))).length : 0;
   const bytes = Number(o.download_bytes ?? o.total_download_bytes ?? o.size_bytes) || 0;
   return {
     id,
@@ -958,7 +958,7 @@ export async function checkGuildBuilds(only?: string) {
 /** Server mod-list entry (guild build `required_mods` / `shaders` / `resource_packs`; a data pack is a `required_mods` entry with `kind: "datapack"`). */
 export function toServerRef(r: ReleaseRef): Row {
   const o: Row = { name: r.name, slug: r.slug || r.projectId || r.name, version: r.version || "latest", env: r.env ?? "both", required: true };
-  if (r.kind === "datapack") o.kind = "datapack";
+  if (r.kind === "datapack" || r.kind === "config") o.kind = r.kind;
   if (r.versionId) o.version_id = r.versionId;
   if (r.url) o.download_url = r.url;
   if (r.sha512) o.sha512 = r.sha512;
@@ -991,7 +991,7 @@ export interface PublishInput {
 export async function publishBuild(p: PublishInput, step: (label: string, frac: number) => void): Promise<{ buildId: string; unresolved: string[] }> {
   const lists = {
     // Data packs are ordinary required_mods entries with kind "datapack" (API bundle 2026-12-15-datapacks).
-    required_mods: p.refs.filter((r) => r.kind === "mod" || r.kind === "datapack").map(toServerRef),
+    required_mods: p.refs.filter((r) => r.kind === "mod" || r.kind === "datapack" || r.kind === "config").map(toServerRef),
     shaders: p.refs.filter((r) => r.kind === "shader").map(toServerRef),
     resource_packs: p.refs.filter((r) => r.kind === "resourcepack").map(toServerRef),
   };

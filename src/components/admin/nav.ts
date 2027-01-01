@@ -1,6 +1,6 @@
 /** Console navigation, grouped by the job you're doing rather than by endpoint. */
 import type { ComponentType } from "react";
-import { Activity, Bot, Castle, Coins, FileChartColumn, HeartPulse, Inbox, KeyRound, LayoutDashboard, Megaphone, ShieldUser, Ticket, Timer, Users, Wrench } from "lucide-react";
+import { Activity, Bot, Castle, Coins, FileChartColumn, FolderOpen, HeartPulse, Inbox, KeyRound, LayoutDashboard, Megaphone, ShieldUser, Ticket, Timer, Users, Wrench } from "lucide-react";
 import type { AdminSection } from "@/stores/admin";
 
 export type NavIcon = ComponentType<{ className?: string }>;
@@ -46,6 +46,7 @@ export const ADMIN_NAV: { group: string; items: NavItem[] }[] = [
       { id: "chloe", label: "Chloe", Icon: Bot, key: "c", hint: "Assistant usage and quotas" },
       { id: "hotfixes", label: "Hotfix notices", Icon: Wrench, key: "f", hint: "Notices players see in the launcher" },
       { id: "cultstore", label: "CultStore", Icon: Coins, key: "m", hint: "CultToken limits per server and player" },
+      { id: "storage", label: "Storage", Icon: FolderOpen, key: "o", hint: "Mods, packs and config CultForge hosts" },
       { id: "reports", label: "Reports", Icon: FileChartColumn, key: "r", hint: "Run and read platform reports" },
     ],
   },

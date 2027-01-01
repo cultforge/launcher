@@ -1,28 +1,35 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import creeperStill from "@/assets/motion/creeper-film.webp?url";
 import endermanFilm from "@/assets/motion/enderman.mp4?url";
 import endermanPoster from "@/assets/motion/enderman-film.webp?url";
+import overlookStill from "@/assets/motion/overlook-film.webp?url";
 import pickaxeFilm from "@/assets/motion/pickaxe.mp4?url";
 import pickaxePoster from "@/assets/motion/pickaxe-film.webp?url";
+import villageFilm from "@/assets/motion/village.mp4?url";
+import villagePoster from "@/assets/motion/village-film.webp?url";
 import { useStill } from "@/components/head/useStill";
 import { Cover, Logo } from "@/components/ui/Art";
 import { cn } from "@/lib/cn";
 
-const SCENES = [
+const SCENES: { label: string; film?: string; poster?: string; at?: string }[] = [
   { label: "Classic" },
+  { label: "Night overlook", poster: overlookStill, at: "72% 50%" },
   { label: "Enchanted pickaxe", film: pickaxeFilm, poster: pickaxePoster, at: "60% 50%" },
   { label: "Enderman at night", film: endermanFilm, poster: endermanPoster, at: "62% 50%" },
+  { label: "Creeper in the woods", poster: creeperStill, at: "52% 50%" },
+  { label: "Snowy village", film: villageFilm, poster: villagePoster, at: "50% 50%" },
 ];
 const SCENE_MS = 14_000;
 
 /** CULTFORGE typed out letter by letter, tall at the ends like in the old launcher. */
 function Wordmark({ still }: { still: boolean }) {
   return (
-    <div role="img" aria-label="CultForge" className="flex items-center gap-2 font-mono font-bold leading-none text-[#a698f0]">
+    <div role="img" aria-label="CultForge" className="flex items-center gap-2 font-mono font-bold leading-none">
       {[..."CULTFORGE"].map((c, i) => (
         <motion.span
           key={i}
-          style={{ fontSize: 38 + Math.abs(i - 4) * 5 }}
+          style={{ fontSize: 38 + Math.abs(i - 4) * 5, color: `color-mix(in oklab, #a07bff, #ff5fe0 ${i * 12.5}%)` }}
           initial={still ? false : { opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.5 + i * 0.07, duration: 0.3 }}
@@ -49,11 +56,11 @@ export function SignInArt({ children }: { children: ReactNode }) {
     <div className="relative isolate h-full overflow-hidden bg-black">
       <AnimatePresence initial={false}>
         <motion.div key={at} className="absolute inset-0 -z-10" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 1.2 }}>
-          {scene.film ? (
+          {scene.poster ? (
             <>
               {/* The poster stays when the system can't play the film (Linux without H.264). */}
-              {still ? (
-                <img src={scene.poster} alt="" className="size-full object-cover" style={{ objectPosition: scene.at }} />
+              {still || !scene.film ? (
+                <img src={scene.poster} alt="" className={cn("size-full object-cover", !still && "animate-hue")} style={{ objectPosition: scene.at }} />
               ) : (
                 <video src={scene.film} poster={scene.poster} autoPlay muted loop playsInline aria-hidden className="animate-hue size-full object-cover" style={{ objectPosition: scene.at }} />
               )}
@@ -68,7 +75,7 @@ export function SignInArt({ children }: { children: ReactNode }) {
       <div className="flex h-full flex-col justify-end p-12">
         <div className="flex h-16 items-center gap-3">
           <Logo className="size-9" />
-          {scene.film ? <Wordmark key={at} still={still} /> : <span className="text-[15px] font-semibold tracking-tight">CultForge</span>}
+          {scene.poster ? <Wordmark key={at} still={still} /> : <span className="text-[15px] font-semibold tracking-tight">CultForge</span>}
         </div>
         {children}
         <div className="mt-8 flex gap-1">

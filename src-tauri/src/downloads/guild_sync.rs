@@ -79,6 +79,48 @@ fn normalize_rel(path: &str) -> String {
     path.trim().replace('\\', "/").trim_start_matches('/').to_string()
 }
 
+/// Files players change themselves: mod settings, shader settings and Minecraft's own options.
+/// They are never pruned or "repaired"; a guild's version is applied once per change (`settings_state`).
+fn is_settings(key: &str) -> bool {
+    key.starts_with("config/") || (key.starts_with("shaderpacks/") && key.ends_with(".txt")) || is_game_options(key)
+}
+
+fn is_game_options(key: &str) -> bool {
+    matches!(key, "options.txt" | "optionsof.txt" | "optionsshaders.txt")
+}
+
+/// Which guild version (hash) of each settings file was applied here.
+fn applied_path(root: &Path) -> PathBuf {
+    cultforge_dir(root).join("settings.json")
+}
+
+fn read_applied(root: &Path) -> HashMap<String, String> {
+    std::fs::read_to_string(applied_path(root)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// A settings file is fine when it exists and this guild version was applied before, whatever the
+/// player changed since. Minecraft's own options only need to exist: they hold the key binds.
+fn settings_state(dest: &Path, key: &str, sha: &str, applied: &HashMap<String, String>) -> DiskState {
+    if !dest.is_file() {
+        DiskState::Missing
+    } else if is_game_options(key) || applied.get(key).is_some_and(|s| s == sha) {
+        DiskState::Ok
+    } else {
+        DiskState::Different
+    }
+}
+
+/// Keep the player's copy before a guild version replaces it.
+fn keep_old_settings(root: &Path, rel: &str) -> Result<(), String> {
+    let from = root.join(rel);
+    if !from.is_file() {
+        return Ok(());
+    }
+    let to = cultforge_dir(root).join("settings-backup").join(rel);
+    let copied = to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::copy(&from, &to));
+    copied.map(|_| ()).map_err(|e| format!("Couldn't keep a copy of your settings: {e}"))
+}
+
 /// Windows and macOS file systems ignore case, so paths are compared case-insensitively.
 fn path_key(rel: &str) -> String {
     normalize_rel(rel).to_lowercase()
@@ -273,7 +315,7 @@ pub fn group_downloads(files: Vec<PlannedFile>) -> Vec<Vec<PlannedFile>> {
 pub fn extras_of(on_disk: &[String], expected: &HashSet<String>, excludes: &[String]) -> Vec<String> {
     on_disk
         .iter()
-        .filter(|rel| !path_excluded(rel, excludes) && !expected.contains(&path_key(rel)))
+        .filter(|rel| !is_settings(&path_key(rel)) && !path_excluded(rel, excludes) && !expected.contains(&path_key(rel)))
         .cloned()
         .collect()
 }
@@ -352,15 +394,18 @@ pub async fn check_sync(
     let mut missing = Vec::new();
     let mut mismatched = Vec::new();
     let location = root.to_string_lossy().to_string();
+    let applied = Arc::new(read_applied(&root));
     let owned: Vec<(String, String, u64)> = plan.files.iter().map(|f| (f.rel.clone(), f.sha512.clone(), f.file.size_bytes)).collect();
     let states: Vec<(String, DiskState)> = stream::iter(owned.into_iter().map(|(rel, sha, size)| {
         let location = location.clone();
+        let applied = applied.clone();
         async move {
             let dest = match resolve_manifest_path(&location, &rel) {
                 Ok(p) => p,
                 Err(_) => return (rel, DiskState::Missing),
             };
-            let state = disk_state(&dest, &sha, size).await;
+            let key = path_key(&rel);
+            let state = if is_settings(&key) { settings_state(&dest, &key, &sha, &applied) } else { disk_state(&dest, &sha, size).await };
             (rel, state)
         }
     }))
@@ -519,6 +564,9 @@ async fn fetch_verified(
 
 /// Copy a verified cache file to its place in the build and check the result.
 async fn place_verified(cached: &Path, build_location: &str, f: &PlannedFile) -> Result<(), String> {
+    if is_settings(&f.key) {
+        keep_old_settings(Path::new(build_location.trim()), &f.rel)?;
+    }
     let dest = install::install_cached_at_relative(cached, build_location, &f.rel).await?;
     match disk_state(&dest, &f.sha512, f.file.size_bytes).await {
         DiskState::Ok => Ok(()),
@@ -597,10 +645,13 @@ pub async fn run_guild_sync_job(
     let mut to_fetch: Vec<(PlannedFile, DiskState)> = Vec::new();
     {
         let location = plan.build_location.clone();
+        let applied = Arc::new(read_applied(Path::new(location.trim())));
         let mut scan = stream::iter(to_scan.into_iter().map(|f| {
             let location = location.clone();
+            let applied = applied.clone();
             async move {
                 let state = match resolve_manifest_path(&location, &f.rel) {
+                    Ok(dest) if is_settings(&f.key) => settings_state(&dest, &f.key, &f.sha512, &applied),
                     Ok(dest) => disk_state(&dest, &f.sha512, f.file.size_bytes).await,
                     Err(_) => DiskState::Missing,
                 };
@@ -633,6 +684,7 @@ pub async fn run_guild_sync_job(
     let was_missing: HashSet<String> = to_fetch.iter().filter(|(_, s)| *s == DiskState::Missing).map(|(f, _)| f.key.clone()).collect();
     let fetch_total: u64 = to_fetch.iter().map(|(f, _)| f.file.size_bytes).sum::<u64>().max(1);
     emit(&app, job_event(&job_id, &plan.name, if to_fetch.is_empty() { "installing" } else { "downloading" }, 0, fetch_total, None));
+    let mut settings_done: Vec<(String, String)> = Vec::new();
     if !to_fetch.is_empty() {
         set_phase("downloading");
         let shared = Arc::new(Shared {
@@ -677,6 +729,9 @@ pub async fn run_guild_sync_job(
             for (f, result) in results {
                 match result {
                     Ok(()) => {
+                        if is_settings(&f.key) {
+                            settings_done.push((f.key.clone(), f.sha512.clone()));
+                        }
                         if was_missing.contains(&f.key) {
                             report.added += 1;
                         } else {
@@ -696,6 +751,17 @@ pub async fn run_guild_sync_job(
             }
         }
         report.downloaded_bytes = shared.fetched.load(Ordering::Relaxed);
+    }
+    if !settings_done.is_empty() {
+        let root = Path::new(plan.build_location.trim());
+        let mut applied = read_applied(root);
+        applied.extend(settings_done);
+        let saved = serde_json::to_string_pretty(&applied)
+            .map_err(|e| e.to_string())
+            .and_then(|t| std::fs::create_dir_all(cultforge_dir(root)).and_then(|()| std::fs::write(applied_path(root), t)).map_err(|e| e.to_string()));
+        if let Err(e) = saved {
+            log::warn!("couldn't record the applied guild settings: {e}");
+        }
     }
     if report.cancelled {
         store_report(report);
@@ -859,6 +925,29 @@ mod tests {
         let groups = group_downloads(plan.files);
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].len(), 2);
+    }
+
+    #[test]
+    fn player_settings_survive_a_sync() {
+        let plan = plan_manifest(&[f("config/Create.toml", SHA_A, "both")], &[], "full");
+        let on_disk: Vec<String> = ["config/Create.toml", "config/jei/mine.ini", "shaderpacks/Mine.zip.txt", "shaderpacks/old.zip"].map(String::from).to_vec();
+        assert_eq!(extras_of(&on_disk, &plan.expected, &[]), vec!["shaderpacks/old.zip".to_string()]);
+
+        let root = std::env::temp_dir().join(format!("cf-settings-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        let file = root.join("config/Create.toml");
+        let mut applied = HashMap::new();
+        let key = "config/create.toml";
+        assert_eq!(settings_state(&file, key, SHA_A, &applied), DiskState::Missing);
+        std::fs::write(&file, "mine").unwrap();
+        assert_eq!(settings_state(&file, key, SHA_A, &applied), DiskState::Different);
+        applied.insert(key.to_string(), SHA_A.to_string());
+        assert_eq!(settings_state(&file, key, SHA_A, &applied), DiskState::Ok);
+        assert_eq!(settings_state(&file, key, SHA_B, &applied), DiskState::Different);
+        assert_eq!(settings_state(&file, "options.txt", SHA_B, &applied), DiskState::Ok);
+        keep_old_settings(&root, "config/Create.toml").unwrap();
+        assert_eq!(std::fs::read_to_string(root.join(".cultforge/settings-backup/config/Create.toml")).unwrap(), "mine");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

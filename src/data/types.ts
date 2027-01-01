@@ -374,7 +374,7 @@ export interface GuildRelease {
   content?: ReleaseRef[];
 }
 
-export type ReleaseRefKind = "mod" | "shader" | "resourcepack" | "datapack";
+export type ReleaseRefKind = "mod" | "shader" | "resourcepack" | "datapack" | "config";
 
 /** One project in a guild build release (server: required_mods / shaders / resource_packs entries; data packs are required_mods entries with kind "datapack"). */
 export interface ReleaseRef {

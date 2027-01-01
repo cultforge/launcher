@@ -35,6 +35,8 @@ function crumbs(route: Route, buildName?: string): { label: string; to?: Route }
       return [{ label: "CultStore" }];
     case "studio":
       return [{ label: "Creator Studio" }];
+    case "analytics":
+      return [{ label: "Analytics" }];
     case "guilds":
       return route.channel ? [{ label: "Guilds", to: { to: "guilds" } }, { label: `#${route.channel}` }] : [{ label: "Guilds" }];
     case "servers":

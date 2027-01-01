@@ -35,7 +35,9 @@ import { StudioPage } from "@/pages/StudioPage";
 import { startCultStore } from "@/stores/cultstore";
 import { useApp } from "@/stores/app";
 import { startAccount } from "@/stores/account";
+import { AnalyticsPage } from "@/pages/AnalyticsPage";
 import { startAdmin, useAdmin } from "@/stores/admin";
+import { startAnalytics } from "@/stores/analytics";
 import { startNative } from "@/stores/native";
 import { startGuildsLive } from "@/stores/guildsLive";
 import { startSocialLive } from "@/stores/socialLive";
@@ -61,6 +63,8 @@ function Page({ route }: { route: Route }) {
       return <CultStorePage route={route} />;
     case "studio":
       return <StudioPage />;
+    case "analytics":
+      return <AnalyticsPage />;
     case "guilds":
       return <GuildsPage route={route} />;
     case "servers":
@@ -101,6 +105,7 @@ export default function App() {
     startGuildsLive();
     startAccount();
     startAdmin();
+    startAnalytics();
     startProfile();
     startCultStore();
     startAchievements();

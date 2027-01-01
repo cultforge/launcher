@@ -2229,39 +2229,64 @@ async def proxy_store_media(media_path: str, request: Request) -> Response:
 _MAX_MOD_UPLOAD = 50 * 1024 * 1024
 
 
-@app.post("/creator/mods")
-async def upload_creator_mod(request: Request) -> JSONResponse:
-    """Send a mod jar (raw body) to the Creator Studio as multipart. Name etc. come in the query."""
+async def _send_file(request: Request, url: str, headers: dict[str, str], fields: dict[str, str], default_name: str) -> JSONResponse:
+    """Pass an upload (raw body) on to CultForge as multipart."""
     def refuse(code: int, message: str) -> JSONResponse:
         return JSONResponse(status_code=code, content={"status": False, "message": message, "code": code})
 
-    try:
-        headers = _api_auth_headers(require_session=True)
-    except PermissionError as exc:
-        return refuse(401, str(exc))
     raw = bytearray()
     async for chunk in request.stream():
         raw += chunk
         if len(raw) > _MAX_MOD_UPLOAD:
-            return refuse(413, "Mods can be up to 50 MB.")
-    if not raw.startswith(b"PK"):
-        return refuse(400, "That isn't a mod jar.")
-    q = request.query_params
-    file_name = os.path.basename((q.get("file_name") or "mod.jar").replace("\\", "/"))[:120]
-    headers = {k: v for k, v in headers.items() if k.lower() != "content-type"}
+            return refuse(413, "Files can be up to 50 MB.")
+    file_name = os.path.basename((request.query_params.get("file_name") or default_name).replace("\\", "/"))[:120]
+    if file_name.lower().endswith((".jar", ".zip")) and not raw.startswith(b"PK"):
+        return refuse(400, "That file isn't a valid jar or zip.")
     try:
         res = await request.app.state.http.post(
-            f"{API_BASE}/v1/creator/mods",
-            headers=headers,
-            data={"name": q.get("name") or "", "description": q.get("description") or "", "rights_confirmed": q.get("rights_confirmed") or "false"},
-            files={"file": (file_name, bytes(raw), "application/java-archive")},
+            url,
+            headers={k: v for k, v in headers.items() if k.lower() != "content-type"},
+            data=fields,
+            files={"file": (file_name, bytes(raw), "application/octet-stream")},
             timeout=300.0,
         )
         data = res.json()
     except Exception as exc:
-        await emit_log("WARNING", f"Mod upload failed: {exc}")
+        await emit_log("WARNING", f"Upload failed: {exc}")
         return refuse(502, "CultForge couldn't take the upload. Try again.")
     return JSONResponse(status_code=res.status_code, content=data if isinstance(data, dict) else {"status": True, "data": data})
+
+
+@app.post("/creator/mods")
+async def upload_creator_mod(request: Request) -> JSONResponse:
+    """Send a mod jar to the Creator Studio. Name etc. come in the query."""
+    try:
+        headers = _api_auth_headers(require_session=True)
+    except PermissionError as exc:
+        return JSONResponse(status_code=401, content={"status": False, "message": str(exc), "code": 401})
+    q = request.query_params
+    fields = {"name": q.get("name") or "", "description": q.get("description") or "", "rights_confirmed": q.get("rights_confirmed") or "false"}
+    return await _send_file(request, f"{API_BASE}/v1/creator/mods", headers, fields, "mod.jar")
+
+
+@app.post("/storage/upload")
+async def upload_storage_file(request: Request) -> JSONResponse:
+    """Send a file to a guild's storage, or to the platform's (staff with a live step-up) without guild_id."""
+    q = request.query_params
+    try:
+        headers = _api_auth_headers(require_session=True)
+    except PermissionError as exc:
+        return JSONResponse(status_code=401, content={"status": False, "message": str(exc), "code": 401})
+    guild_id = q.get("guild_id")
+    if guild_id:
+        url = f"{API_BASE}/v1/guilds/{quote(guild_id, safe='')}/storage"
+    elif admin_capability_valid():
+        url = f"{API_BASE}/v1/admin/storage"
+        headers = {**headers, **admin_capability_headers()}
+    else:
+        return JSONResponse(status_code=403, content={"status": False, "message": "Step up for write access first.", "code": 403})
+    fields = {k: q[k] for k in ("kind", "name", "config_type", "replaces") if q.get(k)}
+    return await _send_file(request, url, headers, fields, "file.bin")
 
 
 @app.get("/media/guilds/{media_path:path}")

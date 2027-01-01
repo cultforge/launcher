@@ -33,6 +33,46 @@ export function banUser(id: string, u: Rec, o: After = {}) {
   });
 }
 
+export const SUSPENSIONS = [
+  { hours: 24, label: "24 hours" },
+  { hours: 24 * 7, label: "7 days" },
+  { hours: 24 * 30, label: "30 days" },
+];
+
+export function suspendUser(id: string, u: Rec, { hours, label }: (typeof SUSPENSIONS)[number], o: After = {}) {
+  const t = userTarget(u);
+  askConfirm({
+    title: `Suspend for ${label}`,
+    target: t,
+    targetSub: id,
+    risk: "high",
+    effects: [`They can't use their account for ${label}. It ends by itself.`, "Every session they have ends now.", "They see the reason when they try to sign in."],
+    undo: "Undo: Lift suspension from their profile.",
+    reason: { label: "Reason (they see this)", placeholder: "e.g. spam in guild chat" },
+    confirmLabel: `Suspend ${t}`,
+    run: (reason) => adminApi.suspendUser(id, hours, reason || "Breaking the CultForge rules"),
+    success: "Account suspended",
+    invalidates: ["users", "auth"],
+    ...o,
+  });
+}
+
+export function unsuspendUser(id: string, u: Rec, o: After = {}) {
+  const t = userTarget(u);
+  askConfirm({
+    title: "Lift suspension",
+    target: t,
+    targetSub: id,
+    risk: "low",
+    effects: ["They can sign in again right away."],
+    confirmLabel: `Lift suspension of ${t}`,
+    run: () => adminApi.unsuspendUser(id),
+    success: "Suspension lifted",
+    invalidates: ["users"],
+    ...o,
+  });
+}
+
 export function unbanUser(id: string, u: Rec, o: After = {}) {
   const t = userTarget(u);
   askConfirm({

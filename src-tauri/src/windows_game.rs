@@ -1,4 +1,5 @@
-//! Register CultForge and javaw.exe so Windows Game Bar / Game Mode treat them as games.
+//! Register CultForge and javaw.exe so Windows Game Bar / Game Mode treat them as games
+//! and run them on the high-performance GPU (unless the user chose otherwise in Windows).
 
 use std::process::{Command, Stdio};
 
@@ -34,6 +35,9 @@ fn register_exe_path(exe_path: &str) {
         let script = format!(
             r#"
 $exe = '{path}'
+$gpu = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'
+if (-not (Test-Path $gpu)) {{ New-Item -Path $gpu -Force | Out-Null }}
+if ((Get-Item $gpu).GetValueNames() -notcontains $exe) {{ Set-ItemProperty -Path $gpu -Name $exe -Value 'GpuPreference=2;' -Type String }}
 $root = 'HKCU:\System\GameConfigStore\Children'
 New-Item -Path $root -Force | Out-Null
 $exists = $false

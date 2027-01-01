@@ -1,6 +1,6 @@
 /** A person's detail page: header, tabs (Overview / Sessions / Activity / Moderation), properties, sessions and audit as tables, danger zone. */
 import { useState } from "react";
-import { Ban, Copy, LogOut, Megaphone, Monitor, ShieldCheck, ShieldOff, Smartphone, UserCheck } from "lucide-react";
+import { Ban, Clock, Copy, LogOut, Megaphone, Monitor, ShieldCheck, ShieldOff, Smartphone, UserCheck } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Avatar } from "@/components/ui/kit";
 import { hueFor } from "@/backend/sidecar";
@@ -13,8 +13,8 @@ import { EntityHeader, PropertyList, SubHeading } from "@/components/adminkit/de
 import { DangerRow, DangerZone, Field, SettingsSection, TextInput } from "@/components/adminkit/forms";
 import { Callout, PageBody, Tabs } from "@/components/adminkit/shell";
 import { DataTable, EntityCell, type Column } from "@/components/adminkit/table";
-import { banUser, revokeSession, setAdmin, setQuota, signOutEverywhere, unbanUser, userTarget } from "../actions";
-import { useEntityLabel, isBanned, isStaffAdmin, lastSeen, useQuota, useRecentAudit, useUser, useUserSessions } from "../feeds";
+import { banUser, revokeSession, setAdmin, setQuota, signOutEverywhere, SUSPENSIONS, suspendUser, unbanUser, unsuspendUser, userTarget } from "../actions";
+import { useEntityLabel, isBanned, isStaffAdmin, lastSeen, suspendedUntil, useQuota, useRecentAudit, useUser, useUserSessions } from "../feeds";
 import { composeTo } from "../intent";
 import { UseMeter } from "../charts";
 import { RawJson } from "../ui";
@@ -43,6 +43,7 @@ export function UserPage({ id }: { id: string }) {
 
   const handle = userHandle(u);
   const banned = isBanned(u);
+  const until = banned ? null : suspendedUntil(u);
   const admin = isStaffAdmin(u);
   const seen = lastSeen(u);
   const ss = sessions.data ?? [];
@@ -139,6 +140,12 @@ export function UserPage({ id }: { id: string }) {
           </Callout>
         )}
 
+        {until && (
+          <Callout tone="warn" icon={<Clock />} title={`Suspended until ${new Date(until).toLocaleString()}`} action={<Button size="xs" variant="secondary" onClick={() => unsuspendUser(id, u)}>Lift suspension…</Button>}>
+            {pickAdminString(u, ["suspend_reason"], "No reason recorded")}
+          </Callout>
+        )}
+
         {tab === "overview" && (
           <div className="grid gap-x-10 gap-y-6 min-[1200px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
             <div className="min-w-0">
@@ -212,6 +219,24 @@ export function UserPage({ id }: { id: string }) {
           <div className="max-w-[1000px]">
             <SettingsSection title="Account access" desc="Every change goes through a confirm dialog naming the person, and needs a live step-up.">
               <DangerZone>
+                {!banned &&
+                  (until ? (
+                    <DangerRow title="Lift suspension" desc="They can sign in again right away." action={<Button size="sm" variant="secondary" icon={<UserCheck className="size-3.5" />} onClick={() => unsuspendUser(id, u)}>Lift…</Button>} />
+                  ) : (
+                    <DangerRow
+                      title="Suspend account"
+                      desc="Locks them out for a while and ends every session. They see the reason; it ends by itself."
+                      action={
+                        <div className="flex gap-2">
+                          {SUSPENSIONS.map((s) => (
+                            <Button key={s.hours} size="sm" variant="secondary" onClick={() => suspendUser(id, u, s)}>
+                              {s.label}…
+                            </Button>
+                          ))}
+                        </div>
+                      }
+                    />
+                  ))}
                 {banned ? (
                   <DangerRow title="Unban" desc="They can sign in again right away. Old sessions stay ended." action={<Button size="sm" variant="secondary" icon={<UserCheck className="size-3.5" />} onClick={() => unbanUser(id, u)}>Unban…</Button>} />
                 ) : (

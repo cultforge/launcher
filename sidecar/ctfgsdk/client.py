@@ -236,6 +236,14 @@ class Client:
             ("download_blueprint", "/v1/store/blueprints/{item_id}/file", "get"),
             ("report_store_item", "/v1/store/items/{item_id}/report", "post"),
             ("lookup_hosted_mods", "/v1/store/mods/lookup", "get"),
+            ("list_guild_storage", "/v1/guilds/{guild_id}/storage", "get"),
+            ("rename_guild_storage", "/v1/guilds/{guild_id}/storage/{file_id}", "patch"),
+            ("delete_guild_storage", "/v1/guilds/{guild_id}/storage/{file_id}", "delete"),
+            ("analytics_me", "/v1/analytics/me", "get"),
+            ("analytics_overview", "/v1/analytics/overview", "get"),
+            ("list_analysts", "/v1/analytics/analysts", "get"),
+            ("add_analyst", "/v1/analytics/analysts", "post"),
+            ("remove_analyst", "/v1/analytics/analysts/{user_id}", "delete"),
         ):
             self._ensure_api_command(command_id, path, method)
         # Link guild memberships to the offline-mode identity the launcher plays as (2026-12-16).

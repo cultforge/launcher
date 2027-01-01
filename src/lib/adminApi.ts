@@ -12,6 +12,13 @@ export const adminApi = {
 
   listUsers: (q?: QueryInput) => adminGet("/v1/admin/users", q),
   getUser: (id: string) => adminGet(fill("/v1/admin/users/{id}", { id })),
+  suspendUser: (id: string, hours: number, reason: string) => adminMutate("POST", fill("/v1/admin/users/{id}/suspend", { id }), { hours, reason }),
+  unsuspendUser: (id: string) => adminMutate("POST", fill("/v1/admin/users/{id}/unsuspend", { id })),
+  listStorage: (q?: QueryInput) => adminGet("/v1/admin/storage", q),
+  renameStorage: (id: string, name: string) => adminMutate("PATCH", fill("/v1/admin/storage/{id}", { id }), { name }),
+  deleteStorage: (id: string) => adminMutate("DELETE", fill("/v1/admin/storage/{id}", { id })),
+  decideStorage: (id: string, action: "approve" | "reject" | "retry", reason?: string) => adminMutate("POST", fill(`/v1/admin/storage/{id}/${action}`, { id }), reason ? { reason } : undefined),
+  storageFile: (id: string) => adminGet(fill("/v1/admin/storage/{id}/file", { id })),
   banUser: (id: string, body?: Rec) => adminMutate("POST", fill("/v1/admin/users/{id}/ban", { id }), body),
   unbanUser: (id: string) => adminMutate("POST", fill("/v1/admin/users/{id}/unban", { id })),
   setUserRoles: (id: string, body: { grant_admin?: boolean; revoke_admin?: boolean }) => adminMutate("PUT", fill("/v1/admin/users/{id}/roles", { id }), body),

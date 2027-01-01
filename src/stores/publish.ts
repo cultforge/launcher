@@ -16,10 +16,11 @@ import { useGuilds } from "./guilds";
 import { needsOfVersions, resolveMissing } from "./catalog";
 import { announceRelease, hashLocalFile, publishBuild, reloadReleases } from "./guildsLive";
 import { retryHandlers, useJobs } from "./jobs";
+import type { StorageFile } from "./storage";
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Mods CultForge hosts itself, by SHA-512. None when the server doesn't know the route yet. */
+/** Mods, packs and shaders CultForge hosts itself, by SHA-512. None when the server doesn't know the route yet. */
 async function hostedMods(hashes: string[]): Promise<Map<string, { name: string; slug: string; sha256: string; size: number; url: string }>> {
   const out = new Map<string, { name: string; slug: string; sha256: string; size: number; url: string }>();
   // shortcut: 40 hashes per request keeps the URL short; POST them if packs carry hundreds of unknown files.
@@ -32,6 +33,22 @@ async function hostedMods(hashes: string[]): Promise<Map<string, { name: string;
   }
   return out;
 }
+
+const STORED: Record<StorageFile["kind"], ReleaseRefKind> = { mods: "mod", shaders: "shader", resourcepacks: "resourcepack", datapacks: "datapack", config: "config" };
+
+/** A file from the guild's own storage as a release entry. */
+export const refOfFile = (f: StorageFile): ReleaseRef => ({
+  kind: STORED[f.kind],
+  name: f.name,
+  slug: f.id,
+  version: "latest",
+  sha512: f.sha512,
+  sha256: f.sha256,
+  sizeBytes: f.size,
+  url: f.url,
+  // shortcut: config goes to players only; the agent would reset a server's own settings on each sync.
+  env: f.kind === "mods" || f.kind === "datapacks" ? "both" : "client",
+});
 
 export interface SourceScan {
   refs: ReleaseRef[];
@@ -74,8 +91,8 @@ export async function scanSource(buildId: string, onStep: (label: string, frac: 
     const m = matches.get(sha512);
     if (!m) {
       const own = hosted.get(sha512);
-      if (own && item.kind === "mod") refs.push({ kind: "mod", name: own.name, slug: own.slug, version: "latest", sha512, sha256: own.sha256 || sha256 || undefined, sizeBytes: own.size, url: own.url, env: "both" });
-      else left.push({ name: item.fileName ?? item.name, reason: "Not on Modrinth or CultForge, so members couldn't download it. Its maker can upload it in the Creator Studio" });
+      if (own) refs.push({ kind: KIND[item.kind]!, name: own.name, slug: own.slug, version: "latest", sha512, sha256: own.sha256 || sha256 || undefined, sizeBytes: own.size, url: own.url, env: "both" });
+      else left.push({ name: item.fileName ?? item.name, reason: "Not on Modrinth or CultForge, so members couldn't download it. Upload it under Manage → Files, or its maker can in the Creator Studio" });
       continue;
     }
     const p = projects.get(m.projectId);

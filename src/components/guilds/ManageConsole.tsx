@@ -9,17 +9,19 @@
  * build publishing); the server checks again on every call.
  */
 import { useEffect, useRef, useState, type ComponentType } from "react";
-import { ClipboardList, Flame, Hash, Megaphone, Rocket, Server as ServerIcon, Settings2, ShieldCheck, Ticket, Users } from "lucide-react";
+import { ClipboardList, Flame, FolderOpen, Hash, Megaphone, Rocket, Server as ServerIcon, Settings2, ShieldCheck, Ticket, Users } from "lucide-react";
 import type { Guild } from "@/data/types";
 import { cn } from "@/lib/cn";
 import { useGuilds } from "@/stores/guilds";
 import { loadChannels, loadForms, loadHotfixes, loadRoles, loadServerRecs, permsOf, rightsOf, useManage, type Rights } from "@/stores/guildsManage";
-import { ConsoleShell, RoleBadge, ScopeBadge, Sidebar, SidebarHead, Topbar, type SideItem } from "@/components/adminkit/shell";
+import { StorageFiles } from "@/components/ui/StorageFiles";
+import { guildStorage } from "@/stores/storage";
+import { ConsoleShell, PageBody, PageHeader, RoleBadge, ScopeBadge, Sidebar, SidebarHead, Topbar, type SideItem } from "@/components/adminkit/shell";
 import { FormsManager, HotfixManager } from "./FormsHotfixes";
 import { ChannelsAdmin, PostsAdmin, ReleasesAdmin, ServersAdmin, SettingsAdmin } from "./ManageContent";
 import { InvitesAdmin, MembersAdmin, RolesAdmin } from "./ManagePeople";
 
-type Section = "members" | "roles" | "invites" | "posts" | "forms" | "hotfixes" | "channels" | "servers" | "releases" | "settings";
+type Section = "members" | "roles" | "invites" | "posts" | "forms" | "hotfixes" | "channels" | "servers" | "releases" | "files" | "settings";
 
 interface SectionDef {
   id: Section;
@@ -40,6 +42,7 @@ const SECTIONS: SectionDef[] = [
   { id: "channels", label: "Channels", group: "Infrastructure", Icon: Hash, can: (r) => r.channels, hint: "Chat channels" },
   { id: "servers", label: "Servers", group: "Infrastructure", Icon: ServerIcon, can: (r) => r.editor, hint: "Where the guild plays" },
   { id: "releases", label: "Releases", group: "Infrastructure", Icon: Rocket, can: (_r, g) => !!g.canPublish, hint: "Guild builds" },
+  { id: "files", label: "Files", group: "Infrastructure", Icon: FolderOpen, can: (_r, g) => !!g.canPublish, hint: "Mods, packs and config CultForge hosts for you" },
   { id: "settings", label: "Settings", group: "Guild", Icon: Settings2, can: (r) => r.editor, hint: "Profile, discovery, branding" },
 ];
 
@@ -143,10 +146,23 @@ export function ManageConsole({ guild }: { guild: Guild }) {
           {section === "channels" && <ChannelsAdmin guild={guild} />}
           {section === "servers" && <ServersAdmin guild={guild} openId={nav.open} />}
           {section === "releases" && <ReleasesAdmin guild={guild} />}
+          {section === "files" && <FilesAdmin key={guild.id} guildId={guild.id} />}
           {section === "settings" && <SettingsAdmin guild={guild} rights={rights} />}
         </div>
       )}
     </ConsoleShell>
+  );
+}
+
+function FilesAdmin({ guildId }: { guildId: string }) {
+  const [api] = useState(() => guildStorage(guildId));
+  return (
+    <>
+      <PageHeader title="Files" desc="Mods, shaders, packs and config that CultForge hosts for your guild's builds." />
+      <PageBody>
+        <StorageFiles api={api} />
+      </PageBody>
+    </>
   );
 }
 

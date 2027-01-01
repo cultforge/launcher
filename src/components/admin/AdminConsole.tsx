@@ -33,6 +33,7 @@ import { GuildPage } from "./sections/GuildPage";
 import { ThrottlesSection } from "./sections/Throttles";
 import { BroadcastsSection } from "./sections/Broadcasts";
 import { CultStoreSection } from "./sections/CultStore";
+import { StorageSection } from "./sections/Storage";
 import { AuthSection, ChloeSection, HotfixesSection, ReportsSection } from "./sections/Platform";
 import { AccessSection } from "./sections/Access";
 
@@ -64,6 +65,8 @@ function Section({ id }: { id: AdminSection }) {
       return <HotfixesSection />;
     case "cultstore":
       return <CultStoreSection />;
+    case "storage":
+      return <StorageSection />;
     case "reports":
       return <ReportsSection />;
     case "session":
